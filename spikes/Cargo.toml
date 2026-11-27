@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 env_logger = { version = "0.11", default-features = false }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "fs", "net", "io-util"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "fs", "net", "io-util", "sync"] }
 whatsapp-rust = { version = "=0.7.0", default-features = false, features = ["sqlite-storage", "tokio-native", "tokio-transport", "ureq-client", "signal"] }
 
 [lints.rust]
