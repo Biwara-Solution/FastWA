@@ -12,7 +12,7 @@ use qrcode::{Color, QrCode};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::access::session_in;
+use crate::access::{phone_digits, session_in};
 use crate::error::ApiError;
 use crate::json::ApiJson;
 use crate::sessions::existing;
@@ -20,7 +20,6 @@ use crate::state::AppState;
 
 const MODULE_PIXELS: usize = 8;
 const QUIET_MODULES: usize = 4;
-const PHONE_DIGITS: std::ops::RangeInclusive<usize> = 7..=15;
 const PNG: &str = "image/png";
 
 #[derive(Deserialize)]
@@ -114,13 +113,8 @@ async fn request_code(
     ApiJson(request): ApiJson<CodeIn>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
     existing(&state, &session).await?;
-    let phone = request.phone_number;
-    if !PHONE_DIGITS.contains(&phone.len()) || !phone.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(ApiError::Invalid(
-            "phoneNumber must be 7 to 15 digits with the country code and no symbols".into(),
-        ));
-    }
+    let phone = phone_digits(&request.phone_number)?;
     let name = session_in(&state, &session, &[SessionStatus::ScanQrCode]).await?;
-    let code = state.protocol.request_pair_code(&name, &phone).await?;
+    let code = state.protocol.request_pair_code(&name, phone).await?;
     Ok((StatusCode::CREATED, Json(json!({"code": code.expose()}))))
 }

@@ -1,11 +1,25 @@
+use std::ops::RangeInclusive;
+
 use fastwa_core::domain::{SessionName, SessionStatus};
 use fastwa_core::port::SessionStore;
 
 use crate::error::ApiError;
 use crate::state::AppState;
 
+const PHONE_DIGITS: RangeInclusive<usize> = 7..=15;
+
 fn label(status: SessionStatus) -> String {
     serde_json::to_string(&status).map_or_else(|_| String::new(), |text| text.replace('"', ""))
+}
+
+pub fn phone_digits(phone: &str) -> Result<&str, ApiError> {
+    if PHONE_DIGITS.contains(&phone.len()) && phone.bytes().all(|byte| byte.is_ascii_digit()) {
+        Ok(phone)
+    } else {
+        Err(ApiError::Invalid(
+            "the phone number must be 7 to 15 digits with the country code and no symbols".into(),
+        ))
+    }
 }
 
 pub async fn session_in(

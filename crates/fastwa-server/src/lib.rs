@@ -5,6 +5,7 @@ pub mod access;
 pub mod auth;
 pub mod clock;
 pub mod config;
+pub mod contacts;
 pub mod error;
 pub mod json;
 pub mod logging;
@@ -38,6 +39,7 @@ pub fn router(state: AppState) -> Router {
         .merge(pairing::routes())
         .merge(sending::routes())
         .merge(messages::routes())
+        .merge(contacts::routes())
         .fallback(unknown_route)
         .layer(from_fn_with_state(state.clone(), auth::require_key))
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes))

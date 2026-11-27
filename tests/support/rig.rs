@@ -8,6 +8,7 @@ use crate::fakes::{FakeClock, FakeProtocol};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
+use fastwa_core::domain::SessionName;
 use fastwa_core::port::ProtocolEvent;
 use fastwa_server::config::Config;
 use fastwa_server::{AppState, router};
@@ -156,6 +157,24 @@ impl Rig {
             .send(method, path, Some(ADMIN_KEY), bytes.unwrap_or_default())
             .await;
         (reply.status, reply.body)
+    }
+
+    pub async fn working_session(&self, name: &str) {
+        self.protocol.keep_events_open();
+        let (status, body) = self
+            .post("/api/sessions", &json!({"name": name, "start": true}))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let session = SessionName::try_from(name).unwrap();
+        for _ in 0..200 {
+            self.protocol.emit(&session, ProtocolEvent::Connected).await;
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            let (_, shown) = self.get(&format!("/api/sessions/{name}")).await;
+            if shown["status"] == "WORKING" {
+                return;
+            }
+        }
+        panic!("session never reached WORKING");
     }
 
     pub async fn get(&self, path: &str) -> (StatusCode, Value) {
