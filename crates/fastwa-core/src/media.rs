@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
-use crate::port::{Spool, SpoolError, SpoolId};
+use crate::port::{ConvertError, Converter, Spool, SpoolError, SpoolId};
 
 pub const SNIFF_BYTES: usize = 8192;
 
@@ -250,8 +250,8 @@ pub enum PrepareError {
     Media(#[from] MediaError),
     #[error(transparent)]
     Spool(#[from] SpoolError),
-    #[error("this video format needs conversion, which this worker does not do")]
-    NeedsConversion,
+    #[error(transparent)]
+    Convert(#[from] ConvertError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,8 +261,10 @@ pub struct Prepared {
     pub format: Format,
 }
 
-pub fn prepare(
+pub async fn prepare(
     spool: &dyn Spool,
+    converter: &dyn Converter,
+    files: &mut SpoolFiles,
     kind: MediaKind,
     file: SpoolId,
     declared_mime: Option<&str>,
@@ -276,7 +278,13 @@ pub fn prepare(
         .map_err(|error| SpoolError::Failed(error.to_string()))?;
     let format = check(kind, &head)?;
     if needs_conversion(kind, format, convert) {
-        return Err(PrepareError::NeedsConversion);
+        let output = converter.to_mp4(file).await?;
+        files.adopt(output);
+        return Ok(Prepared {
+            file: output,
+            mimetype: Format::Mp4.mime().to_owned(),
+            format: Format::Mp4,
+        });
     }
     Ok(Prepared {
         file,
@@ -303,6 +311,10 @@ impl SpoolFiles {
         let id = self.spool.create()?;
         self.ids.push(id);
         Ok(id)
+    }
+
+    pub fn adopt(&mut self, id: SpoolId) {
+        self.ids.push(id);
     }
 }
 

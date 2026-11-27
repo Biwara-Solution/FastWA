@@ -11,7 +11,7 @@ use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_
 use fastwa_server::resources::{LinuxStats, refresh_or_keep};
 use fastwa_server::serve::{serve, terminate_signal};
 use fastwa_server::webhooks::WebhookSender;
-use fastwa_server::{AppState, logging, router, sending, sessions};
+use fastwa_server::{AppState, logging, router, sandbox, sending, sessions};
 use fastwa_store::Store;
 use fastwa_whatsapp::{Inbound, WhatsappProtocol};
 use tokio::net::TcpListener;
@@ -29,8 +29,19 @@ enum StartError {
     Listener(std::io::Error),
 }
 
+fn main() -> ExitCode {
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments
+        .next()
+        .is_some_and(|first| first == sandbox::ARGUMENT)
+    {
+        return sandbox::run(arguments);
+    }
+    serve_forever()
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn serve_forever() -> ExitCode {
     let config = match Config::from_env() {
         Ok(config) => config,
         Err(error) => {

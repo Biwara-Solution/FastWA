@@ -19,6 +19,8 @@ const DEFAULT_MAX_MEDIA_BYTES: u64 = 25 * 1024 * 1024;
 const DEFAULT_SPOOL_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const DEFAULT_FILES_LIFETIME_SECONDS: u64 = 600;
 const DEFAULT_BASE_URL: &str = "http://localhost:3000";
+const DEFAULT_FFMPEG_PATH: &str = "/usr/local/bin/ffmpeg";
+const DEFAULT_SCRATCH_DIR: &str = "/scratch";
 const DEFAULT_RATE_PER_SECOND: u32 = 100;
 const DEFAULT_RATE_BURST: u32 = 200;
 const MASTER_KEY_BYTES: usize = 32;
@@ -108,6 +110,8 @@ pub struct Config {
     pub spool_quota_bytes: u64,
     pub files_lifetime: Duration,
     pub base_url: String,
+    pub ffmpeg_path: PathBuf,
+    pub scratch_dir: PathBuf,
     pub rate_per_second: u32,
     pub rate_burst: u32,
     pub concurrent_starts: usize,
@@ -207,6 +211,12 @@ impl Config {
                 .trim()
                 .trim_end_matches('/')
                 .to_owned(),
+            ffmpeg_path: PathBuf::from(
+                non_empty("FASTWA_FFMPEG_PATH").unwrap_or_else(|| DEFAULT_FFMPEG_PATH.to_owned()),
+            ),
+            scratch_dir: PathBuf::from(
+                non_empty("FASTWA_SCRATCH_DIR").unwrap_or_else(|| DEFAULT_SCRATCH_DIR.to_owned()),
+            ),
             rate_per_second: positive(
                 &lookup,
                 "FASTWA_RATE_LIMIT_PER_SECOND",

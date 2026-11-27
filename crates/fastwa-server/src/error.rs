@@ -5,7 +5,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use fastwa_core::media::{MediaError, PrepareError};
 use fastwa_core::messages::MessageError;
-use fastwa_core::port::{ProtocolError, SpoolError, StoreError};
+use fastwa_core::port::{ConvertError, ProtocolError, SpoolError, StoreError};
 use fastwa_core::sessions::SessionError;
 use serde_json::json;
 
@@ -113,6 +113,7 @@ impl From<PrepareError> for ApiError {
         match error {
             PrepareError::Media(MediaError::TooLarge { .. }) => Self::PayloadTooLarge,
             PrepareError::Spool(error) => error.into(),
+            PrepareError::Convert(ConvertError::Failed(_)) => Self::internal(&error),
             other => Self::Invalid(other.to_string()),
         }
     }

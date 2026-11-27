@@ -245,7 +245,7 @@ async fn send_streamed(
         convert: meta.convert,
         key,
     };
-    deliver(&state, &files, file, outgoing).await
+    deliver(&state, &mut files, file, outgoing).await
 }
 
 struct Outgoing {
@@ -261,18 +261,22 @@ struct Outgoing {
 
 async fn deliver(
     state: &AppState,
-    _files: &SpoolFiles,
+    files: &mut SpoolFiles,
     file: SpoolId,
     outgoing: Outgoing,
 ) -> Reply {
-    let length = state.spool.finish(file)?;
+    state.spool.finish(file)?;
     let prepared = prepare(
         &*state.spool,
+        &*state.converter,
+        files,
         outgoing.kind,
         file,
         outgoing.mimetype.as_deref(),
         outgoing.convert,
-    )?;
+    )
+    .await?;
+    let length = state.spool.length(prepared.file)?;
     let media = OutboundMedia {
         kind: outgoing.kind,
         mimetype: prepared.mimetype,
@@ -363,5 +367,5 @@ async fn send_legacy(
         convert: request.convert,
         key,
     };
-    deliver(&state, &files, file, outgoing).await
+    deliver(&state, &mut files, file, outgoing).await
 }

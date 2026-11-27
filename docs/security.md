@@ -35,3 +35,13 @@ The HMAC key and the proxy credentials of a session are encrypted in the store a
 ## Logs
 
 Logs are JSON. A run of eight or more digits is replaced with `[redacted]` in every line, whatever put it there. Code never passes message text, captions, phone numbers, keys or tokens to the logger.
+
+## Media
+
+- A media file is written to the spool in 64 KB chunks of AES-256-GCM, under a key made for that one file and held only in memory. A crash leaves ciphertext whose key is gone, and the spool folder is emptied at every start. The folder takes at most `FASTWA_SPOOL_QUOTA_BYTES`.
+- The type of a file is read from its first bytes, never from its name or the declared type. A kind accepts only the types listed in [api/media.md](api/media.md); an executable or a script is refused.
+- A video that is not plain MP4 is converted by ffmpeg, the only step that needs the file as plaintext on a path.
+  - The worker starts itself again as `fastwa sandbox-run <ffmpeg> ...`. That process sets its limits, applies a seccomp filter and then replaces itself with ffmpeg, so ffmpeg cannot undo either. The filter lists the syscalls a file-to-file conversion needs and kills the process on any other, so ffmpeg cannot open a socket, mount a filesystem, trace another process or load a kernel module. It could still start a program, but only one that runs under the same filter and limits.
+  - Limits: 512 MB of address space, 120 seconds of CPU time, 128 MB for any file it writes, 64 open files, no core file, an empty environment. The worker also kills it after 120 seconds on the clock.
+  - The input and output live in a folder under `FASTWA_SCRATCH_DIR`, removed when the conversion ends. The worker refuses to convert unless that folder is on a tmpfs, so the plaintext never reaches a disk. Run the container with `--tmpfs /scratch:size=128m,uid=10001,mode=0700`.
+  - ffmpeg runs with `-protocol_whitelist file`, with the input format fixed to the one the first bytes name (MP4 family, Matroska and WebM, AVI), and one conversion runs at a time.

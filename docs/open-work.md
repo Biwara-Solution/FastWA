@@ -199,3 +199,26 @@
 - `fastwa-server` multipart: a file that contains the boundary text, followed by anything other than a line
   break or `--`, is refused with `400` instead of being read as data. Wavely draws random 60-character
   boundaries, so it never collides.
+
+- Video conversion tests: the tests that need a real ffmpeg are `#[ignore]` in `tests/media/convert.rs`, because
+  the gate container has none. They cover a WebM becoming an MP4 that decodes with H.264 and AAC, the seccomp
+  filter killing a socket call, and the memory limit. Run them against the pinned build with
+  `FASTWA_TEST_FFMPEG=<path to ffmpeg> cargo build -p fastwa-server && cargo test -p fastwa-tests --test media -- --ignored`.
+  The first run, on x86-64 against `ffmpeg-n8.1.3-27-g8dca1586f4-linux64-lgpl-8.1`, passed. Add the step to CI
+  once the workflow downloads the build.
+- Video conversion image: the ffmpeg stage builds for amd64 and arm64 and checks both sha256 sums, but the full
+  image has not been built and run with a conversion. The seccomp list is written from an strace of one
+  x86-64 conversion plus the syscalls glibc and ffmpeg's other code paths are known to use; the arm64 list is
+  untested. A call outside the list kills ffmpeg and the send answers `422`, so a missing syscall shows as
+  failed conversions, not as a hole.
+- Video conversion build: the pinned BtbN build is about 140 MB, more than the design's 60 MB, because it links
+  every codec and protocol. The sandbox (no network syscalls, `-protocol_whitelist file`) is what keeps those
+  unused parts inert. A custom build with only the MP4, Matroska and AVI demuxers, the VP8, VP9, H.264 and
+  Opus decoders and the OpenH264 and AAC encoders would be about a tenth of the size. The build is LGPL v3 with
+  OpenH264 (BSD) compiled in; shipping it needs the source offer for the pinned tag, and H.264 patent licences
+  are the operator's. Neither is in the image yet.
+- Video conversion tmpfs: the worker checks that `FASTWA_SCRATCH_DIR` is a tmpfs but cannot mount one, because the
+  container drops every capability. The stack file must give `/scratch` as a tmpfs of 128 MB; without it every
+  conversion answers `500`.
+- Video conversion: audio is re-encoded to AAC at 128 kbit/s and video to H.264 at 1500 kbit/s, whatever the
+  source. A video with no video stream, or an audio-only WebM sent as `voice`, is not converted.

@@ -50,7 +50,7 @@ The `json` part:
 | `caption` | Optional. Ignored for `voice`. |
 | `fileName` | Optional. Used for `file` only; any folder part is dropped. |
 | `mimetype` | Optional. Used only for `file` when the bytes are a zip, an Office 97 document or plain text, which the bytes alone cannot tell apart. In every other case the type is read from the bytes. |
-| `convert` | Optional, default `false`. Ask for a video to be converted to MP4. |
+| `convert` | Optional, default `false`. Convert a `video` to MP4 even when it already is one. |
 
 Unknown fields are refused. The worker reads the first bytes of the file and refuses a type that is not allowed for the kind:
 
@@ -62,6 +62,8 @@ Unknown fields are refused. The worker reads the first bytes of the file and ref
 | `file` | every type above, PDF, zip, Office 97 documents, RTF, plain text without a script header |
 
 An Ogg `voice` goes out as `audio/ogg; codecs=opus`.
+
+A `video` that is not MP4, or that has `convert` set, is converted before it is sent: H.264 video, AAC audio, even width and height, and the index at the front of the file. The conversion runs in a sandbox, on a tmpfs, one at a time, and gives up after 120 seconds; see [../security.md](../security.md#media). The sent file is always `video/mp4`.
 
 Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
 
@@ -83,7 +85,7 @@ Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
 | `408` | The upload fell below 64 KB/s after 10 seconds, stalled for 10 seconds, or ran past 5 minutes. |
 | `409` | The key is `pending` or `unknown`. |
 | `413` | `size` is above the limit, `Content-Length` is far above the limit, the `json` part is larger than 64 KB, or the file part is longer than `size`. |
-| `422` | The `json` part does not fit the shape, the file is shorter than `size`, the digest does not match, the file is empty, its type is not allowed for the kind, it is a video that needs conversion, or the session is not `WORKING`. |
+| `422` | The `json` part does not fit the shape, the file is shorter than `size`, the digest does not match, the file is empty, its type is not allowed for the kind, a video cannot be converted (ffmpeg could not read it, or ran past its time or size limit), or the session is not `WORKING`. |
 | `429` | 4 jobs are running and 64 are waiting. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the send, or the connection failed. |
 | `503` | The spool is full, or the worker is above its memory or disk limit. |
@@ -110,7 +112,7 @@ Request:
 | `file.mimetype` | Used as for `mimetype` above. |
 | `file.filename` | Used by `/api/sendFile` only. |
 | `caption` | Optional. Ignored by `/api/sendVoice`. |
-| `convert` | Optional. Read by `/api/sendVideo`. |
+| `convert` | Optional. Read by `/api/sendVideo`, which converts the video as described under `POST /api/v2/send/media`. |
 
 Other WAHA fields (`reply_to`, `mentions`, `asNote`) are accepted and ignored. `file.url` is refused: the worker never fetches an address it is given.
 
@@ -122,7 +124,7 @@ Response `201` is the same as `POST /api/v2/send/media`.
 | `404` | The session does not exist or is `STOPPED`. |
 | `409` | The key is `pending` or `unknown`. |
 | `413` | The decoded file is above the limit. |
-| `422` | A field is missing or not valid, `file.data` is not base64, `file.url` is given, the file is empty, its type is not allowed for the route, it is a video that needs conversion, or the session is not `WORKING`. |
+| `422` | A field is missing or not valid, `file.data` is not base64, `file.url` is given, the file is empty, its type is not allowed for the route, a video cannot be converted, or the session is not `WORKING`. |
 | `429` | 4 jobs are running and 64 are waiting. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the send, or the connection failed. A failure while staging or uploading the file is recorded `failed` with code `0`, because nothing reached the recipient. |
 | `503` | The spool is full, or the worker is above its memory or disk limit. |

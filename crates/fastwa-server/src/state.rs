@@ -4,7 +4,7 @@ use std::sync::Arc;
 use fastwa_core::capacity::Capacity;
 use fastwa_core::domain::SessionName;
 use fastwa_core::messages::Messages;
-use fastwa_core::port::{Clock, Idempotency, MessageStore, Protocol, SessionStore};
+use fastwa_core::port::{Clock, Converter, Idempotency, MessageStore, Protocol, SessionStore};
 use fastwa_core::sessions::{Sessions, SystemJitter};
 use fastwa_store::Store;
 use tokio::sync::Mutex;
@@ -12,6 +12,7 @@ use tokio::task::JoinHandle;
 
 use crate::auth::AuthState;
 use crate::config::Config;
+use crate::convert::{FfmpegConverter, Launch};
 use crate::media::MediaJobs;
 use crate::resources::LinuxStats;
 use crate::spool::FileSpool;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub running: Arc<RunningSessions>,
     pub capacity: Arc<Capacity>,
     pub spool: Arc<FileSpool>,
+    pub converter: Arc<dyn Converter>,
     pub media_jobs: Arc<MediaJobs>,
 }
 
@@ -68,6 +70,14 @@ impl AppState {
             &config.data_dir.join("spool"),
             config.spool_quota_bytes,
         ));
+        let converter = Arc::new(FfmpegConverter::new(
+            spool.clone(),
+            Launch::Sandboxed {
+                ffmpeg: config.ffmpeg_path.clone(),
+                helper: None,
+            },
+            config.scratch_dir.clone(),
+        ));
         Ok(Self {
             config: Arc::new(config),
             store,
@@ -78,6 +88,7 @@ impl AppState {
             running: Arc::default(),
             capacity,
             spool,
+            converter,
             media_jobs: Arc::new(MediaJobs::default()),
         })
     }
