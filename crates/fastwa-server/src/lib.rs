@@ -17,6 +17,7 @@ pub mod sending;
 pub mod serve;
 pub mod sessions;
 pub mod shell;
+pub mod spool;
 pub mod state;
 pub mod unseal;
 pub mod webhooks;

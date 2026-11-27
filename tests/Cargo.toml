@@ -82,5 +82,9 @@ path = "compat/main.rs"
 name = "drills"
 path = "drills/main.rs"
 
+[[test]]
+name = "media"
+path = "media/main.rs"
+
 [lints.rust]
 unsafe_code = "forbid"

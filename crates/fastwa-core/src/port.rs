@@ -1,4 +1,5 @@
 use std::fmt;
+use std::io::Read;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -337,17 +338,22 @@ pub enum SpoolError {
     Full,
     #[error("spool file not found")]
     NotFound,
+    #[error("spool file is still being written")]
+    Unfinished,
+    #[error("spool file is already complete")]
+    Finished,
     #[error("spool failure: {0}")]
     Failed(String),
 }
 
-#[async_trait]
 pub trait Spool: Send + Sync {
-    async fn create(&self) -> Result<SpoolId, SpoolError>;
-    async fn append(&self, id: SpoolId, chunk: &[u8]) -> Result<(), SpoolError>;
-    async fn len(&self, id: SpoolId) -> Result<u64, SpoolError>;
-    async fn read_at(&self, id: SpoolId, offset: u64, max: usize) -> Result<Vec<u8>, SpoolError>;
-    async fn remove(&self, id: SpoolId) -> Result<(), SpoolError>;
+    fn create(&self) -> Result<SpoolId, SpoolError>;
+    fn append(&self, id: SpoolId, bytes: &[u8]) -> Result<(), SpoolError>;
+    fn reset(&self, id: SpoolId) -> Result<(), SpoolError>;
+    fn finish(&self, id: SpoolId) -> Result<u64, SpoolError>;
+    fn length(&self, id: SpoolId) -> Result<u64, SpoolError>;
+    fn reader_from(&self, id: SpoolId, offset: u64) -> Result<Box<dyn Read + Send>, SpoolError>;
+    fn remove(&self, id: SpoolId);
 }
 
 #[derive(Debug, thiserror::Error)]

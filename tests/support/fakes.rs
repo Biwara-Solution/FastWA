@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::io::{Cursor, Read};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -540,41 +541,59 @@ pub struct FakeSpool {
     next_id: AtomicU64,
 }
 
-#[async_trait]
 impl Spool for FakeSpool {
-    async fn create(&self) -> Result<SpoolId, SpoolError> {
+    fn create(&self) -> Result<SpoolId, SpoolError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
         locked(&self.files).insert(id, Vec::new());
         Ok(SpoolId(id))
     }
 
-    async fn append(&self, id: SpoolId, chunk: &[u8]) -> Result<(), SpoolError> {
+    fn append(&self, id: SpoolId, bytes: &[u8]) -> Result<(), SpoolError> {
         locked(&self.files)
             .get_mut(&id.0)
-            .map(|file| file.extend_from_slice(chunk))
+            .map(|file| file.extend_from_slice(bytes))
             .ok_or(SpoolError::NotFound)
     }
 
-    async fn len(&self, id: SpoolId) -> Result<u64, SpoolError> {
+    fn reset(&self, id: SpoolId) -> Result<(), SpoolError> {
+        locked(&self.files)
+            .get_mut(&id.0)
+            .map(Vec::clear)
+            .ok_or(SpoolError::NotFound)
+    }
+
+    fn finish(&self, id: SpoolId) -> Result<u64, SpoolError> {
+        self.length(id)
+    }
+
+    fn length(&self, id: SpoolId) -> Result<u64, SpoolError> {
         locked(&self.files)
             .get(&id.0)
             .map(|file| file.len() as u64)
             .ok_or(SpoolError::NotFound)
     }
 
-    async fn read_at(&self, id: SpoolId, offset: u64, max: usize) -> Result<Vec<u8>, SpoolError> {
+    fn reader_from(&self, id: SpoolId, offset: u64) -> Result<Box<dyn Read + Send>, SpoolError> {
         let files = locked(&self.files);
         let file = files.get(&id.0).ok_or(SpoolError::NotFound)?;
         let start = usize::try_from(offset).map_or(file.len(), |start| start.min(file.len()));
-        let end = start.saturating_add(max).min(file.len());
-        Ok(file[start..end].to_vec())
+        Ok(Box::new(Cursor::new(file[start..].to_vec())))
     }
 
-    async fn remove(&self, id: SpoolId) -> Result<(), SpoolError> {
-        locked(&self.files)
-            .remove(&id.0)
-            .map(|_| ())
-            .ok_or(SpoolError::NotFound)
+    fn remove(&self, id: SpoolId) {
+        locked(&self.files).remove(&id.0);
+    }
+}
+
+impl FakeSpool {
+    #[must_use]
+    pub fn contents(&self, id: SpoolId) -> Option<Vec<u8>> {
+        locked(&self.files).get(&id.0).cloned()
+    }
+
+    #[must_use]
+    pub fn files(&self) -> usize {
+        locked(&self.files).len()
     }
 }
 
@@ -594,17 +613,14 @@ impl Converter for FakeConverter {
     async fn to_mp4(&self, input: SpoolId) -> Result<SpoolId, ConvertError> {
         let bytes = self
             .spool
-            .read_at(input, 0, usize::MAX)
-            .await
-            .map_err(|_| ConvertError::Unsupported)?;
+            .contents(input)
+            .ok_or(ConvertError::Unsupported)?;
         let output = self
             .spool
             .create()
-            .await
             .map_err(|error| ConvertError::Failed(error.to_string()))?;
         self.spool
             .append(output, &bytes)
-            .await
             .map_err(|error| ConvertError::Failed(error.to_string()))?;
         Ok(output)
     }
