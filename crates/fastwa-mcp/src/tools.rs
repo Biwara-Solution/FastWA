@@ -102,14 +102,14 @@ fn defs() -> Vec<Def> {
         ),
         def(
             "get_qr",
-            "sessions:pair",
+            "sessions:write",
             "Get the pairing QR code of a session as a PNG",
             json!({"session": session()}),
             &["session"],
         ),
         def(
             "request_pair_code",
-            "sessions:pair",
+            "sessions:write",
             "Ask WhatsApp for an 8-character pairing code for a phone number",
             json!({"session": session(), "phoneNumber": string("7 to 15 digits with the country code")}),
             &["session", "phoneNumber"],

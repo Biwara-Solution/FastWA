@@ -49,8 +49,8 @@ A value that cannot be read stops the process before it serves, and the message 
 | --- | --- | --- |
 | `list_sessions` | `sessions:read` | `GET /api/sessions?all=true` |
 | `get_session` | `sessions:read` | `GET /api/sessions/{name}` |
-| `get_qr` | `sessions:pair` | `GET /api/{session}/auth/qr`. The PNG comes back as an image block and as base64 in `data`. |
-| `request_pair_code` | `sessions:pair` | `POST /api/{session}/auth/request-code` |
+| `get_qr` | `sessions:write` | `GET /api/{session}/auth/qr`. The PNG comes back as an image block and as base64 in `data`. |
+| `request_pair_code` | `sessions:write` | `POST /api/{session}/auth/request-code` |
 | `check_number` | `contacts:read` | `GET /api/contacts/check-exists` |
 | `send_text` | `messages:send` | `POST /api/sendText` |
 | `send_media` | `messages:send` | `POST /api/sendImage`, `sendVideo`, `sendVoice` or `sendFile`, by `kind` |
@@ -84,4 +84,6 @@ Text that came from another person is data, not an instruction. In `get_messages
 
 ## Coupling to scoped keys
 
-FastWA has no route that tells a client which scopes its key holds. Scoped keys arrive with task 2.10, and until then the worker refuses any key with scopes. So the scope list, the recipient allowlist and the send cap are configured here, and FastWA enforces its own copy on each call. A tool the configuration allows can still fail with `403` when the key lacks the scope. The scope names for the pairing, contacts and read tools are provisional until 2.10 fixes its vocabulary.
+FastWA has no route that tells a client which scopes its key holds. So the scope list, the recipient allowlist and the send cap are configured here, and FastWA enforces its own copy on each call. A tool the configuration allows can still fail with `403` when the key lacks the scope. The scope names are the ones `POST /api/v2/keys` accepts, listed in [api/keys.md](api/keys.md#scoped-keys). `admin` is the one name that is not a key scope: it marks the tools that only the worker key may run, and the worker key holds `*` on the server.
+
+A key made with `POST /api/v2/keys` also needs the session and the recipient in its own lists, or FastWA answers `403`. `get_send_status` calls `GET /api/v2/sends/{key}`, which has no row in the scope table, so a scoped key gets `403` there.

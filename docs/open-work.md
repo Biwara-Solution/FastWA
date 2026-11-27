@@ -269,13 +269,13 @@
 
 - `fastwa-mcp` scopes: the server has no route that reports a key's scopes, so `FASTWA_MCP_SCOPES`,
   `FASTWA_MCP_ALLOWED_RECIPIENTS` and `FASTWA_MCP_DAILY_SEND_CAP` are configured copies of what task 2.10
-  stores on the key. Read them from the key through a v2 route once 2.10 offers one, and reconcile the
-  scope names `sessions:pair`, `contacts:read` and `messages:read` with its vocabulary.
+  stores on the key. Read them from the key through a v2 route once one exists. The scope names now
+  follow 2.10; `admin` stays an MCP-only name for the tools only the worker key may run. `get_send_status`
+  answers `403` to a scoped key until `GET /api/v2/sends/{key}` gets a row in the scope table.
 - `fastwa-mcp` send cap: the count is in memory and resets when the process restarts, so a restart loop
   lifts the cap. FastWA's own per-key cap from 2.10 is the durable one.
 - `fastwa-mcp` media: `send_media` calls the v1 `sendImage`, `sendVideo`, `sendVoice` and `sendFile`
-  routes with base64 JSON, so it is bounded by `FASTWA_MAX_BODY_BYTES`. Move it to `POST /api/v2/send/media`
-  once that route exists.
+  routes with base64 JSON, so it is bounded by `FASTWA_MAX_BODY_BYTES`. Move it to `POST /api/v2/send/media`, which now exists.
 - `fastwa-mcp` HTTP: the transport has no session id and no server-sent stream, and it answers one
   message per `POST`. Add them if a client needs notifications from the server.
 - `fastwa-mcp` logs: the tool line goes to standard error with `eprintln`, without the structured JSON

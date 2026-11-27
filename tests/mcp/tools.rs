@@ -277,3 +277,18 @@ async fn media_over_the_size_limit_is_refused() {
     assert_eq!(reply["result"]["isError"], true);
     assert!(rig.fake.seen().is_empty());
 }
+
+#[tokio::test]
+async fn every_tool_but_the_admin_ones_is_listed_for_the_server_scope_names() {
+    let rig = Rig::new(&fastwa_server::scopes::SCOPES, &[ALLOWED]).await;
+    let names = rig.tool_names().await;
+    assert_eq!(names.len(), 10, "{names:?}");
+    for admin_only in [
+        "start_session",
+        "stop_session",
+        "logout_session",
+        "delete_session",
+    ] {
+        assert!(!names.iter().any(|name| name == admin_only), "{admin_only}");
+    }
+}
