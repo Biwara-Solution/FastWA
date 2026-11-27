@@ -293,3 +293,8 @@
 - `docs/api` parity: `tests/server/docs_parity.rs` checks that each route has a heading, a request, a
   `Response 2xx` and an errors table or line. It cannot check that the error list is complete; that stays
   a review item.
+
+- `fuzz/`: the targets reach serde and the domain-type deserializers only. Validation inside handlers
+  (session config, webhook URLs) needs an `AppState` and is not fuzzed, and query-string structs have
+  no target. The nightly workflow has not run on GitHub yet; the same `cargo fuzz run` arguments ran
+  locally for 60 seconds per target with no crash.
