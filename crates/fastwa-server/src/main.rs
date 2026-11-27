@@ -1,3 +1,68 @@
 #![forbid(unsafe_code)]
 
-fn main() {}
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use fastwa_server::config::{CONNECTION_DRAIN, Config, master_key_from_hex};
+use fastwa_server::serve::{serve, terminate_signal};
+use fastwa_server::{AppState, logging, router};
+use fastwa_store::Store;
+use tokio::net::TcpListener;
+use tracing::level_filters::LevelFilter;
+
+#[derive(Debug, thiserror::Error)]
+enum StartError {
+    #[error("data directory is not usable: {0}")]
+    DataDir(std::io::Error),
+    #[error(transparent)]
+    Store(#[from] fastwa_store::Error),
+    #[error("listener failed: {0}")]
+    Listener(std::io::Error),
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let config = match Config::from_env() {
+        Ok(config) => config,
+        Err(error) => {
+            logging::init(LevelFilter::INFO);
+            tracing::error!(%error, "configuration refused");
+            return ExitCode::FAILURE;
+        }
+    };
+    logging::init(config.log_level);
+    match run(config).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(%error, "fastwa stopped");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(config: Config) -> Result<(), StartError> {
+    std::fs::create_dir_all(&config.data_dir).map_err(StartError::DataDir)?;
+    let store = Arc::new(Store::open(&config.data_dir.join("fastwa.db"))?);
+    if let Some(master) = config
+        .master_key
+        .as_ref()
+        .and_then(|text| master_key_from_hex(text.expose()))
+    {
+        store.unseal(master).await?;
+    }
+    let listener = TcpListener::bind(config.bind)
+        .await
+        .map_err(StartError::Listener)?;
+    tracing::info!("fastwa listening");
+    let state = AppState::new(config, store);
+    serve(
+        listener,
+        router(state),
+        terminate_signal(),
+        CONNECTION_DRAIN,
+    )
+    .await
+    .map_err(StartError::Listener)?;
+    tracing::info!("fastwa drained");
+    Ok(())
+}

@@ -43,3 +43,7 @@ getrandom = "0.4"
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 subtle = "2"
 whatsapp-rust = { version = "=0.7.0", default-features = false, features = ["tokio-runtime", "tokio-transport", "ureq-client"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+tower = { version = "0.5", features = ["util"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std"] }

@@ -1,0 +1,26 @@
+# Configuration
+
+FastWA reads its settings from environment variables at start. A value it cannot read stops the process before it listens, and the log line names the variable, never the value.
+
+WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no change. Everything else starts with `FASTWA_`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `WAHA_API_KEY` | none, required | The worker's admin API key. `WHATSAPP_API_KEY` is read when this is empty. |
+| `WAHA_WORKER_ID` | empty | Reported as `worker.id` by `GET /api/server/version`. |
+| `FASTWA_BIND` | `0.0.0.0:3000` | Address and port to listen on. |
+| `FASTWA_DATA_DIR` | `/data` | Directory that holds `fastwa.db`. The only writable path in the container. |
+| `FASTWA_MASTER_KEY` | empty | 64 hex characters. When set, the store unseals at start. When empty, the worker starts sealed and `/readyz` answers `503` until the key arrives. |
+| `FASTWA_LOG_LEVEL` | `info` | One of `error`, `warn`, `info`, `debug`, `trace`. |
+
+## Ignored Wavely variables
+
+Wavely also sets `WAHA_API_KEY_EXCLUDE_PATH`, `WAHA_DASHBOARD_ENABLED`, `WHATSAPP_SWAGGER_ENABLED`, `WAHA_LOG_FORMAT`, `WHATSAPP_DEFAULT_ENGINE` and `TZ`. FastWA has no dashboard or Swagger and always logs JSON, so it ignores them. `WAHA_BASE_URL`, `WAHA_PUBLIC_URL` and `WHATSAPP_FILES_LIFETIME` are read when media arrives.
+
+## Logs
+
+Logs are JSON on standard output. A run of eight or more digits is replaced with `[redacted]` before the line is written, so a phone number cannot reach the log even by mistake. Message text, captions, keys and tokens are never passed to the logger.
+
+## Shutdown
+
+On `SIGTERM` or Ctrl-C the worker stops accepting connections and gives requests in flight 30 seconds to finish. That fits Wavely's 45-second grace period, with room left to close sessions.

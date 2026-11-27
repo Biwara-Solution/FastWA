@@ -1,0 +1,204 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::time::Duration;
+
+use axum::http::Uri;
+use fastwa_core::port::Redacted;
+use fastwa_core::sessions::DEFAULT_CONCURRENT_STARTS;
+use fastwa_store::MasterKey;
+use tracing::level_filters::LevelFilter;
+
+pub const CONNECTION_DRAIN: Duration = Duration::from_secs(30);
+pub const SESSION_CLOSE: Duration = Duration::from_secs(10);
+
+const DEFAULT_BIND: &str = "0.0.0.0:3000";
+const DEFAULT_DATA_DIR: &str = "/data";
+const DEFAULT_MAX_BODY_BYTES: usize = 1_048_576;
+const DEFAULT_RATE_PER_SECOND: u32 = 100;
+const DEFAULT_RATE_BURST: u32 = 200;
+const MASTER_KEY_BYTES: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ConfigError {
+    #[error("{name} is required")]
+    Missing { name: &'static str },
+    #[error("{name} is not valid: {reason}")]
+    Invalid {
+        name: &'static str,
+        reason: &'static str,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AllowedHost {
+    host: String,
+    port: Option<u16>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WebhookAllow(Vec<AllowedHost>);
+
+impl WebhookAllow {
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        let invalid = |reason| ConfigError::Invalid {
+            name: "FASTWA_WEBHOOK_ALLOW",
+            reason,
+        };
+        let mut hosts = Vec::new();
+        for entry in text.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+            if entry.contains("://") || entry.contains('/') || entry.contains('@') {
+                return Err(invalid("entries are host or host:port, not URLs"));
+            }
+            let (host, port) = match entry.rsplit_once(':') {
+                Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => (
+                    host,
+                    Some(port.parse().map_err(|_| invalid("port is out of range"))?),
+                ),
+                _ => (entry, None),
+            };
+            if host.is_empty() {
+                return Err(invalid("an entry has no host"));
+            }
+            hosts.push(AllowedHost {
+                host: host.to_ascii_lowercase(),
+                port,
+            });
+        }
+        Ok(Self(hosts))
+    }
+
+    #[must_use]
+    pub fn permits(&self, url: &str) -> bool {
+        let Ok(uri) = url.parse::<Uri>() else {
+            return false;
+        };
+        let default_port = match uri.scheme_str() {
+            Some("http") => 80,
+            Some("https") => 443,
+            _ => return false,
+        };
+        let Some(authority) = uri.authority() else {
+            return false;
+        };
+        if authority.as_str().contains('@') {
+            return false;
+        }
+        let host = authority.host().to_ascii_lowercase();
+        let port = authority.port_u16().unwrap_or(default_port);
+        self.0
+            .iter()
+            .any(|allowed| allowed.host == host && allowed.port.is_none_or(|p| p == port))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub bind: SocketAddr,
+    pub data_dir: PathBuf,
+    pub admin_key: Redacted,
+    pub master_key: Option<Redacted>,
+    pub webhook_allow: WebhookAllow,
+    pub max_body_bytes: usize,
+    pub rate_per_second: u32,
+    pub rate_burst: u32,
+    pub concurrent_starts: usize,
+    pub worker_id: Option<String>,
+    pub log_level: LevelFilter,
+}
+
+#[must_use]
+pub fn master_key_from_hex(text: &str) -> Option<MasterKey> {
+    if text.len() != MASTER_KEY_BYTES * 2 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut bytes = [0_u8; MASTER_KEY_BYTES];
+    for (byte, pair) in bytes.iter_mut().zip(text.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(MasterKey::from_bytes(bytes))
+}
+
+fn parsed<T: FromStr>(
+    lookup: &impl Fn(&str) -> Option<String>,
+    name: &'static str,
+    default: &str,
+) -> Result<T, ConfigError> {
+    let text = lookup(name).unwrap_or_else(|| default.to_owned());
+    text.trim().parse().map_err(|_| ConfigError::Invalid {
+        name,
+        reason: "unreadable value",
+    })
+}
+
+fn positive<T: FromStr + Default + PartialEq>(
+    lookup: &impl Fn(&str) -> Option<String>,
+    name: &'static str,
+    default: &str,
+) -> Result<T, ConfigError> {
+    let value: T = parsed(lookup, name, default)?;
+    if value == T::default() {
+        return Err(ConfigError::Invalid {
+            name,
+            reason: "must be at least 1",
+        });
+    }
+    Ok(value)
+}
+
+impl Config {
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let non_empty = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
+        let admin_key = non_empty("WAHA_API_KEY")
+            .or_else(|| non_empty("WHATSAPP_API_KEY"))
+            .ok_or(ConfigError::Missing {
+                name: "WAHA_API_KEY",
+            })?;
+        let master_key = non_empty("FASTWA_MASTER_KEY");
+        if let Some(text) = &master_key
+            && master_key_from_hex(text.trim()).is_none()
+        {
+            return Err(ConfigError::Invalid {
+                name: "FASTWA_MASTER_KEY",
+                reason: "expected 64 hex characters",
+            });
+        }
+        Ok(Self {
+            bind: parsed(&lookup, "FASTWA_BIND", DEFAULT_BIND)?,
+            data_dir: PathBuf::from(
+                non_empty("FASTWA_DATA_DIR").unwrap_or_else(|| DEFAULT_DATA_DIR.to_owned()),
+            ),
+            admin_key: Redacted::new(admin_key.trim().to_owned()),
+            master_key: master_key.map(|text| Redacted::new(text.trim().to_owned())),
+            webhook_allow: WebhookAllow::parse(
+                &lookup("FASTWA_WEBHOOK_ALLOW").unwrap_or_default(),
+            )?,
+            max_body_bytes: positive(
+                &lookup,
+                "FASTWA_MAX_BODY_BYTES",
+                &DEFAULT_MAX_BODY_BYTES.to_string(),
+            )?,
+            rate_per_second: positive(
+                &lookup,
+                "FASTWA_RATE_LIMIT_PER_SECOND",
+                &DEFAULT_RATE_PER_SECOND.to_string(),
+            )?,
+            rate_burst: positive(
+                &lookup,
+                "FASTWA_RATE_LIMIT_BURST",
+                &DEFAULT_RATE_BURST.to_string(),
+            )?,
+            concurrent_starts: positive(
+                &lookup,
+                "FASTWA_CONCURRENT_STARTS",
+                &DEFAULT_CONCURRENT_STARTS.to_string(),
+            )?,
+            worker_id: non_empty("WAHA_WORKER_ID"),
+            log_level: parsed(&lookup, "FASTWA_LOG_LEVEL", "info")?,
+        })
+    }
+
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+}

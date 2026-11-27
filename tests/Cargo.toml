@@ -9,12 +9,16 @@ publish.workspace = true
 fastwa-core = { path = "../crates/fastwa-core" }
 fastwa-store = { path = "../crates/fastwa-store" }
 fastwa-whatsapp = { path = "../crates/fastwa-whatsapp" }
+fastwa-server = { path = "../crates/fastwa-server" }
 async-trait.workspace = true
+axum.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 whatsapp-rust.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tower.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [lib]
 path = "lib.rs"
@@ -34,6 +38,10 @@ path = "store/main.rs"
 [[test]]
 name = "security"
 path = "security/main.rs"
+
+[[test]]
+name = "server"
+path = "server/main.rs"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -56,3 +56,8 @@
 - Memory budget: the 64 MB LRU covers rows read through `SessionBackend` only. The library's own
   per-client caches (signal write-behind, device lists, group metadata) sit outside it until the soak
   test says whether to move them in.
+- `fastwa-server` logs: the server writes no per-request line, so the design's request id on every
+  line is not built. Add a request-id layer with the first route that logs per request.
+- `fastwa-server` shutdown: `terminate_signal` is not driven by a test, since a test cannot send
+  `SIGTERM` to itself without unsafe code. `serve` and its drain window are tested with a shutdown
+  future. `/readyz` does not turn false while draining; task 1.22 adds that with the capacity marks.
