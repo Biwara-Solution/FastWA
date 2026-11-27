@@ -142,7 +142,7 @@
 - `fastwa-server` webhooks: the sender polls the outbox every 200 ms when idle, and acts on a row's
   session settings as they are at delivery time. A session deleted while events wait drops them as
   delivered. Dead letters have no listing or replay until the v2 routes of the dead-letter task; they
-  keep the sealed body, so `fastwa_webhook_dead_total` and `/readyz` are not wired yet either.
+  keep the sealed body.
 - `fastwa-server` webhooks: the outbox is read through the store's single read connection, so a large
   `due` list contends with API reads. The list is capped at 32 rows per session.
 
@@ -260,3 +260,9 @@
   session whose hold outlives its move (the caller died between export and confirm) needs an operator
   to call rollback or confirm. Pending webhook events of a confirmed session are dropped as delivered,
   like those of a deleted session.
+- `fastwa-server` metrics: `/metrics` is open on its own port with no key, so the port must stay on the
+  private overlay. `fastwa_outbox_oldest_pending_seconds` runs one query over the pending rows on every
+  scrape; if a long Wavely outage leaves hundreds of thousands pending, scrape less often or keep the
+  oldest pending row in a counter. `fastwa_webhook_dead_total` counts moves since the process started and
+  restarts at 0, so alert on `fastwa_webhook_dead_letters`, the rows still held. The clock-drift alert
+  compares the worker with the Prometheus server, so it is only as right as that server's clock.

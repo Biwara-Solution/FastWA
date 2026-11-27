@@ -1,0 +1,186 @@
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use fastwa_core::domain::{ChatId, SessionName};
+use fastwa_core::port::{Outbox, OutboxEvent, Redacted};
+use fastwa_server::metrics;
+use fastwa_tests::rig::{ADMIN_KEY, MASTER_KEY_HEX, Rig, rig};
+use serde_json::json;
+use tower::ServiceExt;
+
+const ALERTS: &str = include_str!("../../deploy/alerts.yml");
+const SESSION: &str = "wv_alpha";
+const CHAT: &str = "628000000001@c.us";
+const HMAC_SECRET: &str = "hmac-secret-zq41";
+const PROXY_SECRET: &str = "proxy-secret-zq42";
+const PROXY_USER: &str = "proxy-user-zq43";
+const STATUSES: [&str; 5] = ["STOPPED", "STARTING", "SCAN_QR_CODE", "WORKING", "FAILED"];
+
+fn chat_event(key: &str) -> OutboxEvent {
+    OutboxEvent {
+        session: SessionName::try_from(SESSION).unwrap(),
+        chat: Some(ChatId::try_from(CHAT).unwrap()),
+        event: "message".into(),
+        key: key.into(),
+        body: Redacted::new(format!("{{\"payload\": {{\"body\": \"hello {CHAT}\"}}}}")),
+    }
+}
+
+async fn enqueue(rig: &Rig, key: &str, now: u64) {
+    Outbox::commit(
+        &*rig.store,
+        &SessionName::try_from(SESSION).unwrap(),
+        Vec::new(),
+        vec![chat_event(key)],
+        now,
+    )
+    .await
+    .unwrap();
+}
+
+async fn scrape(rig: &Rig) -> String {
+    let app = metrics::router(rig.state.clone(), rig.clock.clone());
+    let request = Request::get("/metrics").body(Body::empty()).unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+fn has_sample(body: &str, line: &str) -> bool {
+    body.lines().any(|candidate| candidate == line)
+}
+
+fn sample_value(body: &str, name: &str) -> f64 {
+    body.lines()
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix(' ')?.parse().ok())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn no_label_or_value_carries_a_chat_id_number_or_session_secret() {
+    let rig = rig(false).await;
+    let create = json!({"name": SESSION, "config": {
+        "webhooks": [{"url": "http://channels:8080/h", "hmac": {"key": HMAC_SECRET}}],
+        "proxy": {"server": "proxy.internal:3128", "username": PROXY_USER, "password": PROXY_SECRET},
+    }});
+    let (status, _) = rig.post("/api/sessions", &create).await;
+    assert_eq!(status, StatusCode::CREATED);
+    enqueue(&rig, "evt_one", 0).await;
+    enqueue(&rig, "evt_two", 0).await;
+    let entry = Outbox::due(&*rig.store, 0, 10).await.unwrap().remove(0);
+    Outbox::dead_letter(&*rig.store, entry.id).await.unwrap();
+
+    let body = scrape(&rig).await;
+    for secret in [
+        CHAT,
+        "628000000001",
+        HMAC_SECRET,
+        PROXY_SECRET,
+        PROXY_USER,
+        ADMIN_KEY,
+        MASTER_KEY_HEX,
+        SESSION,
+        "hello",
+    ] {
+        assert!(!body.contains(secret), "{secret} leaked into the metrics");
+    }
+    for line in body.lines().filter(|line| line.contains('{')) {
+        let (_, labels) = line.split_once('{').unwrap();
+        let (labels, _) = labels.split_once('}').unwrap();
+        let allowed = STATUSES.map(|status| format!("status=\"{status}\""));
+        assert!(
+            allowed.contains(&labels.to_owned()),
+            "unexpected labels: {line}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_series_the_alerts_read_follow_the_worker() {
+    let rig = rig(false).await;
+    rig.clock.advance(Duration::from_secs(1000));
+    enqueue(&rig, "evt_one", 400_000).await;
+
+    let body = scrape(&rig).await;
+    for line in [
+        "fastwa_sealed 0",
+        "fastwa_outbox_pending 1",
+        "fastwa_outbox_oldest_pending_seconds 600",
+        "fastwa_webhook_dead_letters 0",
+        "fastwa_webhook_dead_total 0",
+        "fastwa_last_backup_timestamp_seconds 0",
+        "fastwa_time_seconds 1000",
+        "fastwa_start_time_seconds 1000",
+        "fastwa_rss_bytes 50000",
+        "fastwa_memory_limit_bytes 1000",
+        "fastwa_disk_total_bytes 1000",
+    ] {
+        assert!(has_sample(&body, line), "missing {line}\n{body}");
+    }
+    for status in STATUSES {
+        let line = format!("fastwa_sessions{{status=\"{status}\"}} 0");
+        assert!(has_sample(&body, &line), "missing {line}");
+    }
+
+    let entry = Outbox::due(&*rig.store, 400_000, 10)
+        .await
+        .unwrap()
+        .remove(0);
+    Outbox::dead_letter(&*rig.store, entry.id).await.unwrap();
+    let body = scrape(&rig).await;
+    for line in [
+        "fastwa_outbox_pending 0",
+        "fastwa_outbox_oldest_pending_seconds 0",
+        "fastwa_webhook_dead_letters 1",
+        "fastwa_webhook_dead_total 1",
+    ] {
+        assert!(has_sample(&body, line), "missing {line}");
+    }
+    assert_eq!(rig.get("/readyz").await.0, StatusCode::OK);
+
+    let backup = rig
+        .send(Method::GET, "/api/v2/backup", Some(ADMIN_KEY), Vec::new())
+        .await;
+    assert_eq!(backup.status, StatusCode::OK);
+    let body = scrape(&rig).await;
+    assert!(sample_value(&body, "fastwa_last_backup_timestamp_seconds") > 1_700_000_000.0);
+}
+
+#[tokio::test]
+async fn a_sealed_worker_still_answers_and_says_so() {
+    let body = scrape(&rig(true).await).await;
+    assert!(has_sample(&body, "fastwa_sealed 1"));
+}
+
+#[tokio::test]
+async fn working_sessions_are_counted_by_status() {
+    let rig = rig(false).await;
+    rig.working_session(SESSION).await;
+    let body = scrape(&rig).await;
+    assert!(has_sample(&body, "fastwa_sessions{status=\"WORKING\"} 1"));
+    assert!(has_sample(&body, "fastwa_sessions{status=\"STOPPED\"} 0"));
+}
+
+#[tokio::test]
+async fn the_alert_file_has_eight_rules_that_read_only_series_the_worker_emits() {
+    assert_eq!(ALERTS.matches("- alert: ").count(), 8);
+    let rig = rig(false).await;
+    let body = scrape(&rig).await;
+    let series: Vec<&str> = body
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split([' ', '{']).next())
+        .collect();
+    let read: Vec<&str> = ALERTS
+        .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+        .filter(|word| word.starts_with("fastwa_"))
+        .collect();
+    assert!(read.len() >= 8);
+    for name in read {
+        assert!(series.contains(&name), "{name} is not emitted");
+    }
+}

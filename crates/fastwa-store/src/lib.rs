@@ -7,6 +7,7 @@ mod crypto;
 mod db;
 mod error;
 mod keys;
+mod metrics;
 mod moves;
 mod outbox;
 mod recent;
@@ -26,6 +27,7 @@ pub use crypto::MasterKey;
 pub use db::SCHEMA_VERSION;
 pub use error::Error;
 pub use keys::{ADMIN_ID, ADMIN_SCOPE, ApiKeyInfo, NewKey};
+pub use metrics::OutboxStats;
 pub use moves::SessionBundle;
 pub use outbox::PreparedCommit;
 pub use sessions::SessionNetwork;
@@ -39,6 +41,7 @@ pub struct Store {
     keyring: Arc<crypto::Keyring>,
     signal_cache: Mutex<cache::ByteLru>,
     signal_generation: AtomicU64,
+    dead_letters_moved: AtomicU64,
 }
 
 impl Store {
@@ -55,6 +58,7 @@ impl Store {
             keyring: Arc::default(),
             signal_cache: Mutex::new(cache::ByteLru::new(budget)),
             signal_generation: AtomicU64::new(0),
+            dead_letters_moved: AtomicU64::new(0),
         })
     }
 

@@ -1,3 +1,5 @@
+use std::sync::atomic::Ordering;
+
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, SessionName};
 use fastwa_core::port::{
@@ -209,19 +211,22 @@ impl Outbox for Store {
     }
 
     async fn dead_letter(&self, id: u64) -> Result<(), StoreError> {
-        self.write(move |conn| {
-            let seq = signed(id);
-            conn.execute(
-                "INSERT OR IGNORE INTO dead_letters \
-                 (seq, session, chat, event, event_id, body, attempts, enqueued_at) \
-                 SELECT seq, session, chat, event, event_id, body, attempts, enqueued_at \
-                 FROM outbox WHERE seq = ?1",
-                [seq],
-            )?;
-            conn.execute("DELETE FROM outbox WHERE seq = ?1", [seq])?;
-            Ok(())
-        })
-        .await?;
+        let moved = self
+            .write(move |conn| {
+                let seq = signed(id);
+                let moved = conn.execute(
+                    "INSERT OR IGNORE INTO dead_letters \
+                     (seq, session, chat, event, event_id, body, attempts, enqueued_at) \
+                     SELECT seq, session, chat, event, event_id, body, attempts, enqueued_at \
+                     FROM outbox WHERE seq = ?1",
+                    [seq],
+                )?;
+                conn.execute("DELETE FROM outbox WHERE seq = ?1", [seq])?;
+                Ok(moved)
+            })
+            .await?;
+        self.dead_letters_moved
+            .fetch_add(u64::try_from(moved).unwrap_or_default(), Ordering::Relaxed);
         Ok(())
     }
 

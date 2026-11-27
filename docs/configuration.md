@@ -9,6 +9,7 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 | `WAHA_API_KEY` | none, required | The worker's admin API key. `WHATSAPP_API_KEY` is read when this is empty. It is hashed into the store at every start, so changing it rotates the key. |
 | `WAHA_WORKER_ID` | empty | Reported as `worker.id` by `GET /api/server/version`. |
 | `FASTWA_BIND` | `0.0.0.0:3000` | Address and port to listen on. |
+| `FASTWA_METRICS_BIND` | `0.0.0.0:9090` | Address and port of the `/metrics` listener. It has no key, so keep it on the private network. |
 | `FASTWA_DATA_DIR` | `/data` | Directory that holds `fastwa.db` and the `spool` folder. The only writable path in the container. |
 | `FASTWA_MASTER_KEY` | empty | 64 hex characters. When set, the store unseals at start. When empty, the worker starts sealed and `/readyz` answers `503` until the key arrives. |
 | `FASTWA_WEBHOOK_ALLOW` | empty | Comma-separated hosts that a session's webhook URL may point to. Empty refuses every webhook URL. See below. |

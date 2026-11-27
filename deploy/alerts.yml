@@ -1,0 +1,69 @@
+groups:
+  - name: fastwa
+    rules:
+      - alert: FastwaSessionsNotWorking
+        expr: >
+          (sum by (instance) (fastwa_sessions{status!="STOPPED"})
+            - sum by (instance) (fastwa_sessions{status="WORKING"}))
+          / sum by (instance) (fastwa_sessions{status!="STOPPED"}) > 0.05
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "More than 5% of the sessions on {{ $labels.instance }} are not WORKING."
+
+      - alert: FastwaOutboxStalled
+        expr: fastwa_outbox_oldest_pending_seconds > 300
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "The oldest event on {{ $labels.instance }} has waited more than 5 minutes for delivery."
+
+      - alert: FastwaDeadLetters
+        expr: fastwa_webhook_dead_letters > 0
+        labels:
+          severity: warn
+        annotations:
+          summary: "{{ $labels.instance }} holds dead-lettered webhook events. List them with GET /api/v2/webhooks/dead."
+
+      - alert: FastwaMemoryHigh
+        expr: fastwa_rss_bytes / fastwa_memory_limit_bytes > 0.8
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.instance }} uses more than 80% of its memory limit."
+
+      - alert: FastwaDiskHigh
+        expr: fastwa_disk_used_bytes / fastwa_disk_total_bytes > 0.85
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "The data volume of {{ $labels.instance }} is more than 85% full."
+
+      - alert: FastwaSealed
+        expr: fastwa_sealed == 1
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.instance }} has waited more than 2 minutes for its master key."
+
+      - alert: FastwaBackupStale
+        expr: >
+          (time() - fastwa_last_backup_timestamp_seconds > 7200)
+          and (time() - fastwa_start_time_seconds > 7200)
+        labels:
+          severity: page
+        annotations:
+          summary: "No backup of {{ $labels.instance }} was taken in the last 2 hours."
+
+      - alert: FastwaClockDrift
+        expr: abs(fastwa_time_seconds - timestamp(fastwa_time_seconds)) > 2
+        for: 2m
+        labels:
+          severity: warn
+        annotations:
+          summary: "The clock of {{ $labels.instance }} differs from the Prometheus server by more than 2 seconds."

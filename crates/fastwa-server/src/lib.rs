@@ -16,6 +16,7 @@ pub mod keys;
 pub mod logging;
 pub mod media;
 pub mod messages;
+pub mod metrics;
 pub mod moves;
 pub mod multipart;
 pub mod pairing;

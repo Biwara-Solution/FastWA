@@ -21,6 +21,10 @@ A worker that starts without `FASTWA_MASTER_KEY` is sealed. It has no data key, 
 - `POST /api/v2/unseal` with the admin key delivers the master key. Every other route with a valid key answers `503`. A request with no valid key still answers `401`.
 - A wrong master key answers `403` and leaves the worker sealed.
 
+## Metrics
+
+`GET /metrics` is served on its own port (`FASTWA_METRICS_BIND`, default 9090) and needs no key, so that port belongs on the private network and never on a public route. The only label is the session status. No series carries a session name, a chat id, a phone number, a key, a token or message text; the metrics test checks this against a worker that holds all of them.
+
 ## Request limits
 
 - JSON bodies stop at 1 MB. The body is refused with `413` before it is parsed.

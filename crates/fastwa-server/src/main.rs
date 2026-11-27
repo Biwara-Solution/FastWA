@@ -14,7 +14,7 @@ use fastwa_server::resources::{LinuxStats, refresh_or_keep};
 use fastwa_server::serve::{serve, terminate_signal};
 use fastwa_server::spool::FileSpool;
 use fastwa_server::webhooks::WebhookSender;
-use fastwa_server::{AppState, hardening, logging, router, sandbox, sending, sessions};
+use fastwa_server::{AppState, hardening, logging, metrics, router, sandbox, sending, sessions};
 use fastwa_store::Store;
 use fastwa_whatsapp::{Inbound, WhatsappProtocol};
 use tokio::net::TcpListener;
@@ -98,6 +98,9 @@ async fn run(config: Config) -> Result<(), StartError> {
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(StartError::Listener)?;
+    let metrics_listener = TcpListener::bind(config.metrics_bind)
+        .await
+        .map_err(StartError::Listener)?;
     tracing::info!("fastwa listening");
     let clock = Arc::new(SystemClock);
     let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(
@@ -128,7 +131,8 @@ async fn run(config: Config) -> Result<(), StartError> {
     ));
     let delivery = tokio::spawn(sender.run());
     let mut state =
-        AppState::with_files(config, store, protocol, clock, spool, files.clone()).await?;
+        AppState::with_files(config, store, protocol, clock.clone(), spool, files.clone())
+            .await?;
     state.capacity = capacity.clone();
     if !state.store.is_sealed() {
         sessions::resume(&state).await;
@@ -147,6 +151,12 @@ async fn run(config: Config) -> Result<(), StartError> {
             }
         }
     });
+    let metrics = tokio::spawn(serve(
+        metrics_listener,
+        metrics::router(state.clone(), clock),
+        std::future::pending(),
+        CONNECTION_DRAIN,
+    ));
     let served = serve(
         listener,
         router(state.clone()),
@@ -158,6 +168,7 @@ async fn run(config: Config) -> Result<(), StartError> {
     )
     .await;
     watcher.abort();
+    metrics.abort();
     if tokio::time::timeout(SESSION_CLOSE, sessions::stop_all(&state))
         .await
         .is_err()

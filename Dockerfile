@@ -44,5 +44,5 @@ COPY --from=builder /src/target/release/fastwa /src/target/release/fastwa-mcp /u
 USER 10001:10001
 ENV FASTWA_DATA_DIR=/data
 VOLUME /data
-EXPOSE 3000
+EXPOSE 3000 9090
 ENTRYPOINT ["/usr/bin/tini", "--", "fastwa"]

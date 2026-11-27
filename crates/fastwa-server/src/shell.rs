@@ -1,15 +1,13 @@
-use std::collections::BTreeMap;
-
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use fastwa_core::capacity::percent;
-use fastwa_core::domain::{Engine, SessionStatus};
-use fastwa_core::port::{ResourceUsage, SessionStore};
+use fastwa_core::domain::Engine;
+use fastwa_core::port::ResourceUsage;
 use serde_json::{Value, json};
 
-use crate::access::label;
+use crate::access::session_counts;
 use crate::error::ApiError;
 use crate::resources::refresh_or_keep;
 use crate::state::AppState;
@@ -70,20 +68,7 @@ async fn load(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
         tracing::error!(%error, "resource stats failed");
         ApiError::Internal
     })?;
-    let mut sessions: BTreeMap<String, u64> = [
-        SessionStatus::Stopped,
-        SessionStatus::Starting,
-        SessionStatus::ScanQrCode,
-        SessionStatus::Working,
-        SessionStatus::Failed,
-    ]
-    .into_iter()
-    .map(|status| (label(status), 0))
-    .collect();
-    for record in state.store.list().await? {
-        let status = state.sessions.state(&record.name).status;
-        *sessions.entry(label(status)).or_default() += 1;
-    }
+    let sessions = session_counts(&state).await?;
     Ok(Json(json!({
         "sessions": sessions,
         "rssBytes": rss_bytes,

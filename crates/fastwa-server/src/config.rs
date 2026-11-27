@@ -14,6 +14,7 @@ pub const CONNECTION_DRAIN: Duration = Duration::from_secs(30);
 pub const SESSION_CLOSE: Duration = Duration::from_secs(10);
 
 const DEFAULT_BIND: &str = "0.0.0.0:3000";
+const DEFAULT_METRICS_BIND: &str = "0.0.0.0:9090";
 const DEFAULT_DATA_DIR: &str = "/data";
 const DEFAULT_MAX_BODY_BYTES: usize = 1_048_576;
 const DEFAULT_MAX_MEDIA_BYTES: u64 = 25 * 1024 * 1024;
@@ -102,6 +103,7 @@ impl WebhookAllow {
 #[derive(Debug, Clone)]
 pub struct Config {
     pub bind: SocketAddr,
+    pub metrics_bind: SocketAddr,
     pub data_dir: PathBuf,
     pub admin_key: Redacted,
     pub master_key: Option<Redacted>,
@@ -180,6 +182,7 @@ impl Config {
         }
         Ok(Self {
             bind: parsed(&lookup, "FASTWA_BIND", DEFAULT_BIND)?,
+            metrics_bind: parsed(&lookup, "FASTWA_METRICS_BIND", DEFAULT_METRICS_BIND)?,
             data_dir: PathBuf::from(
                 non_empty("FASTWA_DATA_DIR").unwrap_or_else(|| DEFAULT_DATA_DIR.to_owned()),
             ),
