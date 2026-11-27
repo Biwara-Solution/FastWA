@@ -12,3 +12,6 @@ workspace = true
 fastwa-core = { path = "../fastwa-core" }
 rusqlite.workspace = true
 thiserror.workspace = true
+aes-gcm.workspace = true
+getrandom.workspace = true
+zeroize.workspace = true
