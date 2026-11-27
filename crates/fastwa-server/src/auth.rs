@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,7 @@ struct Failures {
 }
 
 pub struct AuthState {
+    generation: AtomicU64,
     failures: Mutex<HashMap<IpAddr, Failures>>,
     verified: Mutex<HashMap<Digest256, (ApiKeyInfo, Instant)>>,
     buckets: Mutex<HashMap<String, Bucket>>,
@@ -55,6 +57,7 @@ impl AuthState {
     #[must_use]
     pub fn new(rate_per_second: u32, burst: u32) -> Self {
         Self {
+            generation: AtomicU64::new(0),
             failures: Mutex::new(HashMap::new()),
             verified: Mutex::new(HashMap::new()),
             buckets: Mutex::new(HashMap::new()),
@@ -63,7 +66,7 @@ impl AuthState {
         }
     }
 
-    fn verified(&self, token: &str) -> Option<ApiKeyInfo> {
+    pub fn verified(&self, token: &str) -> Option<ApiKeyInfo> {
         let key = digest(token);
         let mut verified = locked(&self.verified);
         match verified.get(&key) {
@@ -76,11 +79,18 @@ impl AuthState {
         }
     }
 
-    fn remember(&self, token: &str, info: &ApiKeyInfo) {
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    pub fn remember(&self, token: &str, info: &ApiKeyInfo, generation: u64) {
         if info.previous_until.is_some() {
             return;
         }
         let mut verified = locked(&self.verified);
+        if self.generation() != generation {
+            return;
+        }
         if verified.len() >= VERIFIED_KEY_CAPACITY {
             verified.retain(|_, (_, at)| at.elapsed() < VERIFIED_KEY_TTL);
         }
@@ -90,7 +100,10 @@ impl AuthState {
     }
 
     pub fn forget(&self, key_id: &str) {
-        locked(&self.verified).retain(|_, (info, _)| info.id != key_id);
+        let mut verified = locked(&self.verified);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        verified.retain(|_, (info, _)| info.id != key_id);
+        drop(verified);
         locked(&self.buckets).remove(key_id);
     }
 
@@ -142,9 +155,10 @@ async fn verify(state: &AppState, token: &str) -> Result<Option<ApiKeyInfo>, Api
     if let Some(info) = state.auth.verified(token) {
         return Ok(Some(info));
     }
+    let generation = state.auth.generation();
     let info = state.store.verify_api_key(token).await?;
     if let Some(info) = &info {
-        state.auth.remember(token, info);
+        state.auth.remember(token, info, generation);
     }
     Ok(info)
 }

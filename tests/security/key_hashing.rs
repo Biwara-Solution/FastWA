@@ -4,7 +4,8 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use fastwa_core::port::Redacted;
-use fastwa_store::{Error, Store};
+use fastwa_server::auth::AuthState;
+use fastwa_store::{ApiKeyInfo, Error, Store};
 use fastwa_tests::rig::{ADMIN_KEY, Rig, rig};
 use tower::ServiceExt;
 
@@ -84,4 +85,24 @@ async fn a_peer_that_keeps_failing_is_limited_before_any_hash_runs() {
         status_from(&rig, [10, 0, 0, 2], ADMIN_KEY).await,
         StatusCode::OK
     );
+}
+
+#[test]
+fn a_check_that_began_before_a_revoke_is_not_remembered_after_it() {
+    let auth = AuthState::new(100, 200);
+    let info = ApiKeyInfo {
+        id: "0123456789abcdef".to_owned(),
+        scopes: vec!["server:read".to_owned()],
+        sessions: Vec::new(),
+        recipients: Vec::new(),
+        daily_send_cap: None,
+        previous_until: None,
+    };
+    let began = auth.generation();
+    auth.forget(&info.id);
+    auth.remember("fwk_old", &info, began);
+    assert_eq!(auth.verified("fwk_old"), None);
+
+    auth.remember("fwk_new", &info, auth.generation());
+    assert_eq!(auth.verified("fwk_new"), Some(info));
 }
