@@ -12,6 +12,7 @@ use crate::port::{
     Clock, Outbox, OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionStore,
     StoreError, UnixMillis,
 };
+use crate::presence::PresenceBook;
 
 pub const DEFAULT_CONCURRENT_STARTS: usize = 8;
 pub const BACKOFF_FLOOR: Duration = Duration::from_secs(2);
@@ -105,6 +106,7 @@ pub struct Sessions {
     outbox: Option<Arc<dyn Outbox>>,
     start_slots: Semaphore,
     qr_slots: QrSlots,
+    presence: PresenceBook,
     states: Mutex<HashMap<SessionName, SessionState>>,
 }
 
@@ -125,6 +127,7 @@ impl Sessions {
             outbox: None,
             start_slots: Semaphore::new(concurrent_starts),
             qr_slots: QrSlots::default(),
+            presence: PresenceBook::default(),
             states: Mutex::new(HashMap::new()),
         }
     }
@@ -148,6 +151,11 @@ impl Sessions {
     #[must_use]
     pub fn qr(&self, name: &SessionName) -> Option<Redacted> {
         self.qr_slots.current(name, self.clock.now_millis())
+    }
+
+    #[must_use]
+    pub fn presence(&self) -> &PresenceBook {
+        &self.presence
     }
 
     pub async fn stop(&self, name: &SessionName) -> Result<(), SessionError> {
@@ -177,7 +185,6 @@ impl Sessions {
                         }
                         Some(ProtocolEvent::Connected) => {
                             slot = None;
-                            self.qr_slots.clear(name);
                             attempt = 0;
                             self.transition(name, Input::Connected).await?;
                         }
@@ -187,6 +194,9 @@ impl Sessions {
                         }
                         Some(ProtocolEvent::Disconnected { reason }) => break reason,
                         Some(other) => {
+                            if let ProtocolEvent::Presence { chat, state } = &other {
+                                self.presence.record(name, chat, *state);
+                            }
                             let now = self.clock.now_millis();
                             self.queue(name, outbox_events(name, &other, now), now)
                                 .await;
@@ -215,6 +225,12 @@ impl Sessions {
             *current = next;
             updated
         };
+        if updated != S::ScanQrCode {
+            self.qr_slots.clear(name);
+        }
+        if matches!(updated, S::Stopped | S::Failed) {
+            self.presence.forget(name);
+        }
         self.store.set_status(name, updated).await?;
         let now = self.clock.now_millis();
         self.queue(name, vec![status_event(name, updated, now)], now)

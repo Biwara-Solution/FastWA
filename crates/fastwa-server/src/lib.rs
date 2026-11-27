@@ -11,6 +11,7 @@ pub mod json;
 pub mod logging;
 pub mod messages;
 pub mod pairing;
+pub mod presence;
 pub mod sending;
 pub mod serve;
 pub mod sessions;
@@ -40,6 +41,7 @@ pub fn router(state: AppState) -> Router {
         .merge(sending::routes())
         .merge(messages::routes())
         .merge(contacts::routes())
+        .merge(presence::routes())
         .fallback(unknown_route)
         .layer(from_fn_with_state(state.clone(), auth::require_key))
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes))

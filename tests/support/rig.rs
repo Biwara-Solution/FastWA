@@ -165,6 +165,10 @@ impl Rig {
             .post("/api/sessions", &json!({"name": name, "start": true}))
             .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
+        self.wait_working(name).await;
+    }
+
+    pub async fn wait_working(&self, name: &str) {
         let session = SessionName::try_from(name).unwrap();
         for _ in 0..200 {
             self.protocol.emit(&session, ProtocolEvent::Connected).await;
