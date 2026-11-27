@@ -7,3 +7,8 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+fastwa-core = { path = "../fastwa-core" }
+rusqlite.workspace = true
+thiserror.workspace = true

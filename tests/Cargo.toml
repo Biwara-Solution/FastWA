@@ -11,6 +11,7 @@ fastwa-store = { path = "../crates/fastwa-store" }
 fastwa-whatsapp = { path = "../crates/fastwa-whatsapp" }
 async-trait.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 
 [lib]
@@ -23,6 +24,10 @@ path = "support/main.rs"
 [[test]]
 name = "sessions"
 path = "sessions/main.rs"
+
+[[test]]
+name = "store"
+path = "store/main.rs"
 
 [lints.rust]
 unsafe_code = "forbid"
