@@ -7,3 +7,4 @@
 /spikes/**/data
 /spikes/target
 /.claude
+/spikes/out
