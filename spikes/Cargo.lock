@@ -565,7 +565,10 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "env_logger",
+ "http",
  "tokio",
+ "tokio-websockets",
+ "ureq",
  "whatsapp-rust",
 ]
 

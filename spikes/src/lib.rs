@@ -12,6 +12,8 @@ use whatsapp_rust::prelude::{Event, EventKind, SqliteStore};
 use whatsapp_rust::traits::{Backend, DeviceStore};
 use whatsapp_rust::{Client, Jid, shutdown_signal};
 
+pub mod transport;
+
 pub type Builder = BotBuilder<Provided, Provided, Provided, Provided>;
 
 pub const STORE_FILE: &str = "wa.db";
