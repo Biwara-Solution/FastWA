@@ -338,6 +338,7 @@ async fn update(
         .transpose()?;
     let _tasks = state.running.lock().await;
     let mut record = existing(&state, &name).await?;
+    ensure_not_held(&state, &record.name)?;
     if let Some(prepared) = prepared {
         record.config = prepared.config_json;
         state.store.put(&record).await?;

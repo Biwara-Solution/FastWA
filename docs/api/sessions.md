@@ -94,6 +94,7 @@ Response `200`: the session object.
 | Status | When |
 | --- | --- |
 | `404` | No session has this name. |
+| `409` | An export of this session waits for a confirm or a rollback. Nothing changes. |
 | `422` | The config is refused for a reason listed under create. Nothing changes. |
 
 ## DELETE /api/sessions/{name}

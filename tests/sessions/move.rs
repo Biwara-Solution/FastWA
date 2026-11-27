@@ -240,3 +240,13 @@ async fn an_import_with_the_wrong_key_or_a_blocked_webhook_stores_nothing() {
     let (status, _) = import(&target, &exported["bundle"], TRANSFER_KEY).await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn a_held_session_refuses_a_config_update() {
+    let source = paired_source().await;
+    let (status, _) = export(&source, TRANSFER_KEY).await;
+    assert_eq!(status, StatusCode::OK);
+    let hook = json!({"webhooks": [{"url": "http://channels:8080/hooks/alpha"}]});
+    let (status, refused) = update_config(&source, hook).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+}
