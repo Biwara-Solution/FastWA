@@ -1,3 +1,6 @@
+use fastwa_core::domain::DomainError;
+use fastwa_core::port::StoreError;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("database file failed its integrity check: {0}")]
@@ -10,12 +13,27 @@ pub enum Error {
     WrongMasterKey,
     #[error("a sealed value failed authentication: wrong row, wrong column or altered bytes")]
     Tampered,
-    #[error("encryption or the system random source failed")]
+    #[error("encryption, hashing or the system random source failed")]
     CryptoFailed,
     #[error("the writer thread could not start or has stopped")]
     WriterStopped,
     #[error("the batch commit failed and nothing in it was written")]
     CommitFailed,
+    #[error("no such session")]
+    NoSuchSession,
+    #[error("stored json is unreadable: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("stored name is invalid: {0}")]
+    Domain(#[from] DomainError),
     #[error("sqlite failure: {0}")]
     Sqlite(#[from] rusqlite::Error),
+}
+
+impl From<Error> for StoreError {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Sealed => StoreError::Sealed,
+            other => StoreError::Failed(other.to_string()),
+        }
+    }
 }

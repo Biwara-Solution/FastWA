@@ -30,5 +30,9 @@ path = "sessions/main.rs"
 name = "store"
 path = "store/main.rs"
 
+[[test]]
+name = "security"
+path = "security/main.rs"
+
 [lints.rust]
 unsafe_code = "forbid"

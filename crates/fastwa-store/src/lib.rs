@@ -4,6 +4,8 @@
 mod crypto;
 mod db;
 mod error;
+mod keys;
+mod sessions;
 mod writer;
 
 use std::path::Path;
@@ -15,6 +17,8 @@ use zeroize::Zeroizing;
 pub use crypto::MasterKey;
 pub use db::SCHEMA_VERSION;
 pub use error::Error;
+pub use keys::ApiKeyInfo;
+pub use sessions::SessionNetwork;
 
 pub struct Store {
     reader: Mutex<Connection>,
