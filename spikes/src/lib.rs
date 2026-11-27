@@ -166,3 +166,23 @@ pub fn own_chat(client: &Client) -> Result<Jid> {
 pub fn verdict(spike: &str, pass: bool, measured: &str) {
     println!("{} {spike}: {measured}", if pass { "PASS" } else { "FAIL" });
 }
+
+pub async fn peak_growth_kb<F: std::future::Future>(work: F) -> (F::Output, u64) {
+    let baseline = rss_kb().unwrap_or(0);
+    let peak = Arc::new(AtomicU64::new(baseline));
+    let sampled = peak.clone();
+    let watcher = tokio::spawn(async move {
+        loop {
+            if let Some(kb) = rss_kb() {
+                sampled.fetch_max(kb, Ordering::Relaxed);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    let output = work.await;
+    watcher.abort();
+    (
+        output,
+        peak.load(Ordering::Relaxed).saturating_sub(baseline),
+    )
+}
