@@ -61,7 +61,7 @@ Request: `messageIds` is optional.
 {"session": "alpha", "chatId": "628000000000@c.us", "messageIds": ["false_628000000000@c.us_3EB0A1B2C3D4E5F60718"]}
 ```
 
-Response `201`: `{}`. Without `messageIds` nothing is marked.
+Response `201`: `{}`. Without `messageIds` the messages the session received in this chat in the last 7 days are marked, newest 100 at most.
 
 | Status | When |
 | --- | --- |

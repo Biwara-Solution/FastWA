@@ -1,0 +1,82 @@
+use async_trait::async_trait;
+use fastwa_core::domain::{ChatId, MessageId, SessionName};
+use fastwa_core::port::{MessageStore, RecentMessage, StoreError};
+
+use crate::{Error, Store};
+
+fn seconds(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+#[async_trait]
+impl MessageStore for Store {
+    async fn record(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        message: &RecentMessage,
+    ) -> Result<(), StoreError> {
+        let row = (
+            session.as_str().to_owned(),
+            chat.as_str().to_owned(),
+            message.id.as_str().to_owned(),
+            message.from_me,
+            seconds(message.at_secs),
+        );
+        self.write(move |conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO recent_messages (session, chat, id, from_me, at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                row,
+            )?;
+            Ok(())
+        })
+        .await?;
+        Ok(())
+    }
+
+    async fn recent(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        limit: usize,
+    ) -> Result<Vec<RecentMessage>, StoreError> {
+        let rows: Vec<(String, bool, i64)> = {
+            let conn = self.reader();
+            let mut statement = conn
+                .prepare(
+                    "SELECT id, from_me, at FROM recent_messages \
+                     WHERE session = ?1 AND chat = ?2 ORDER BY at DESC, id DESC LIMIT ?3",
+                )
+                .map_err(Error::from)?;
+            statement
+                .query_map(
+                    (session.as_str(), chat.as_str(), seconds(limit as u64)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .map_err(Error::from)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(Error::from)?
+        };
+        rows.into_iter()
+            .map(|(id, from_me, at)| {
+                Ok(RecentMessage {
+                    id: MessageId::try_from(id).map_err(Error::from)?,
+                    from_me,
+                    at_secs: u64::try_from(at).unwrap_or_default(),
+                })
+            })
+            .collect::<Result<_, Error>>()
+            .map_err(Into::into)
+    }
+
+    async fn sweep(&self, older_than_secs: u64) -> Result<u64, StoreError> {
+        let cutoff = seconds(older_than_secs);
+        let removed = self
+            .write(move |conn| {
+                Ok(conn.execute("DELETE FROM recent_messages WHERE at < ?1", [cutoff])? as u64)
+            })
+            .await?;
+        Ok(removed)
+    }
+}

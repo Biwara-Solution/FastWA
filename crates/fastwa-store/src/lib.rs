@@ -7,6 +7,7 @@ mod db;
 mod error;
 mod keys;
 mod outbox;
+mod recent;
 mod sends;
 mod sessions;
 mod signal;

@@ -35,6 +35,7 @@ impl Fixture {
         Messages::new(
             self.protocol.clone(),
             self.store.clone(),
+            self.store.clone(),
             self.clock.clone(),
             resend_pending,
         )
@@ -249,7 +250,7 @@ async fn the_sweep_frees_keys_older_than_seven_days() {
         .await
         .unwrap();
     fixture.clock.advance(DAY * 2);
-    assert_eq!(messages.sweep().await.unwrap(), 1);
+    assert_eq!(messages.sweep().await.unwrap(), 2);
     assert!(fixture.store.get("order-8:1").await.unwrap().is_none());
     assert!(fixture.store.get("order-8:2").await.unwrap().is_some());
     messages

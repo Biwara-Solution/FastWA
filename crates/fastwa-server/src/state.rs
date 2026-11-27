@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use fastwa_core::domain::SessionName;
 use fastwa_core::messages::Messages;
-use fastwa_core::port::{Clock, Idempotency, Protocol, SessionStore};
+use fastwa_core::port::{Clock, Idempotency, MessageStore, Protocol, SessionStore};
 use fastwa_core::sessions::{Sessions, SystemJitter};
 use fastwa_store::Store;
 use tokio::sync::Mutex;
@@ -36,9 +36,11 @@ impl AppState {
         let auth = Arc::new(AuthState::new(config.rate_per_second, config.rate_burst));
         let session_store: Arc<dyn SessionStore> = store.clone();
         let ledger: Arc<dyn Idempotency> = store.clone();
+        let recent: Arc<dyn MessageStore> = store.clone();
         let messages = Arc::new(Messages::new(
             protocol.clone(),
             ledger,
+            recent,
             clock.clone(),
             config.resend_pending,
         ));

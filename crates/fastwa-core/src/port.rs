@@ -277,6 +277,30 @@ pub trait Idempotency: Send + Sync {
     async fn sweep(&self, created_before: UnixMillis) -> Result<u64, StoreError>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentMessage {
+    pub id: MessageId,
+    pub from_me: bool,
+    pub at_secs: u64,
+}
+
+#[async_trait]
+pub trait MessageStore: Send + Sync {
+    async fn record(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        message: &RecentMessage,
+    ) -> Result<(), StoreError>;
+    async fn recent(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        limit: usize,
+    ) -> Result<Vec<RecentMessage>, StoreError>;
+    async fn sweep(&self, older_than_secs: u64) -> Result<u64, StoreError>;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SpoolId(pub u64);
 

@@ -1,10 +1,8 @@
-use std::time::Duration;
-
 use axum::http::{Method, StatusCode};
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
-use fastwa_core::port::{Idempotency, ProtocolEvent, SendState};
+use fastwa_core::port::{Idempotency, SendState};
 use fastwa_tests::fakes::Call;
-use fastwa_tests::rig::{Rig, rig, rig_scripted};
+use fastwa_tests::rig::{Rig, rig, working_rig};
 use serde_json::{Value, json};
 
 const CHAT: &str = "628000000000@c.us";
@@ -16,23 +14,6 @@ fn name(text: &str) -> SessionName {
 
 fn chat() -> ChatId {
     ChatId::try_from(CHAT).unwrap()
-}
-
-async fn working_rig() -> Rig {
-    let rig = rig_scripted(false, &[], vec![ProtocolEvent::Connected]).await;
-    rig.protocol.keep_events_open();
-    let (status, _) = rig
-        .post("/api/sessions", &json!({"name": "alpha", "start": true}))
-        .await;
-    assert_eq!(status, StatusCode::CREATED);
-    for _ in 0..200 {
-        let (_, session) = rig.get("/api/sessions/alpha").await;
-        if session["status"] == "WORKING" {
-            return rig;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the session never reached WORKING");
 }
 
 fn text_body() -> Value {

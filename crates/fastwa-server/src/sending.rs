@@ -6,7 +6,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
-use fastwa_core::messages::{Messages, Sent, bare_id};
+use fastwa_core::messages::{Messages, Sent};
 use fastwa_core::port::{SendState, SessionStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -118,10 +118,9 @@ async fn send_text(
 
 async fn send_seen(State(state): State<AppState>, ApiJson(request): ApiJson<SeenIn>) -> Reply {
     let session = working_session(&state, &request.session).await?;
-    let ids: Vec<MessageId> = request.message_ids.iter().map(bare_id).collect();
     state
-        .protocol
-        .mark_seen(&session, &request.chat_id, &ids)
+        .messages
+        .mark_seen(&session, &request.chat_id, &request.message_ids)
         .await?;
     Ok((StatusCode::CREATED, Json(json!({}))))
 }

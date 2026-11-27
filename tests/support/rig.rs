@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::fakes::{FakeClock, FakeProtocol};
 use axum::Router;
@@ -11,7 +12,7 @@ use fastwa_core::port::ProtocolEvent;
 use fastwa_server::config::Config;
 use fastwa_server::{AppState, router};
 use fastwa_store::{MasterKey, Store};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -184,4 +185,21 @@ impl Rig {
             .await;
         (reply.status, reply.body)
     }
+}
+
+pub async fn working_rig() -> Rig {
+    let rig = rig_scripted(false, &[], vec![ProtocolEvent::Connected]).await;
+    rig.protocol.keep_events_open();
+    let (status, _) = rig
+        .post("/api/sessions", &json!({"name": "alpha", "start": true}))
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    for _ in 0..200 {
+        let (_, session) = rig.get("/api/sessions/alpha").await;
+        if session["status"] == "WORKING" {
+            return rig;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the session never reached WORKING");
 }

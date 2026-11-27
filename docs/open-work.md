@@ -109,3 +109,22 @@
   keep the sealed body, so `fastwa_webhook_dead_total` and `/readyz` are not wired yet either.
 - `fastwa-server` webhooks: the outbox is read through the store's single read connection, so a large
   `due` list contends with API reads. The list is capped at 32 rows per session.
+
+- `fastwa-core::messages::Messages::record_event` is the one place that keeps the id and time of a received
+  message for the recent-ids route and for `sendSeen` without ids. Nothing calls it yet, because
+  `Sessions::run` drops inbound events. Task 1.14 must call it for every `ProtocolEvent::Message` it
+  writes to the outbox; until then the route lists only sent messages.
+- `fastwa-store` recent messages: chat ids are stored in the clear, since the route looks rows up by chat.
+  Seal or hash them if a stolen database file must not reveal who a number talked to.
+- `FASTWA_RESEND_PENDING=true`: recovery runs once at start. A worker that starts sealed cannot read the
+  sealed request of a pending row, so that row stays `pending` until the next restart. Spike S8 decides
+  whether the flag is ever turned on; if it is, run recovery again after unseal.
+- `fastwa-core::messages`: a send that WhatsApp refused with `NotConnected` is stored `failed` with
+  code `0`. A connection failure after the library accepted the message is stored `unknown`.
+- `fastwa-server` sending: `sendSeen`, `startTyping`, `stopTyping`, edit and delete answer `422` for a
+  session that is `STARTING`, `SCAN_QR_CODE` or `FAILED`, where WAHA waits up to a timeout for `WORKING`.
+- `fastwa-store` migrations: `0005_sends.sql` and `0006_recent_messages.sql` are numbered by their place in
+  the `MIGRATIONS` array. Other tasks that add a migration must renumber on merge.
+- Message ids are generated in `fastwa-core::messages` in WhatsApp Web's shape, `3EB0` and 18 hex
+  characters, from the standard library's random hasher seeds. The library's own generator needs a live
+  client and only hashes random bytes, so it adds nothing; swap it in if WhatsApp ever checks the shape.

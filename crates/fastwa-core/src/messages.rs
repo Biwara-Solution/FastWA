@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use crate::domain::{ChatId, DomainError, MessageId, SessionName};
 use crate::port::{
-    Clock, Idempotency, Protocol, ProtocolError, Redacted, Reservation, SendRecord, SendState,
-    StoreError, UnixMillis,
+    Clock, Idempotency, MessageStore, Protocol, ProtocolError, ProtocolEvent, RecentMessage,
+    Redacted, Reservation, SendRecord, SendState, StoreError, UnixMillis,
 };
 
 pub const KEY_TTL_MILLIS: UnixMillis = 7 * 24 * 60 * 60 * 1000;
 pub const NOT_SENT_CODE: u16 = 0;
+const SEEN_LOOKBACK: usize = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MessageError {
@@ -83,6 +84,7 @@ fn parse_request(request: &Redacted) -> Option<(SessionName, ChatId, &str)> {
 pub struct Messages {
     protocol: Arc<dyn Protocol>,
     ledger: Arc<dyn Idempotency>,
+    recent: Arc<dyn MessageStore>,
     clock: Arc<dyn Clock>,
     resend_pending: bool,
 }
@@ -92,12 +94,14 @@ impl Messages {
     pub fn new(
         protocol: Arc<dyn Protocol>,
         ledger: Arc<dyn Idempotency>,
+        recent: Arc<dyn MessageStore>,
         clock: Arc<dyn Clock>,
         resend_pending: bool,
     ) -> Self {
         Self {
             protocol,
             ledger,
+            recent,
             clock,
             resend_pending,
         }
@@ -115,6 +119,7 @@ impl Messages {
         let id = MessageId::try_from(format!("true_{chat}_{bare}"))?;
         let Some(key) = key else {
             self.protocol.send_text(session, chat, &bare, text).await?;
+            self.remember_sent(session, chat, bare, now).await;
             return Ok(Sent { id, at_millis: now });
         };
         let request = self
@@ -128,7 +133,67 @@ impl Messages {
         let outcome = self.protocol.send_text(session, chat, &bare, text).await;
         self.ledger.finish(key, outcome_state(&outcome)).await?;
         outcome?;
+        self.remember_sent(session, chat, bare, now).await;
         Ok(Sent { id, at_millis: now })
+    }
+
+    async fn remember_sent(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: MessageId,
+        at_millis: UnixMillis,
+    ) {
+        let message = RecentMessage {
+            id,
+            from_me: true,
+            at_secs: at_millis / 1000,
+        };
+        let _ = self.recent.record(session, chat, &message).await;
+    }
+
+    pub async fn record_event(
+        &self,
+        session: &SessionName,
+        event: &ProtocolEvent,
+    ) -> Result<(), StoreError> {
+        if let ProtocolEvent::Message {
+            id,
+            chat,
+            from_me,
+            timestamp_secs,
+            ..
+        } = event
+        {
+            let message = RecentMessage {
+                id: id.clone(),
+                from_me: *from_me,
+                at_secs: *timestamp_secs,
+            };
+            self.recent.record(session, chat, &message).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn mark_seen(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        ids: &[MessageId],
+    ) -> Result<(), MessageError> {
+        let ids: Vec<MessageId> = if ids.is_empty() {
+            self.recent
+                .recent(session, chat, SEEN_LOOKBACK)
+                .await?
+                .into_iter()
+                .filter(|message| !message.from_me)
+                .map(|message| message.id)
+                .collect()
+        } else {
+            ids.iter().map(bare_id).collect()
+        };
+        self.protocol.mark_seen(session, chat, &ids).await?;
+        Ok(())
     }
 
     pub async fn status(&self, key: &str) -> Result<Option<SendRecord>, StoreError> {
@@ -158,6 +223,8 @@ impl Messages {
 
     pub async fn sweep(&self) -> Result<u64, StoreError> {
         let oldest_kept = self.clock.now_millis().saturating_sub(KEY_TTL_MILLIS);
-        self.ledger.sweep(oldest_kept).await
+        let keys = self.ledger.sweep(oldest_kept).await?;
+        let messages = self.recent.sweep(oldest_kept / 1000).await?;
+        Ok(keys + messages)
     }
 }
