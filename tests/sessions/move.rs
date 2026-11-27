@@ -55,16 +55,13 @@ async fn update_config(source: &Rig, config: Value) -> (StatusCode, Value) {
         .await
 }
 
-async fn export(source: &Rig, key: &str) -> (StatusCode, Value) {
+async fn export(source: &Rig) -> (StatusCode, Value) {
     source
-        .post(
-            "/api/v2/sessions/alpha/export",
-            &json!({"transferKey": key}),
-        )
+        .post("/api/v2/sessions/alpha/export", &json!({}))
         .await
 }
 
-async fn import(target: &Rig, bundle: &Value, key: &str) -> (StatusCode, Value) {
+async fn import(target: &Rig, bundle: &Value, key: &Value) -> (StatusCode, Value) {
     target
         .post(
             "/api/v2/sessions/import",
@@ -99,7 +96,7 @@ async fn a_moved_session_starts_on_the_target_and_the_source_deletes_on_confirm(
     let (status, _) = update_config(&source, hook).await;
     assert_eq!(status, StatusCode::OK);
 
-    let (status, exported) = export(&source, TRANSFER_KEY).await;
+    let (status, exported) = export(&source).await;
     assert_eq!(status, StatusCode::OK, "{exported}");
     let (_, shown) = source.get("/api/sessions/alpha").await;
     assert_eq!(shown["status"], "STOPPED");
@@ -108,7 +105,7 @@ async fn a_moved_session_starts_on_the_target_and_the_source_deletes_on_confirm(
     let (status, _) = source.post("/api/sessions/alpha/start", &json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    let (status, imported) = import(&target, &exported["bundle"], TRANSFER_KEY).await;
+    let (status, imported) = import(&target, &exported["bundle"], &exported["transferKey"]).await;
     assert_eq!(status, StatusCode::CREATED, "{imported}");
     assert_eq!(imported["name"], "alpha");
     assert_eq!(imported["status"], "STOPPED");
@@ -173,7 +170,7 @@ async fn a_moved_session_starts_on_the_target_and_the_source_deletes_on_confirm(
 #[tokio::test]
 async fn an_unconfirmed_export_can_be_rolled_back_on_the_source() {
     let source = paired_source().await;
-    let (status, _) = export(&source, TRANSFER_KEY).await;
+    let (status, _) = export(&source).await;
     assert_eq!(status, StatusCode::OK);
 
     let (status, rolled) = source
@@ -199,7 +196,7 @@ async fn an_unconfirmed_export_can_be_rolled_back_on_the_source() {
 #[tokio::test]
 async fn a_held_session_does_not_resume_after_a_restart() {
     let source = paired_source().await;
-    let (status, _) = export(&source, TRANSFER_KEY).await;
+    let (status, _) = export(&source).await;
     assert_eq!(status, StatusCode::OK);
     source
         .store
@@ -219,34 +216,53 @@ async fn an_import_with_the_wrong_key_or_a_blocked_webhook_stores_nothing() {
     let source = paired_source().await;
     let hook = json!({"webhooks": [{"url": "http://channels:8080/hooks/alpha"}]});
     update_config(&source, hook).await;
-    let (_, exported) = export(&source, TRANSFER_KEY).await;
+    let (_, exported) = export(&source).await;
 
     let target = rig(false).await;
-    let (status, _) = import(&target, &exported["bundle"], OTHER_KEY).await;
+    let (status, _) = import(&target, &exported["bundle"], &json!(OTHER_KEY)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    let (status, _) = import(&target, &json!("bm90IGEgYnVuZGxl"), TRANSFER_KEY).await;
+    let (status, _) = import(&target, &json!("bm90IGEgYnVuZGxl"), &json!(TRANSFER_KEY)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     let strict = rig_with(false, &[("FASTWA_WEBHOOK_ALLOW", "hooks.internal")]).await;
-    let (status, _) = import(&strict, &exported["bundle"], TRANSFER_KEY).await;
+    let (status, _) = import(&strict, &exported["bundle"], &exported["transferKey"]).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     for rig in [&target, &strict] {
         assert_eq!(rig.get("/api/sessions?all=true").await.1, json!([]));
     }
 
-    let (status, _) = import(&target, &exported["bundle"], TRANSFER_KEY).await;
+    let (status, _) = import(&target, &exported["bundle"], &exported["transferKey"]).await;
     assert_eq!(status, StatusCode::CREATED);
-    let (status, _) = import(&target, &exported["bundle"], TRANSFER_KEY).await;
+    let (status, _) = import(&target, &exported["bundle"], &exported["transferKey"]).await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]
 async fn a_held_session_refuses_a_config_update() {
     let source = paired_source().await;
-    let (status, _) = export(&source, TRANSFER_KEY).await;
+    let (status, _) = export(&source).await;
     assert_eq!(status, StatusCode::OK);
     let hook = json!({"webhooks": [{"url": "http://channels:8080/hooks/alpha"}]});
     let (status, refused) = update_config(&source, hook).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+}
+
+#[tokio::test]
+async fn the_worker_makes_the_transfer_key_and_a_new_one_for_each_export() {
+    let source = paired_source().await;
+    let (status, first) = export(&source).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (_, second) = export(&source).await;
+    let key = first["transferKey"].as_str().unwrap();
+    assert_eq!(key.len(), 64);
+    assert!(key.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert_ne!(first["transferKey"], second["transferKey"]);
+    assert_ne!(first["bundle"], second["bundle"]);
+
+    let target = rig(false).await;
+    let (status, refused) = import(&target, &first["bundle"], &second["transferKey"]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let (status, _) = import(&target, &first["bundle"], &first["transferKey"]).await;
+    assert_eq!(status, StatusCode::CREATED);
 }

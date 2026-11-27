@@ -5,10 +5,12 @@ use axum::{Extension, Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fastwa_core::domain::SessionName;
+use fastwa_core::events::hex;
 use fastwa_core::port::SessionStore;
 use fastwa_store::{ApiKeyInfo, MasterKey, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use crate::config::master_key_from_hex;
 use crate::error::ApiError;
@@ -18,15 +20,10 @@ use crate::sessions::{existing, halt, live_view};
 use crate::state::AppState;
 
 const IMPORT_BODY_BYTES: usize = 64 * 1024 * 1024;
+const TRANSFER_KEY_BYTES: usize = 32;
 const NO_EXPORT_WAITING: &str = "no export is waiting for this session";
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ExportIn {
-    transfer_key: String,
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -64,9 +61,11 @@ async fn export(
     State(state): State<AppState>,
     Extension(key): Extension<ApiKeyInfo>,
     Path(name): Path<String>,
-    ApiJson(request): ApiJson<ExportIn>,
 ) -> Reply {
-    let transfer = transfer_key(&request.transfer_key)?;
+    let mut raw = Zeroizing::new([0_u8; TRANSFER_KEY_BYTES]);
+    getrandom::fill(raw.as_mut_slice()).map_err(|_| ApiError::Internal)?;
+    let transfer_key_text = Zeroizing::new(hex(raw.as_slice()));
+    let transfer = MasterKey::from_bytes(*raw);
     let mut tasks = state.running.lock().await;
     let record = existing(&state, &name).await?;
     halt(&state, &mut tasks, &record.name).await?;
@@ -78,7 +77,10 @@ async fn export(
         .await?;
     Ok((
         StatusCode::OK,
-        Json(json!({"bundle": STANDARD.encode(sealed)})),
+        Json(json!({
+            "bundle": STANDARD.encode(sealed),
+            "transferKey": transfer_key_text.as_str(),
+        })),
     ))
 }
 

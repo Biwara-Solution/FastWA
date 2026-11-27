@@ -57,13 +57,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "json_moves_export"
-path = "fuzz_targets/json_moves_export.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "json_moves_import"
 path = "fuzz_targets/json_moves_import.rs"
 test = false

@@ -184,28 +184,25 @@ Response `200`:
 
 Moves one number between two FastWA workers without a new QR scan. Wavely runs the steps under its placement lock: export on the source, import on the target, start the target, repoint the link, then confirm on the source. The source never goes back online by itself while an export waits, so two workers never hold the same keys online. All four routes need the admin key and write an audit row.
 
-The bundle holds the session's config, webhook and proxy secrets and every Signal key. It is sealed with `transferKey`, 64 hex characters that the caller makes for this one move and passes to both calls. Keep the bundle and the key apart and discard both after the confirm. The two workers may use different master keys.
+The bundle holds the session's config, webhook and proxy secrets and every Signal key. It is sealed with a transfer key that the source worker makes from its random source for each export and returns once, next to the bundle. The caller passes it to the import. The caller does not choose it, so a weak key cannot be set. Keep the bundle and the key apart and discard both after the confirm. The two workers may use different master keys.
 
 ### POST /api/v2/sessions/{name}/export
 
-Stops the session, marks it as exported and returns its sealed bundle. An exported session cannot be started, restarted, logged out or deleted, and it does not resume after a restart, until the export is confirmed or rolled back. Exporting again returns a fresh bundle.
+Stops the session, marks it as exported and returns its sealed bundle with the key that opens it. An exported session cannot be started, restarted, logged out, updated or deleted, and it does not resume after a restart, until the export is confirmed or rolled back. Exporting again returns a fresh bundle sealed with a fresh key.
 
-Request:
-
-```json
-{"transferKey": "<64 hex characters>"}
-```
+Request: no body. A body is ignored.
 
 Response `200`:
 
 ```json
-{"bundle": "<base64>"}
+{"bundle": "<base64>", "transferKey": "<64 hex characters>"}
 ```
+
+`transferKey` is shown only in this response.
 
 | Status | When |
 | --- | --- |
 | `404` | No session has this name. |
-| `422` | `transferKey` is not 64 hex characters, or another field is present. |
 | `502` | WhatsApp refused the stop. |
 
 ### POST /api/v2/sessions/import
@@ -223,7 +220,7 @@ Response `201`: the session object.
 | Status | When |
 | --- | --- |
 | `409` | A session with this name exists on the target. |
-| `422` | `transferKey` is not 64 hex characters, the bundle is not base64, was damaged or was sealed with another key, or its webhook host is not allowed by `FASTWA_WEBHOOK_ALLOW` on the target. Nothing is stored. |
+| `422` | `transferKey` is not the 64 hex characters that the export returned, the bundle is not base64, was damaged or was sealed with another key, or its webhook host is not allowed by `FASTWA_WEBHOOK_ALLOW` on the target. Nothing is stored. |
 | `503` | The target is above its memory or disk limit, or is draining. |
 
 ### POST /api/v2/sessions/{name}/export/confirm
