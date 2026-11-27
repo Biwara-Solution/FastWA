@@ -8,7 +8,7 @@ use crate::state::AppState;
 
 const PHONE_DIGITS: RangeInclusive<usize> = 7..=15;
 
-fn label(status: SessionStatus) -> String {
+pub(crate) fn label(status: SessionStatus) -> String {
     serde_json::to_string(&status).map_or_else(|_| String::new(), |text| text.replace('"', ""))
 }
 

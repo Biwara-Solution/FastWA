@@ -83,7 +83,17 @@
   line is not built. Add a request-id layer with the first route that logs per request.
 - `fastwa-server` shutdown: `terminate_signal` is not driven by a test, since a test cannot send
   `SIGTERM` to itself without unsafe code. `serve` and its drain window are tested with a shutdown
-  future. `/readyz` does not turn false while draining; task 1.22 adds that with the capacity marks.
+  future. `main` marks the worker as draining when the signal arrives, which `/readyz` reports; that
+  wiring in `main` has no test.
+- `fastwa-core::capacity`: `Capacity::acknowledging` is the flag that stops inbound acknowledgements
+  at 95% of the disk. Nothing reads it yet; the outbox task (1.14) must check it before it
+  acknowledges an inbound message to WhatsApp.
+- `fastwa-server` resources: `LinuxStats` reads cgroup v2 only. On cgroup v1 it falls back to
+  `/proc/meminfo`, which reports the host and not the container limit. Memory and disk are sampled
+  every 5 seconds and on `/readyz`, `/api/v2/server/load` and `POST /api/sessions`, so a burst between
+  samples can pass a mark. `Capacity` keeps the last decision when a sample fails.
+- `fastwa-server` presence: `PresenceBook` holds one entry per subscribed chat with no cap, and
+  `lastSeen` is always `null` because `ProtocolEvent::Presence` carries no timestamp.
 
 - `fastwa-server` binary: `main` wires `Unwired`, a placeholder `Protocol` whose `start` refuses and
   whose `stop` and `logout` succeed. Replace it with the `fastwa-whatsapp` adapter when that crate

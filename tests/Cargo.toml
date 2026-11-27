@@ -69,5 +69,9 @@ path = "contacts/main.rs"
 name = "presence"
 path = "presence/main.rs"
 
+[[test]]
+name = "capacity"
+path = "capacity/main.rs"
+
 [lints.rust]
 unsafe_code = "forbid"

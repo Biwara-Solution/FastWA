@@ -51,5 +51,6 @@ tower = { version = "0.5", features = ["util"] }
 qrcode = { version = "0.15", default-features = false }
 png = "0.18"
 base64 = "0.22"
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std"] }

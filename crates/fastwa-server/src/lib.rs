@@ -12,6 +12,7 @@ pub mod logging;
 pub mod messages;
 pub mod pairing;
 pub mod presence;
+pub mod resources;
 pub mod sending;
 pub mod serve;
 pub mod sessions;

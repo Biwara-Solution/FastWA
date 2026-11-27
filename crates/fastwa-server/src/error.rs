@@ -32,6 +32,10 @@ pub enum ApiError {
     Conflict(String),
     #[error("protocol failed: {0}")]
     Protocol(#[from] ProtocolError),
+    #[error(
+        "this worker takes no new sessions now: it is above its memory or disk limit, or it is shutting down"
+    )]
+    AtCapacity,
     #[error("internal error")]
     Internal,
 }
@@ -42,7 +46,7 @@ impl ApiError {
         match self {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden | Self::WrongMasterKey => StatusCode::FORBIDDEN,
-            Self::Sealed => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Sealed | Self::AtCapacity => StatusCode::SERVICE_UNAVAILABLE,
             Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,

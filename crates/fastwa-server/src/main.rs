@@ -2,10 +2,12 @@
 
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use fastwa_core::sessions::SystemJitter;
 use fastwa_server::clock::SystemClock;
 use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_from_hex};
+use fastwa_server::resources::refresh_or_keep;
 use fastwa_server::serve::{serve, terminate_signal};
 use fastwa_server::unwired::Unwired;
 use fastwa_server::webhooks::WebhookSender;
@@ -13,6 +15,8 @@ use fastwa_server::{AppState, logging, router, sending, sessions};
 use fastwa_store::Store;
 use tokio::net::TcpListener;
 use tracing::level_filters::LevelFilter;
+
+const CAPACITY_REFRESH: Duration = Duration::from_secs(5);
 
 #[derive(Debug, thiserror::Error)]
 enum StartError {
@@ -70,13 +74,27 @@ async fn run(config: Config) -> Result<(), StartError> {
         tracing::warn!(%error, "pending sends were not settled");
     }
     tokio::spawn(sending::maintain(state.messages.clone()));
+    let capacity = state.capacity.clone();
+    let watcher = tokio::spawn({
+        let capacity = capacity.clone();
+        async move {
+            loop {
+                refresh_or_keep(&capacity);
+                tokio::time::sleep(CAPACITY_REFRESH).await;
+            }
+        }
+    });
     let served = serve(
         listener,
         router(state.clone()),
-        terminate_signal(),
+        async move {
+            terminate_signal().await;
+            capacity.begin_drain();
+        },
         CONNECTION_DRAIN,
     )
     .await;
+    watcher.abort();
     if tokio::time::timeout(SESSION_CLOSE, sessions::stop_all(&state))
         .await
         .is_err()

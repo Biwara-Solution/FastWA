@@ -15,6 +15,7 @@ use tokio::task::JoinHandle;
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
+use crate::resources::refresh_or_keep;
 use crate::state::AppState;
 
 const WEBHOOK_EVENTS: [&str; 8] = [
@@ -225,6 +226,10 @@ pub async fn stop_all(state: &AppState) {
 }
 
 async fn create(State(state): State<AppState>, ApiJson(request): ApiJson<CreateIn>) -> Reply {
+    refresh_or_keep(&state.capacity);
+    if !state.capacity.accepting() {
+        return Err(ApiError::AtCapacity);
+    }
     let prepared = prepare(&state, request.config.unwrap_or_default())?;
     let mut tasks = state.running.lock().await;
     if state.store.get(&request.name).await?.is_some() {

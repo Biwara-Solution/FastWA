@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::missing_errors_doc)]
 
+pub mod capacity;
 pub mod domain;
 pub mod events;
 pub mod messages;

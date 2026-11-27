@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use fastwa_core::capacity::Capacity;
 use fastwa_core::domain::SessionName;
 use fastwa_core::messages::Messages;
 use fastwa_core::port::{Clock, Idempotency, MessageStore, Protocol, SessionStore};
@@ -11,6 +12,7 @@ use tokio::task::JoinHandle;
 
 use crate::auth::AuthState;
 use crate::config::Config;
+use crate::resources::LinuxStats;
 
 pub type RunningSessions = Mutex<HashMap<SessionName, JoinHandle<()>>>;
 
@@ -23,6 +25,7 @@ pub struct AppState {
     pub sessions: Arc<Sessions>,
     pub messages: Arc<Messages>,
     pub running: Arc<RunningSessions>,
+    pub capacity: Arc<Capacity>,
 }
 
 impl AppState {
@@ -54,6 +57,9 @@ impl AppState {
             )
             .with_outbox(store.clone()),
         );
+        let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(
+            config.data_dir.clone(),
+        ))));
         Ok(Self {
             config: Arc::new(config),
             store,
@@ -62,6 +68,7 @@ impl AppState {
             sessions,
             messages,
             running: Arc::default(),
+            capacity,
         })
     }
 }

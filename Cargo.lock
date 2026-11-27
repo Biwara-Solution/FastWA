@@ -603,6 +603,7 @@ dependencies = [
  "getrandom 0.4.3",
  "png",
  "qrcode",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror",

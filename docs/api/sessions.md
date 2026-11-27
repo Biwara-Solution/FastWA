@@ -57,6 +57,7 @@ Response `201`: the session object. With `start` true the status is `STARTING`.
 | Status | When |
 | --- | --- |
 | `409` | A session with this name exists. Nothing changes. |
+| `503` | The worker is at 80% of its memory limit or 85% of its disk, or it is draining. Place the session on another worker. See [GET /api/v2/server/load](server.md#get-apiv2serverload). |
 | `422` | `name` is missing or not valid, the webhook host is not allowed, there is more than one webhook, an event or retry policy is unknown, `proxy.server` is empty, or a field has the wrong type. |
 
 ## GET /api/sessions

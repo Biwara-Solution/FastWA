@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::fakes::{FakeClock, FakeProtocol};
+use crate::fakes::{FakeClock, FakeProtocol, FakeStats};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
+use fastwa_core::capacity::Capacity;
 use fastwa_core::domain::SessionName;
 use fastwa_core::port::ProtocolEvent;
 use fastwa_server::config::Config;
@@ -45,6 +46,7 @@ pub struct Rig {
     pub store: Arc<Store>,
     pub protocol: Arc<FakeProtocol>,
     pub clock: Arc<FakeClock>,
+    pub stats: Arc<FakeStats>,
     pub state: AppState,
     pub router: Router,
 }
@@ -69,7 +71,8 @@ pub async fn rig_scripted(
     }
     let protocol = Arc::new(FakeProtocol::new(script));
     let clock = Arc::new(FakeClock::new(0));
-    let state = AppState::new(
+    let fake_usage = Arc::new(FakeStats::default());
+    let mut state = AppState::new(
         config(overrides),
         store.clone(),
         protocol.clone(),
@@ -77,11 +80,13 @@ pub async fn rig_scripted(
     )
     .await
     .unwrap();
+    state.capacity = Arc::new(Capacity::new(fake_usage.clone()));
     Rig {
         dir,
         store,
         protocol,
         clock,
+        stats: fake_usage,
         router: router(state.clone()),
         state,
     }

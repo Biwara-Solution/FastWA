@@ -28,7 +28,7 @@ Errors: none.
 
 ## GET /readyz
 
-Readiness. The worker is ready when the store is unsealed.
+Readiness. The worker is ready when the store is unsealed, it is not shutting down, and it is under its memory and disk high-water marks.
 
 Response `200`:
 
@@ -39,6 +39,44 @@ Response `200`:
 | Status | When |
 | --- | --- |
 | `503` | The store is sealed. Body `{"status": "sealed"}`. Call `POST /api/v2/unseal`. |
+| `503` | The worker got `SIGTERM` and is draining. Body `{"status": "draining"}`. |
+| `503` | Memory use is at 80% of the limit or more, or the disk is at 85% or more. Body `{"status": "full"}`. See [GET /api/v2/server/load](#get-apiv2serverload). |
+
+## GET /api/v2/server/load
+
+Reports what the worker holds and whether it takes new sessions. Wavely reads it to place sessions.
+
+Request: no body.
+
+Response `200`:
+
+```json
+{
+  "sessions": {"STOPPED": 2, "STARTING": 0, "SCAN_QR_CODE": 0, "WORKING": 1, "FAILED": 0},
+  "rssBytes": 52428800,
+  "memory": {"usedBytes": 1073741824, "limitBytes": 2147483648, "usedPercent": 50},
+  "disk": {"usedBytes": 4294967296, "limitBytes": 21474836480, "usedPercent": 20},
+  "accepting": true,
+  "acknowledging": true,
+  "draining": false
+}
+```
+
+`memory` is the container's memory use without reclaimable page cache, against the container limit from cgroup v2 `memory.max`. Without a cgroup v2 limit it is the host's use against its total memory, read from `/proc/meminfo`. `disk` is the filesystem that holds `FASTWA_DATA_DIR`. `rssBytes` is the worker process's resident set.
+
+| Field | Meaning |
+| --- | --- |
+| `accepting` | `false` when memory is at 80% of the limit or more, the disk is at 85% or more, or the worker is draining. `POST /api/sessions` answers `503` while it is `false`. Running sessions are not touched. |
+| `acknowledging` | `false` when the disk is at 95% or more. The worker then stops acknowledging inbound messages, so WhatsApp holds them until space is free. |
+| `draining` | `true` after `SIGTERM`. |
+
+The worker re-reads its usage every 5 seconds and on every call to this route, `/readyz` and `POST /api/sessions`.
+
+Needs `X-Api-Key`. Errors: the ones every keyed route can return, listed in [keys.md](keys.md#errors-on-any-route), and:
+
+| Status | When |
+| --- | --- |
+| `500` | The worker cannot read its memory, disk or process stats. |
 
 ## GET /api/server/version
 

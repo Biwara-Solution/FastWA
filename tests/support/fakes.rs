@@ -7,8 +7,9 @@ use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::port::{
     Clock, ConvertError, Converter, Idempotency, Outbox, OutboxEntry, OutboxEvent, Protocol,
-    ProtocolError, ProtocolEvent, Redacted, Reservation, SendRecord, SendState, SessionRecord,
-    SessionStore, Spool, SpoolError, SpoolId, StateOp, StoreError, UnixMillis,
+    ProtocolError, ProtocolEvent, Redacted, Reservation, ResourceStats, ResourceUsage, SendRecord,
+    SendState, SessionRecord, SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError,
+    StoreError, UnixMillis,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -628,5 +629,52 @@ impl Clock for FakeClock {
         let deadline = self.now_millis().saturating_add(millis(duration));
         let mut ticks = self.now.subscribe();
         let _ = ticks.wait_for(|now| *now >= deadline).await;
+    }
+}
+
+pub struct FakeStats {
+    usage: Mutex<ResourceUsage>,
+    failing: AtomicBool,
+}
+
+impl Default for FakeStats {
+    fn default() -> Self {
+        Self {
+            usage: Mutex::new(ResourceUsage {
+                rss_bytes: 50_000,
+                memory_used_bytes: 100,
+                memory_limit_bytes: 1_000,
+                disk_used_bytes: 100,
+                disk_total_bytes: 1_000,
+            }),
+            failing: AtomicBool::new(false),
+        }
+    }
+}
+
+impl FakeStats {
+    pub fn set_memory(&self, used: u64, limit: u64) {
+        let mut usage = locked(&self.usage);
+        usage.memory_used_bytes = used;
+        usage.memory_limit_bytes = limit;
+    }
+
+    pub fn set_disk(&self, used: u64, total: u64) {
+        let mut usage = locked(&self.usage);
+        usage.disk_used_bytes = used;
+        usage.disk_total_bytes = total;
+    }
+
+    pub fn fail(&self, failing: bool) {
+        self.failing.store(failing, Ordering::SeqCst);
+    }
+}
+
+impl ResourceStats for FakeStats {
+    fn sample(&self) -> Result<ResourceUsage, StatsError> {
+        if self.failing.load(Ordering::SeqCst) {
+            return Err(StatsError("the fake stats source is failing".into()));
+        }
+        Ok(*locked(&self.usage))
     }
 }
