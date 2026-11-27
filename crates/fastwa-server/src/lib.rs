@@ -8,6 +8,7 @@ pub mod clock;
 pub mod config;
 pub mod contacts;
 pub mod convert;
+pub mod dead_letters;
 pub mod error;
 pub mod files;
 pub mod hardening;
@@ -52,6 +53,7 @@ pub fn router(state: AppState) -> Router {
         .merge(backup::routes())
         .merge(moves::routes())
         .merge(keys::routes())
+        .merge(dead_letters::routes())
         .merge(sessions::routes())
         .merge(pairing::routes())
         .merge(sending::routes())

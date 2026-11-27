@@ -5,6 +5,7 @@ mod backup;
 mod cache;
 mod crypto;
 mod db;
+mod dead;
 mod error;
 mod keys;
 mod metrics;
@@ -25,6 +26,7 @@ use zeroize::Zeroizing;
 
 pub use crypto::MasterKey;
 pub use db::SCHEMA_VERSION;
+pub use dead::DeadLetter;
 pub use error::Error;
 pub use keys::{ADMIN_ID, ADMIN_SCOPE, ApiKeyInfo, NewKey};
 pub use metrics::OutboxStats;

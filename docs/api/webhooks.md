@@ -89,7 +89,7 @@ A `message` or `message.any` for a photo, video, voice note or document has `has
 | `2xx` | Delivered. The row's body is blanked and only its ids and times stay for 7 days. |
 | `429`, any `5xx`, a connection failure, or no answer in 10 seconds | Retried. |
 | `1xx`, `3xx` | Retried. FastWA does not follow redirects. |
-| any other `4xx` | Moved to the dead-letter table at once. |
+| any other `4xx` | Moved to the dead-letter table at once. See [Dead letters](#dead-letters). |
 
 Retries come 1 second, 5 seconds, 30 seconds and 2 minutes after the failures before them, then every 5 minutes, each delay raised by a random 0 to 20 percent. An event still undelivered 24 hours after it was queued moves to the dead-letter table without another attempt.
 
@@ -99,3 +99,41 @@ Retries come 1 second, 5 seconds, 30 seconds and 2 minutes after the failures be
 - At most 32 requests are in flight across the worker.
 - Sessions are served round-robin, each behind a token bucket of 10 events, refilled at 10 per second, so one flooded session does not delay another.
 - Events are stored sealed on disk, so they survive a restart. A message is acknowledged to WhatsApp only after its event is committed with the Signal state it came with.
+
+## Dead letters
+
+An event moves to the dead-letter table after a `4xx` other than `429`, or when it is still undelivered 24 hours after it was queued. It keeps its sealed body. The worker stays ready (`/readyz` is unaffected), `fastwa_webhook_dead_total` counts the move and `fastwa_webhook_dead_letters` counts the rows held. Both routes need the admin key.
+
+### GET /api/v2/webhooks/dead
+
+Lists dead letters, oldest first. The list names each event; it never carries the body, the chat or the sender.
+
+Query: `session` limits the list to one session. `limit` is 1 to 1000, default 100.
+
+Response `200`:
+
+```json
+[{"id": 14, "session": "alpha", "event": "message", "eventId": "evt_5c1f0e8d2a7b49c3e6f10a8b2d", "attempts": 6, "enqueuedAt": 1790000008000}]
+```
+
+| Status | When |
+| --- | --- |
+| `422` | `session` is not a valid session name, or `limit` is not a number from 1 to 1000. |
+
+### POST /api/v2/webhooks/dead/replay
+
+Puts dead letters back in the outbox. Each one gets zero attempts and a fresh 24-hour window, and keeps its place in its chat, so it is delivered before events queued after it. The webhook answer decides what happens next, as for any event. The call writes an audit row.
+
+Request: send `{}` to replay everything, `{"session": "alpha"}` for one session, `{"ids": [14, 15]}` for chosen ids, or both to replay the ids of that session. Unknown fields are refused.
+
+Response `200`:
+
+```json
+{"replayed": 2}
+```
+
+`replayed` counts the dead letters taken from the table. An id that is not held is skipped, so replaying twice is safe. A letter whose event already sits in the outbox is dropped from the table and not queued twice.
+
+| Status | When |
+| --- | --- |
+| `422` | `session` is not a valid session name, `ids` is not a list of numbers, or another field is present. |

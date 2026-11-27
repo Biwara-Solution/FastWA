@@ -34,6 +34,7 @@ pub struct AppState {
     pub converter: Arc<dyn Converter>,
     pub media_jobs: Arc<MediaJobs>,
     pub files: Arc<Files>,
+    pub clock: Arc<dyn Clock>,
 }
 
 impl AppState {
@@ -80,7 +81,7 @@ impl AppState {
             Sessions::new(
                 protocol.clone(),
                 session_store,
-                clock,
+                clock.clone(),
                 Arc::new(SystemJitter),
                 config.concurrent_starts,
             )
@@ -111,6 +112,7 @@ impl AppState {
             converter,
             media_jobs: Arc::new(MediaJobs::default()),
             files,
+            clock,
         })
     }
 }

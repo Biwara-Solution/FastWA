@@ -40,7 +40,7 @@ async fn enqueue(rig: &Rig, key: &str, now: u64) {
 }
 
 async fn scrape(rig: &Rig) -> String {
-    let app = metrics::router(rig.state.clone(), rig.clock.clone());
+    let app = metrics::router(rig.state.clone());
     let request = Request::get("/metrics").body(Body::empty()).unwrap();
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);

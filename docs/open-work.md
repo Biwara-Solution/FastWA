@@ -141,8 +141,8 @@
   follows the fixed schedule in `docs/api/webhooks.md`.
 - `fastwa-server` webhooks: the sender polls the outbox every 200 ms when idle, and acts on a row's
   session settings as they are at delivery time. A session deleted while events wait drops them as
-  delivered. Dead letters have no listing or replay until the v2 routes of the dead-letter task; they
-  keep the sealed body.
+  delivered. Dead letters are listed and replayed through the v2 routes; the list takes
+  only `limit` and `session`, so a worker with more than 1000 held needs a replay before the rest show.
 - `fastwa-server` webhooks: the outbox is read through the store's single read connection, so a large
   `due` list contends with API reads. The list is capped at 32 rows per session.
 

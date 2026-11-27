@@ -1,12 +1,10 @@
-use std::fmt::{Display, Write};
-use std::sync::Arc;
-
 use axum::Router;
 use axum::extract::State;
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use fastwa_core::port::{Clock, ResourceUsage};
+use fastwa_core::port::ResourceUsage;
+use std::fmt::{Display, Write};
 
 use crate::access::session_counts;
 use crate::error::ApiError;
@@ -18,7 +16,6 @@ const MILLIS: u64 = 1000;
 #[derive(Clone)]
 struct MetricsState {
     app: AppState,
-    clock: Arc<dyn Clock>,
     started_at_seconds: u64,
 }
 
@@ -39,13 +36,12 @@ impl Page {
     }
 }
 
-pub fn router(state: AppState, clock: Arc<dyn Clock>) -> Router {
-    let started_at_seconds = clock.now_millis() / MILLIS;
+pub fn router(state: AppState) -> Router {
+    let started_at_seconds = state.clock.now_millis() / MILLIS;
     Router::new()
         .route("/metrics", get(scrape))
         .with_state(MetricsState {
             app: state,
-            clock,
             started_at_seconds,
         })
 }
@@ -84,7 +80,7 @@ fn resource_series(page: &mut Page, usage: &ResourceUsage) {
 
 async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError> {
     let app = &state.app;
-    let now_millis = state.clock.now_millis();
+    let now_millis = app.clock.now_millis();
     let mut page = Page(String::new());
     page.gauge(
         "fastwa_sealed",
