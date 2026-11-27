@@ -6,9 +6,11 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 
 use crate::domain::{SessionName, SessionStatus as S};
+use crate::events::{outbox_events, status_event};
 use crate::pairing::QrSlots;
 use crate::port::{
-    Clock, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionStore, StoreError,
+    Clock, Outbox, OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionStore,
+    StoreError, UnixMillis,
 };
 
 pub const DEFAULT_CONCURRENT_STARTS: usize = 8;
@@ -100,6 +102,7 @@ pub struct Sessions {
     store: Arc<dyn SessionStore>,
     clock: Arc<dyn Clock>,
     jitter: Arc<dyn Jitter>,
+    outbox: Option<Arc<dyn Outbox>>,
     start_slots: Semaphore,
     qr_slots: QrSlots,
     states: Mutex<HashMap<SessionName, SessionState>>,
@@ -119,10 +122,17 @@ impl Sessions {
             store,
             clock,
             jitter,
+            outbox: None,
             start_slots: Semaphore::new(concurrent_starts),
             qr_slots: QrSlots::default(),
             states: Mutex::new(HashMap::new()),
         }
+    }
+
+    #[must_use]
+    pub fn with_outbox(mut self, outbox: Arc<dyn Outbox>) -> Self {
+        self.outbox = Some(outbox);
+        self
     }
 
     #[must_use]
@@ -176,7 +186,11 @@ impl Sessions {
                             return Ok(());
                         }
                         Some(ProtocolEvent::Disconnected { reason }) => break reason,
-                        Some(_) => {}
+                        Some(other) => {
+                            let now = self.clock.now_millis();
+                            self.queue(name, outbox_events(name, &other, now), now)
+                                .await;
+                        }
                         None => break "connection closed".to_owned(),
                     }
                 },
@@ -202,6 +216,17 @@ impl Sessions {
             updated
         };
         self.store.set_status(name, updated).await?;
+        let now = self.clock.now_millis();
+        self.queue(name, vec![status_event(name, updated, now)], now)
+            .await;
         Ok(())
+    }
+
+    async fn queue(&self, name: &SessionName, events: Vec<OutboxEvent>, now: UnixMillis) {
+        if let Some(outbox) = &self.outbox
+            && !events.is_empty()
+        {
+            let _ = outbox.commit(name, Vec::new(), events, now).await;
+        }
     }
 }

@@ -1,0 +1,18 @@
+{
+  "id": "evt_d1a444ed66d423ca3351501c28",
+  "timestamp": 1790000040000,
+  "event": "message.reaction",
+  "session": "wv_alpha",
+  "engine": "FASTWA",
+  "payload": {
+    "id": "false_628000000001@c.us_d1a444ed66d423ca3351501c28",
+    "timestamp": 1790000040,
+    "from": "628000000001@c.us",
+    "to": null,
+    "fromMe": false,
+    "reaction": {
+      "text": "👍",
+      "messageId": "true_628000000001@c.us_3EB0000000000002"
+    }
+  }
+}

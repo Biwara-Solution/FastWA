@@ -1,0 +1,17 @@
+{
+  "id": "evt_6cd485d8529d3c43ed76d14dc0",
+  "timestamp": 1790000100000,
+  "event": "presence.update",
+  "session": "wv_alpha",
+  "engine": "FASTWA",
+  "payload": {
+    "id": "628000000001@c.us",
+    "presences": [
+      {
+        "participant": "628000000001@c.us",
+        "lastKnownPresence": "typing",
+        "lastSeen": null
+      }
+    ]
+  }
+}

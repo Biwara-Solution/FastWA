@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
-use fastwa_core::port::{Protocol, ProtocolError, ProtocolEvent, Redacted, SignalState};
+use fastwa_core::port::{
+    Clock, Outbox, Protocol, ProtocolError, ProtocolEvent, Redacted, SignalState,
+};
 use tokio::sync::mpsc;
 use whatsapp_rust::pair_code::PairCodeOptions;
 use whatsapp_rust::prelude::{Bot, BotHandle, Client, Event, EventDelivery, EventKind, wa};
@@ -16,6 +18,7 @@ use whatsapp_rust::{ClientError, IqError, Jid, RevokeType, SendError, SendOption
 use crate::backend::SessionBackend;
 use crate::chat::{chat_id, jid};
 use crate::events::{ends_connection, map_event};
+use crate::inbound::InboundHook;
 
 const EVENT_QUEUE: usize = 256;
 const WATCHED: [EventKind; 16] = [
@@ -76,6 +79,7 @@ async fn forward(event: &Event, client: &Arc<Client>, events: &mpsc::Sender<Prot
 
 pub struct WhatsappProtocol {
     state: Arc<dyn SignalState>,
+    inbound: Option<(Arc<dyn Outbox>, Arc<dyn Clock>)>,
     websocket_url: Option<String>,
     running: Mutex<HashMap<SessionName, BotHandle>>,
 }
@@ -85,6 +89,7 @@ impl WhatsappProtocol {
     pub fn new(state: Arc<dyn SignalState>) -> Self {
         Self {
             state,
+            inbound: None,
             websocket_url: None,
             running: Mutex::default(),
         }
@@ -93,6 +98,12 @@ impl WhatsappProtocol {
     #[must_use]
     pub fn with_websocket_url(mut self, url: String) -> Self {
         self.websocket_url = Some(url);
+        self
+    }
+
+    #[must_use]
+    pub fn with_inbound(mut self, outbox: Arc<dyn Outbox>, clock: Arc<dyn Clock>) -> Self {
+        self.inbound = Some((outbox, clock));
         self
     }
 
@@ -119,17 +130,29 @@ impl WhatsappProtocol {
         if let Some(url) = &self.websocket_url {
             transport = transport.with_url(url.clone());
         }
-        Bot::builder()
+        let watched: Vec<EventKind> = WATCHED
+            .into_iter()
+            .filter(|kind| self.inbound.is_none() || *kind != EventKind::Messages)
+            .collect();
+        let mut builder = Bot::builder()
             .with_backend_arc(self.backend(session))
             .with_transport_factory(transport)
             .skip_history_sync()
             .with_event_delivery(EventDelivery::Ordered {
                 capacity: EVENT_QUEUE,
             })
-            .on_event_for(&WATCHED, move |event, client| {
+            .on_event_for(&watched, move |event, client| {
                 let events = events.clone();
                 async move { forward(&event, &client, &events).await }
-            })
+            });
+        if let Some((outbox, clock)) = &self.inbound {
+            builder = builder.with_inbound_durability_hook(InboundHook::new(
+                session.clone(),
+                Arc::clone(outbox),
+                Arc::clone(clock),
+            ));
+        }
+        builder
             .build()
             .await
             .map_err(|_| ProtocolError::Failed("could not build the whatsapp client".into()))

@@ -4,8 +4,10 @@
 mod backend;
 mod chat;
 mod events;
+mod inbound;
 mod protocol;
 
 pub use backend::SessionBackend;
 pub use events::{ends_connection, map_event};
+pub use inbound::{InboundHook, commit_inbound};
 pub use protocol::WhatsappProtocol;

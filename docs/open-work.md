@@ -18,9 +18,10 @@
   empty means every session or none.
 
 - `fastwa-core::sessions::Sessions::run` keeps the latest QR value per session (`QrSlots`) and
-  reads everything else for the lifecycle only. Pair codes and inbound messages are dropped inside
-  the loop: the pair code reaches the caller through `Protocol::request_pair_code`, and task 1.14
-  (outbox) must give `run` a sink for inbound messages.
+  queues acks, presence and status changes on the outbox through `with_outbox`, with a plain commit:
+  a crash between the event and its commit loses it. Only messages, edits, deletes and reactions go
+  through the durability hook and are at-least-once. The pair code reaches the caller through
+  `Protocol::request_pair_code`, not through the loop.
 - `fastwa-core::pairing`: a QR value is served for 60 seconds after `run` receives it, because
   `ProtocolEvent::Qr` carries no timeout. WhatsApp's first code lasts 60 seconds and later ones 20,
   and the library sends a new event for each, so a stale code is only served if the library stalls.
@@ -44,6 +45,15 @@
   an event when it is full. Task 1.15 installs the library's inbound durability hook, on the outbox that task
   1.14 added, so an inbound message is written to the outbox before it is acknowledged, which removes
   the drop.
+- `fastwa-whatsapp` inbound: the durability hook is installed only when `WhatsappProtocol::with_inbound`
+  is called. `main` still wires `Unwired`, so the hook is not live until that is replaced. Without it
+  messages arrive through the lifecycle channel and are queued without the at-least-once guarantee.
+- `fastwa-core` events: envelopes carry no `me` and no media. `hasMedia` is always false and `body` is
+  empty for a message with no text or caption; the media receive task adds `media`, `mimetype` and the
+  file URL. `from` or `to` is `null` on the linked account's side because `me` is unknown until pairing.
+  A phone-sent message always reads `source: "app"`. `message.edited` and `message.revoked` build their
+  action `id` from the target message id, and `message.reaction` builds its `id` from a hash, because
+  `ProtocolEvent` does not carry the id of the action message.
 - `fastwa-whatsapp` events: group, channel and broadcast chats are filtered in `map_event` through
   `ChatId::is_direct`. The library still decrypts them, because sender keys need that.
 - `fastwa-whatsapp` errors: library error text is never forwarded, because it can carry chat ids. Only

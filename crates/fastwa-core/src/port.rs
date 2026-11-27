@@ -72,15 +72,22 @@ pub enum ProtocolEvent {
     Edited {
         id: MessageId,
         chat: ChatId,
+        from_me: bool,
+        timestamp_secs: u64,
         text: Redacted,
     },
     Revoked {
         id: MessageId,
         chat: ChatId,
+        from_me: bool,
+        timestamp_secs: u64,
     },
     Reaction {
         id: MessageId,
         chat: ChatId,
+        from_me: bool,
+        target_from_me: bool,
+        timestamp_secs: u64,
         emoji: String,
     },
     Presence {

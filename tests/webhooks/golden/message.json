@@ -1,0 +1,16 @@
+{
+  "id": "evt_6a00d8b324f31d42da5b2acda1",
+  "timestamp": 1790000008000,
+  "event": "message",
+  "session": "wv_alpha",
+  "engine": "FASTWA",
+  "payload": {
+    "id": "false_628000000001@c.us_3EB0000000000001",
+    "timestamp": 1790000008,
+    "from": "628000000001@c.us",
+    "to": null,
+    "fromMe": false,
+    "body": "Pesanan siap diambil jam 5",
+    "hasMedia": false
+  }
+}

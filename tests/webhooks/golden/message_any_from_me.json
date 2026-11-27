@@ -1,0 +1,17 @@
+{
+  "id": "evt_dee044208b2967d4b793d8593b",
+  "timestamp": 1790000009000,
+  "event": "message.any",
+  "session": "wv_alpha",
+  "engine": "FASTWA",
+  "payload": {
+    "id": "true_628000000001@c.us_3EB0000000000002",
+    "timestamp": 1790000009,
+    "from": null,
+    "to": "628000000001@c.us",
+    "fromMe": true,
+    "body": "Terima kasih",
+    "hasMedia": false,
+    "source": "app"
+  }
+}

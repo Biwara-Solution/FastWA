@@ -49,23 +49,30 @@ fn connect_failure(failure: &ConnectFailure) -> Vec<ProtocolEvent> {
     }
 }
 
-fn message_event(inbound: &InboundMessage) -> Option<ProtocolEvent> {
+pub(crate) fn message_event(inbound: &InboundMessage) -> Option<ProtocolEvent> {
     let info = &inbound.info;
     let chat = direct_chat(&info.source.chat)?;
+    let from_me = info.source.is_from_me;
+    let timestamp_secs = u64::try_from(info.timestamp.timestamp()).unwrap_or_default();
     let base = inbound.message.get_base_message();
     let target = |key: &wa::MessageKey| key.id.clone().and_then(|id| MessageId::try_from(id).ok());
     if let Some(protocol) = base.protocol_message.as_option() {
         let id = protocol.key.as_option().and_then(target)?;
         return match protocol.r#type {
-            Some(wa::message::protocol_message::Type::Revoke) => {
-                Some(ProtocolEvent::Revoked { id, chat })
-            }
+            Some(wa::message::protocol_message::Type::Revoke) => Some(ProtocolEvent::Revoked {
+                id,
+                chat,
+                from_me,
+                timestamp_secs,
+            }),
             Some(wa::message::protocol_message::Type::MessageEdit) => {
                 let edited = protocol.edited_message.as_option()?;
                 let text = edited.text_content()?.to_owned();
                 Some(ProtocolEvent::Edited {
                     id,
                     chat,
+                    from_me,
+                    timestamp_secs,
                     text: Redacted::new(text),
                 })
             }
@@ -77,14 +84,21 @@ fn message_event(inbound: &InboundMessage) -> Option<ProtocolEvent> {
         return Some(ProtocolEvent::Reaction {
             id,
             chat,
+            from_me,
+            target_from_me: reaction
+                .key
+                .as_option()
+                .and_then(|key| key.from_me)
+                .unwrap_or(false),
+            timestamp_secs,
             emoji: reaction.text.clone().unwrap_or_default(),
         });
     }
     Some(ProtocolEvent::Message {
         id: MessageId::try_from(info.id.clone()).ok()?,
         chat,
-        from_me: info.source.is_from_me,
-        timestamp_secs: u64::try_from(info.timestamp.timestamp()).unwrap_or_default(),
+        from_me,
+        timestamp_secs,
         text: base
             .text_content()
             .or_else(|| base.get_caption())

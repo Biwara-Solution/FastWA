@@ -2,6 +2,7 @@
 #![allow(clippy::missing_errors_doc)]
 
 pub mod domain;
+pub mod events;
 pub mod pairing;
 pub mod port;
 pub mod sessions;

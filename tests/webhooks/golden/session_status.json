@@ -1,0 +1,17 @@
+{
+  "id": "evt_e00cccb11d600190e58a11cc3f",
+  "timestamp": 1790000100000,
+  "event": "session.status",
+  "session": "wv_alpha",
+  "engine": "FASTWA",
+  "payload": {
+    "name": "wv_alpha",
+    "status": "WORKING",
+    "statuses": [
+      {
+        "status": "WORKING",
+        "timestamp": 1790000100000
+      }
+    ]
+  }
+}

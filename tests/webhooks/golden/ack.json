@@ -1,0 +1,16 @@
+{
+  "id": "evt_b3050466d175b08d797a8f261c",
+  "timestamp": 1790000100000,
+  "event": "message.ack",
+  "session": "wv_alpha",
+  "engine": "FASTWA",
+  "payload": {
+    "id": "true_628000000001@c.us_3EB0000000000002",
+    "from": "628000000001@c.us",
+    "to": null,
+    "participant": null,
+    "fromMe": true,
+    "ack": 3,
+    "ackName": "READ"
+  }
+}

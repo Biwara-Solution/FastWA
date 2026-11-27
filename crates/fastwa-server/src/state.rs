@@ -33,13 +33,16 @@ impl AppState {
         store.bootstrap_admin_key(&config.admin_key).await?;
         let auth = Arc::new(AuthState::new(config.rate_per_second, config.rate_burst));
         let session_store: Arc<dyn SessionStore> = store.clone();
-        let sessions = Arc::new(Sessions::new(
-            protocol.clone(),
-            session_store,
-            clock,
-            Arc::new(SystemJitter),
-            config.concurrent_starts,
-        ));
+        let sessions = Arc::new(
+            Sessions::new(
+                protocol.clone(),
+                session_store,
+                clock,
+                Arc::new(SystemJitter),
+                config.concurrent_starts,
+            )
+            .with_outbox(store.clone()),
+        );
         Ok(Self {
             config: Arc::new(config),
             store,
