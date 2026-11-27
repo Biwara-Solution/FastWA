@@ -41,7 +41,7 @@ Wavely also sets `WAHA_API_KEY_EXCLUDE_PATH`, `WAHA_DASHBOARD_ENABLED`, `WHATSAP
 
 ## Logs
 
-Logs are JSON on standard output. A run of eight or more digits is replaced with `[redacted]` before the line is written, so a phone number cannot reach the log even by mistake. Message text, captions, keys and tokens are never passed to the logger.
+Logs are JSON on standard output. A run of eight or more digits, a run of 32 or more hex characters, and digit groups split by single spaces or dashes that hold 10 or more digits in all are replaced with `[redacted]` before the line is written, so a phone number or a key cannot reach the log even by mistake. Message text, captions, keys and tokens are never passed to the logger.
 
 ## Shutdown
 

@@ -72,7 +72,7 @@ The stack file sets these on every worker. The process hardening above is a seco
 
 ## Logs
 
-Logs are JSON. A run of eight or more digits is replaced with `[redacted]` in every line, whatever put it there. Code never passes message text, captions, phone numbers, keys or tokens to the logger.
+Logs are JSON. A run of eight or more digits, a run of 32 or more hex characters, and digit groups split by single spaces or dashes that hold 10 or more digits in all are replaced with `[redacted]` in every line, whatever put it there. Code never passes message text, captions, phone numbers, keys or tokens to the logger.
 
 ## Media
 

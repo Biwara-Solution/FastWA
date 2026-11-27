@@ -89,6 +89,31 @@ fn redaction_keeps_short_numbers_and_cuts_long_runs() {
     assert_eq!(redact(b""), b"");
 }
 
+#[test]
+fn redaction_cuts_long_hex_runs_and_phone_numbers_split_by_spaces_or_dashes() {
+    let key = "5f1c0ab7d9e24c6e8b3a41f7c2d09e86a1b4c7d3e5f60812934a5b6c7d8e9f01";
+    assert_eq!(
+        redact(format!("key {key} end").as_bytes()),
+        b"key [redacted] end"
+    );
+    assert_eq!(
+        redact(format!("fwk_abcdefabcdef1234.{key}").as_bytes()),
+        b"fwk_abcdefabcdef1234.[redacted]"
+    );
+    assert_eq!(redact("a".repeat(31).as_bytes()), "a".repeat(31).as_bytes());
+    assert_eq!(redact("a".repeat(32).as_bytes()), b"[redacted]");
+    assert_eq!(
+        redact(b"call +62 812-3456-7890 now"),
+        b"call +[redacted] now"
+    );
+    assert_eq!(redact(b"62-81234567"), b"[redacted]");
+    assert_eq!(redact(b"12345678-9"), b"[redacted]-9");
+    assert_eq!(
+        redact(b"at 2026-11-28T10:20:30Z ports 3000 3000"),
+        b"at 2026-11-28T10:20:30Z ports 3000 3000"
+    );
+}
+
 fn lookup(pairs: &[(&'static str, &'static str)]) -> Result<Config, ConfigError> {
     Config::from_lookup(|name| {
         pairs
