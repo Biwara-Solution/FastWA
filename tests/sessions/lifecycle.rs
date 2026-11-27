@@ -7,7 +7,7 @@ use fastwa_core::sessions::{
     BACKOFF_CAP, BACKOFF_FLOOR, DEFAULT_CONCURRENT_STARTS, Input, Jitter, SessionState, Sessions,
     backoff, backoff_ceiling,
 };
-use fastwa_tests::fakes::{Call, FakeClock, FakeProtocol, FakeSessionStore};
+use fastwa_tests::fakes::{Call, FakeClock, FakeProtocol, FakeSessionStore, fixture_me};
 
 struct FixedJitter(f64);
 
@@ -76,6 +76,7 @@ fn state(status: SessionStatus, reason: Option<&str>) -> SessionState {
     SessionState {
         status,
         reason: reason.map(str::to_owned),
+        me: None,
     }
 }
 
@@ -89,8 +90,8 @@ fn every_transition_of_the_machine() {
         (Failed, Input::Start, Some(Starting)),
         (Starting, Input::QrIssued, Some(ScanQrCode)),
         (ScanQrCode, Input::QrIssued, Some(ScanQrCode)),
-        (Starting, Input::Connected, Some(Working)),
-        (ScanQrCode, Input::Connected, Some(Working)),
+        (Starting, Input::Connected(None), Some(Working)),
+        (ScanQrCode, Input::Connected(None), Some(Working)),
         (Starting, dropped(), Some(Failed)),
         (ScanQrCode, dropped(), Some(Failed)),
         (Working, dropped(), Some(Failed)),
@@ -103,16 +104,16 @@ fn every_transition_of_the_machine() {
         (Failed, Input::Stop, Some(Stopped)),
         (Stopped, Input::Stop, None),
         (Stopped, Input::QrIssued, None),
-        (Stopped, Input::Connected, None),
+        (Stopped, Input::Connected(None), None),
         (Stopped, dropped(), None),
         (Stopped, logged_out(), None),
         (Starting, Input::Start, None),
         (ScanQrCode, Input::Start, None),
         (Working, Input::Start, None),
         (Working, Input::QrIssued, None),
-        (Working, Input::Connected, None),
+        (Working, Input::Connected(None), None),
         (Failed, Input::QrIssued, None),
-        (Failed, Input::Connected, None),
+        (Failed, Input::Connected(None), None),
         (Failed, dropped(), None),
         (Failed, logged_out(), None),
     ];
@@ -132,12 +133,25 @@ fn failed_keeps_its_reason_and_other_states_carry_none() {
     assert_eq!(restarted, state(SessionStatus::Starting, None));
 }
 
+#[test]
+fn the_identity_lives_only_while_the_session_works() {
+    let working = state(SessionStatus::Starting, None)
+        .apply(&Input::Connected(Some(fixture_me())))
+        .unwrap();
+    assert_eq!(working.status, SessionStatus::Working);
+    assert_eq!(working.me, Some(fixture_me()));
+    let failed = working.apply(&Input::Dropped("link lost".into())).unwrap();
+    assert_eq!(failed.me, None);
+    let stopped = working.apply(&Input::Stop).unwrap();
+    assert_eq!(stopped.me, None);
+}
+
 #[tokio::test]
 async fn walks_starting_qr_working_failed_in_order() {
     let rig = rig(
         vec![
             ProtocolEvent::Qr(Redacted::new("qr".into())),
-            ProtocolEvent::Connected,
+            ProtocolEvent::Connected(None),
             ProtocolEvent::Disconnected {
                 reason: "network".into(),
             },
@@ -171,7 +185,7 @@ async fn walks_starting_qr_working_failed_in_order() {
 
 #[tokio::test]
 async fn stop_ends_in_stopped_and_tells_the_protocol() {
-    let rig = rig(vec![ProtocolEvent::Connected], 0.5, 8);
+    let rig = rig(vec![ProtocolEvent::Connected(None)], 0.5, 8);
     let session = name("alpha");
     register(&rig.store, &session).await;
     let runner = {
@@ -192,7 +206,7 @@ async fn stop_ends_in_stopped_and_tells_the_protocol() {
 #[tokio::test]
 async fn fifty_starts_never_run_more_than_the_limit() {
     for limit in [DEFAULT_CONCURRENT_STARTS, 2] {
-        let rig = rig(vec![ProtocolEvent::Connected], 0.5, limit);
+        let rig = rig(vec![ProtocolEvent::Connected(None)], 0.5, limit);
         rig.protocol.hold_starts();
         let mut runners = Vec::new();
         for index in 0..50 {
@@ -261,7 +275,7 @@ async fn failed_starts_retry_with_growing_jittered_delay() {
 
 #[tokio::test]
 async fn a_dropped_connection_reconnects_after_the_jittered_delay() {
-    let rig = rig(vec![ProtocolEvent::Connected], 0.5, 8);
+    let rig = rig(vec![ProtocolEvent::Connected(None)], 0.5, 8);
     let session = name("alpha");
     register(&rig.store, &session).await;
     let runner = {
@@ -285,7 +299,7 @@ async fn a_logout_or_ban_ends_in_failed_with_its_reason_and_stops_reconnecting()
     for reason in ["logged out from the phone", "account banned"] {
         let rig = rig(
             vec![
-                ProtocolEvent::Connected,
+                ProtocolEvent::Connected(None),
                 ProtocolEvent::LoggedOut {
                     reason: reason.into(),
                 },

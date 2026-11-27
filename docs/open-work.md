@@ -55,9 +55,9 @@
 - `fastwa-whatsapp` inbound: the hook writes the outbox batch and then the recent-ids rows in two
   commits. A failure between them returns an error, WhatsApp redelivers, and both writes are idempotent.
   A refusal on a nearly full disk reaches the library as an error and leaves no log line of ours.
-- `fastwa-core` events: envelopes carry no `me` and no media. `hasMedia` is always false and `body` is
+- `fastwa-core` events: envelopes carry no media. `hasMedia` is always false and `body` is
   empty for a message with no text or caption; the media receive task adds `media`, `mimetype` and the
-  file URL. `from` or `to` is `null` on the linked account's side because `me` is unknown until pairing.
+  file URL. `from` or `to` is `null` on the linked account's side; WAHA fills it with the account's id.
   A phone-sent message always reads `source: "app"`. `message.edited` and `message.revoked` build their
   action `id` from the target message id, and `message.reaction` builds its `id` from a hash, because
   `ProtocolEvent` does not carry the id of the action message.
@@ -120,8 +120,11 @@
   the database. The in-memory state, which the routes report, is not affected. A `set_config` on the
   store closes the gap.
 - `fastwa-server` sessions: `GET /api/sessions/{name}/capping` always reports `NONE` and no quota,
-  and the session object has no `me` until pairing lands. A deleted session keeps its entry in the
-  in-memory state map until restart.
+  and a deleted session keeps its entry in the in-memory state map until restart.
+- `fastwa-core` sessions: `me` lives in the in-memory session state only, set from `ProtocolEvent::Connected`
+  and cleared on any other status. A session record has no column for it, so after a restart the
+  session reports no `me` until it connects again, and WAHA's `me.lid` and `me.jid` are not sent. Add a
+  sealed column and a `set_me` on `SessionStore` if a reader needs it while the session is down.
 - `fastwa-server` webhooks: a delivery waits for the whole HTTP call on a blocking thread, one per
   request in flight, so the 32-request cap is also a cap of 32 blocked threads. A timeout is 10 seconds
   for the whole request. `config.webhooks[0].retries` is accepted and stored but ignored: every session
@@ -153,12 +156,6 @@
   the `sendImage`, `sendVideo`, `sendVoice` and `sendFile` request bodies (base64 `file`, `convert` on
   video, `audio/ogg; codecs=opus` on voice) with task 2.4, and `GET /api/files/{file}` plus the
   `media` and `location` fields of `message` payloads with task 2.7.
-- `fastwa-server` sessions and webhooks: WAHA reports `me` as `{"id": "<number>@c.us", "pushName": "..."}`
-  on a `WORKING` session and in the `session.status` envelope. Wavely reads it into `MeID` on the link
-  and the number (`internal/adapter/waha/sessions.go`, `webhook.go`); without it that field stays empty.
-  FastWA sends no `me` because `ProtocolEvent::Connected` carries no identity. Carry the paired JID and
-  push name on `Connected`, keep them with the session record, and add `me` to the session object and
-  the `session.status` envelope.
 - `tests/compat`: the answers only WAHA produces are not replayed: a `CAPPED` capping status, a send
   answer of `{"key": {"id": ...}}` or a serialized object id, and the transport cases of Wavely's
   client (timeouts, refused connections, redirects). FastWA never emits them, so the fixtures cover

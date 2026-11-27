@@ -48,9 +48,10 @@ The two `X-Webhook-Hmac` headers are left out when the session has no `hmac.key`
 | `session` | The session name. |
 | `engine` | Always `FASTWA`. |
 | `metadata` | `config.metadata` of the session. Left out when it is empty. |
+| `me` | `{"id": "<number>@c.us", "pushName": "..."}`, the linked account. Present on every event queued while the session is `WORKING`, including its own `WORKING` status change. Left out otherwise. |
 | `payload` | Depends on `event`. |
 
-Message ids in payloads read `{fromMe}_{chat}_{id}`, as in WAHA. `from` or `to` is `null` on the side that is the linked account, because `me` is not reported yet.
+Message ids in payloads read `{fromMe}_{chat}_{id}`, as in WAHA. `from` or `to` is `null` on the side that is the linked account; the account's own id is `me.id`.
 
 ## Events
 

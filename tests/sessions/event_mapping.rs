@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use fastwa_core::domain::{ChatId, MessageId};
-use fastwa_core::port::{AckLevel, PresenceState, ProtocolEvent, Redacted};
-use fastwa_whatsapp::map_event;
+use fastwa_core::port::{AckLevel, Me, PresenceState, ProtocolEvent, Redacted};
+use fastwa_whatsapp::{identity, map_event};
 use whatsapp_rust::Jid;
 use whatsapp_rust::chrono::{Duration, Utc};
 use whatsapp_rust::prelude::{BatchOrigin, Event, InboundMessage, MessageBatch, MessageInfo, wa};
@@ -66,10 +66,23 @@ fn reason_of(events: &[ProtocolEvent]) -> &str {
 }
 
 #[test]
+fn the_own_identity_is_the_number_in_chat_form_with_the_push_name() {
+    let paired = Jid::pn_device("628000000001", 7);
+    assert_eq!(
+        identity(Some(&paired), "Toko Contoh"),
+        Some(Me {
+            id: ChatId::try_from("628000000001@c.us").unwrap(),
+            push_name: Redacted::new("Toko Contoh".into()),
+        })
+    );
+    assert_eq!(identity(None, "Toko Contoh"), None);
+}
+
+#[test]
 fn connection_events_map_one_to_one() {
     assert_eq!(
         map_event(&Event::Connected(Connected::builder().build())),
-        [ProtocolEvent::Connected]
+        [ProtocolEvent::Connected(None)]
     );
     let qr = Event::PairingQrCode(
         PairingQrCode::builder()

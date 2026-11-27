@@ -17,7 +17,9 @@
     "/payload/id": "string",
     "/payload/fromMe": "boolean",
     "/payload/editedMessageId": "string",
-    "/payload/body": "string"
+    "/payload/body": "string",
+    "/me/id": "string",
+    "/me/pushName": "string"
   },
   "volatile": {
     "/id": "evt_"
@@ -42,6 +44,10 @@
     },
     "sentAt": 1790000100000,
     "session": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
-    "timestamp": 1790000020000
+    "timestamp": 1790000020000,
+    "me": {
+      "id": "628000000001@c.us",
+      "pushName": "Toko Contoh"
+    }
   }
 }

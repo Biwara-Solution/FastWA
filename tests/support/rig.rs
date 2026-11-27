@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::fakes::{FakeClock, FakeProtocol, FakeStats};
+use crate::fakes::{FakeClock, FakeProtocol, FakeStats, fixture_me};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
@@ -176,7 +176,9 @@ impl Rig {
     pub async fn wait_working(&self, name: &str) {
         let session = SessionName::try_from(name).unwrap();
         for _ in 0..200 {
-            self.protocol.emit(&session, ProtocolEvent::Connected).await;
+            self.protocol
+                .emit(&session, ProtocolEvent::Connected(Some(fixture_me())))
+                .await;
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             let (_, shown) = self.get(&format!("/api/sessions/{name}")).await;
             if shown["status"] == "WORKING" {
@@ -216,7 +218,12 @@ impl Rig {
 }
 
 pub async fn working_rig() -> Rig {
-    let rig = rig_scripted(false, &[], vec![ProtocolEvent::Connected]).await;
+    let rig = rig_scripted(
+        false,
+        &[],
+        vec![ProtocolEvent::Connected(Some(fixture_me()))],
+    )
+    .await;
     rig.protocol.keep_events_open();
     let (status, _) = rig
         .post("/api/sessions", &json!({"name": "alpha", "start": true}))

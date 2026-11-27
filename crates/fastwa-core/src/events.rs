@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::domain::{ChatId, MessageId, SessionName, SessionStatus};
-use crate::port::{AckLevel, OutboxEvent, PresenceState, ProtocolEvent, Redacted, UnixMillis};
+use crate::port::{AckLevel, Me, OutboxEvent, PresenceState, ProtocolEvent, Redacted, UnixMillis};
 
 pub const ENGINE: &str = "FASTWA";
 const EVENT_ID_DIGITS: usize = 26;
@@ -59,6 +59,7 @@ fn chat_of(event: &ProtocolEvent) -> Option<&ChatId> {
 
 fn envelope(
     session: &SessionName,
+    me: Option<&Me>,
     chat: Option<&ChatId>,
     event: &str,
     key_digest: &str,
@@ -66,7 +67,7 @@ fn envelope(
     payload: &Value,
 ) -> OutboxEvent {
     let key = format!("evt_{key_digest}");
-    let body = json!({
+    let mut body = json!({
         "id": key,
         "timestamp": timestamp,
         "event": event,
@@ -74,6 +75,9 @@ fn envelope(
         "engine": ENGINE,
         "payload": payload,
     });
+    if let Some(me) = me {
+        body["me"] = json!({"id": me.id.as_str(), "pushName": me.push_name.expose()});
+    }
     OutboxEvent {
         session: session.clone(),
         chat: chat.cloned(),
@@ -127,6 +131,7 @@ fn presence_name(state: PresenceState) -> &'static str {
 
 fn message_events(
     session: &SessionName,
+    me: Option<&Me>,
     id: &MessageId,
     chat: &ChatId,
     from_me: bool,
@@ -145,6 +150,7 @@ fn message_events(
             let key = digest(&[session.as_str(), event, chat.as_str(), id.as_str()]);
             envelope(
                 session,
+                me,
                 Some(chat),
                 event,
                 &key,
@@ -157,6 +163,7 @@ fn message_events(
 
 fn ack_events(
     session: &SessionName,
+    me: Option<&Me>,
     id: &MessageId,
     chat: &ChatId,
     level: AckLevel,
@@ -182,6 +189,7 @@ fn ack_events(
     ]);
     vec![envelope(
         session,
+        me,
         Some(chat),
         "message.ack",
         &key,
@@ -192,6 +200,7 @@ fn ack_events(
 
 fn edited_events(
     session: &SessionName,
+    me: Option<&Me>,
     id: &MessageId,
     chat: &ChatId,
     from_me: bool,
@@ -210,6 +219,7 @@ fn edited_events(
     ]);
     vec![envelope(
         session,
+        me,
         Some(chat),
         "message.edited",
         &key,
@@ -220,6 +230,7 @@ fn edited_events(
 
 fn revoked_events(
     session: &SessionName,
+    me: Option<&Me>,
     id: &MessageId,
     chat: &ChatId,
     from_me: bool,
@@ -239,6 +250,7 @@ fn revoked_events(
     ]);
     vec![envelope(
         session,
+        me,
         Some(chat),
         "message.revoked",
         &key,
@@ -249,6 +261,7 @@ fn revoked_events(
 
 fn reaction_events(
     session: &SessionName,
+    me: Option<&Me>,
     id: &MessageId,
     chat: &ChatId,
     reaction: (bool, bool, u64, &str),
@@ -277,6 +290,7 @@ fn reaction_events(
     });
     vec![envelope(
         session,
+        me,
         Some(chat),
         "message.reaction",
         &key,
@@ -287,6 +301,7 @@ fn reaction_events(
 
 fn presence_events(
     session: &SessionName,
+    me: Option<&Me>,
     chat: &ChatId,
     state: PresenceState,
     now: UnixMillis,
@@ -309,6 +324,7 @@ fn presence_events(
     ]);
     vec![envelope(
         session,
+        me,
         Some(chat),
         "presence.update",
         &key,
@@ -322,6 +338,7 @@ pub fn outbox_events(
     session: &SessionName,
     event: &ProtocolEvent,
     now: UnixMillis,
+    me: Option<&Me>,
 ) -> Vec<OutboxEvent> {
     if chat_of(event).is_some_and(|chat| !chat.is_direct()) {
         return Vec::new();
@@ -335,26 +352,35 @@ pub fn outbox_events(
             text,
         } => message_events(
             session,
+            me,
             id,
             chat,
             *from_me,
             *timestamp_secs,
             text.as_ref().map_or("", Redacted::expose),
         ),
-        ProtocolEvent::Ack { id, chat, level } => ack_events(session, id, chat, *level, now),
+        ProtocolEvent::Ack { id, chat, level } => ack_events(session, me, id, chat, *level, now),
         ProtocolEvent::Edited {
             id,
             chat,
             from_me,
             timestamp_secs,
             text,
-        } => edited_events(session, id, chat, *from_me, *timestamp_secs, text.expose()),
+        } => edited_events(
+            session,
+            me,
+            id,
+            chat,
+            *from_me,
+            *timestamp_secs,
+            text.expose(),
+        ),
         ProtocolEvent::Revoked {
             id,
             chat,
             from_me,
             timestamp_secs,
-        } => revoked_events(session, id, chat, *from_me, *timestamp_secs),
+        } => revoked_events(session, me, id, chat, *from_me, *timestamp_secs),
         ProtocolEvent::Reaction {
             id,
             chat,
@@ -364,17 +390,23 @@ pub fn outbox_events(
             emoji,
         } => reaction_events(
             session,
+            me,
             id,
             chat,
             (*from_me, *target_from_me, *timestamp_secs, emoji),
         ),
-        ProtocolEvent::Presence { chat, state } => presence_events(session, chat, *state, now),
+        ProtocolEvent::Presence { chat, state } => presence_events(session, me, chat, *state, now),
         _ => Vec::new(),
     }
 }
 
 #[must_use]
-pub fn status_event(session: &SessionName, status: SessionStatus, now: UnixMillis) -> OutboxEvent {
+pub fn status_event(
+    session: &SessionName,
+    status: SessionStatus,
+    now: UnixMillis,
+    me: Option<&Me>,
+) -> OutboxEvent {
     let payload = json!({
         "name": session.as_str(),
         "status": status,
@@ -386,5 +418,5 @@ pub fn status_event(session: &SessionName, status: SessionStatus, now: UnixMilli
         &now.to_string(),
         &payload["status"].to_string(),
     ]);
-    envelope(session, None, "session.status", &key, now, &payload)
+    envelope(session, me, None, "session.status", &key, now, &payload)
 }

@@ -40,6 +40,10 @@
         "status": "WORKING",
         "timestamps": {
           "activity": null
+        },
+        "me": {
+          "id": "628000000001@c.us",
+          "pushName": "Toko Contoh"
         }
       }
     ]

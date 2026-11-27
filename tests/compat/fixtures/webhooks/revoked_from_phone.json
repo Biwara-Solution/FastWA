@@ -15,7 +15,9 @@
     "/metadata": "object",
     "/payload/after/id": "string",
     "/payload/after/fromMe": "boolean",
-    "/payload/revokedMessageId": "string"
+    "/payload/revokedMessageId": "string",
+    "/me/id": "string",
+    "/me/pushName": "string"
   },
   "volatile": {
     "/id": "evt_"
@@ -43,6 +45,10 @@
     },
     "sentAt": 1790000100000,
     "session": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
-    "timestamp": 1790000031000
+    "timestamp": 1790000031000,
+    "me": {
+      "id": "628000000001@c.us",
+      "pushName": "Toko Contoh"
+    }
   }
 }

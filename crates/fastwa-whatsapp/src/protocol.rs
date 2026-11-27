@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::port::{
-    Protocol, ProtocolError, ProtocolEvent, Redacted, SessionProxies, SignalState,
+    Me, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionProxies, SignalState,
 };
 use tokio::sync::mpsc;
 use whatsapp_rust::http::UreqHttpClient;
@@ -18,7 +18,7 @@ use whatsapp_rust::{ClientError, IqError, Jid, RevokeType, SendError, SendOption
 
 use crate::backend::SessionBackend;
 use crate::chat::{chat_id, jid};
-use crate::events::{ends_connection, map_event};
+use crate::events::{ends_connection, identity, map_event};
 use crate::inbound::{Inbound, InboundHook};
 use crate::proxy::ProxyEndpoint;
 use crate::transport::{Dialer, PROXY_UNREACHABLE, SessionTransport, TcpDialer};
@@ -67,8 +67,16 @@ fn failure(error: &(dyn Error + 'static)) -> ProtocolError {
         .unwrap_or_else(|| ProtocolError::Failed("request failed".into()))
 }
 
+pub(crate) fn own_identity(client: &Client) -> Option<Me> {
+    identity(client.pn().as_ref(), &client.push_name())
+}
+
 async fn forward(event: &Event, client: &Arc<Client>, events: &mpsc::Sender<ProtocolEvent>) {
     for mapped in map_event(event) {
+        let mapped = match mapped {
+            ProtocolEvent::Connected(_) => ProtocolEvent::Connected(own_identity(client)),
+            other => other,
+        };
         let ends = ends_connection(&mapped);
         if events.send(mapped).await.is_err() {
             return;

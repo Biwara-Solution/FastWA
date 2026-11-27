@@ -6,8 +6,8 @@ use fastwa_core::port::{
     AckLevel, OutboxEvent, PresenceState, ProtocolEvent, Redacted, SessionRecord, SessionStore,
 };
 use fastwa_core::sessions::{Jitter, Sessions};
-use fastwa_tests::fakes::{FakeClock, FakeOutbox, FakeProtocol, FakeSessionStore};
-use serde_json::Value;
+use fastwa_tests::fakes::{FakeClock, FakeOutbox, FakeProtocol, FakeSessionStore, fixture_me};
+use serde_json::{Value, json};
 
 const NOW: u64 = 1_790_000_100_000;
 
@@ -55,7 +55,7 @@ fn inbound_message() -> ProtocolEvent {
 
 #[test]
 fn an_inbound_message_becomes_message_and_message_any() {
-    let events = outbox_events(&session(), &inbound_message(), NOW);
+    let events = outbox_events(&session(), &inbound_message(), NOW, None);
 
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].event, "message");
@@ -76,7 +76,7 @@ fn a_message_sent_from_the_phone_becomes_message_any_only() {
         text: Some(text("Terima kasih")),
     };
 
-    let events = outbox_events(&session(), &sent, NOW);
+    let events = outbox_events(&session(), &sent, NOW, None);
 
     assert_eq!(events.len(), 1);
     assert_golden(&events[0], include_str!("golden/message_any_from_me.json"));
@@ -133,7 +133,7 @@ fn each_other_event_equals_its_golden_json() {
     ];
 
     for (protocol_event, golden) in cases {
-        let events = outbox_events(&session(), &protocol_event, NOW);
+        let events = outbox_events(&session(), &protocol_event, NOW, None);
         assert_eq!(events.len(), 1, "{protocol_event:?}");
         assert_golden(&events[0], golden);
     }
@@ -141,7 +141,7 @@ fn each_other_event_equals_its_golden_json() {
 
 #[test]
 fn a_session_status_change_equals_its_golden_json() {
-    let event = status_event(&session(), SessionStatus::Working, NOW);
+    let event = status_event(&session(), SessionStatus::Working, NOW, None);
 
     assert_eq!(event.chat, None);
     assert_golden(&event, include_str!("golden/session_status.json"));
@@ -149,8 +149,8 @@ fn a_session_status_change_equals_its_golden_json() {
 
 #[test]
 fn the_same_message_always_gets_the_same_event_ids() {
-    let first = outbox_events(&session(), &inbound_message(), NOW);
-    let again = outbox_events(&session(), &inbound_message(), NOW + 60_000);
+    let first = outbox_events(&session(), &inbound_message(), NOW, None);
+    let again = outbox_events(&session(), &inbound_message(), NOW + 60_000, None);
 
     assert_eq!(first, again);
 }
@@ -183,7 +183,7 @@ fn group_channel_and_broadcast_chats_produce_no_row() {
         ];
         for event in events {
             assert!(
-                outbox_events(&session(), &event, NOW).is_empty(),
+                outbox_events(&session(), &event, NOW, None).is_empty(),
                 "{foreign}"
             );
         }
@@ -194,7 +194,7 @@ fn group_channel_and_broadcast_chats_produce_no_row() {
 async fn a_running_session_queues_its_status_changes_and_direct_events_only() {
     let group = ChatId::try_from("120363000000000001@g.us").unwrap();
     let script = vec![
-        ProtocolEvent::Connected,
+        ProtocolEvent::Connected(None),
         ProtocolEvent::Presence {
             chat: group,
             state: PresenceState::Typing,
@@ -242,4 +242,30 @@ async fn a_running_session_queues_its_status_changes_and_direct_events_only() {
             "session.status"
         ]
     );
+}
+
+#[test]
+fn every_envelope_carries_me_when_it_is_known() {
+    let me = fixture_me();
+    let expected = json!({"id": "628000000001@c.us", "pushName": "Toko Contoh"});
+    let mut events = outbox_events(&session(), &inbound_message(), NOW, Some(&me));
+    events.push(status_event(
+        &session(),
+        SessionStatus::Working,
+        NOW,
+        Some(&me),
+    ));
+    assert_eq!(events.len(), 3);
+    for event in &events {
+        assert_eq!(body(event)["me"], expected, "{}", event.event);
+    }
+}
+
+#[test]
+fn an_envelope_omits_me_when_it_is_unknown() {
+    let mut events = outbox_events(&session(), &inbound_message(), NOW, None);
+    events.push(status_event(&session(), SessionStatus::Starting, NOW, None));
+    for event in &events {
+        assert!(body(event).get("me").is_none(), "{}", event.event);
+    }
 }

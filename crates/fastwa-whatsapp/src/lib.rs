@@ -10,7 +10,7 @@ mod proxy;
 mod transport;
 
 pub use backend::SessionBackend;
-pub use events::{ends_connection, map_event};
+pub use events::{ends_connection, identity, map_event};
 pub use inbound::{Inbound, InboundError, InboundHook, commit_inbound};
 pub use protocol::WhatsappProtocol;
 pub use proxy::{ProxyEndpoint, ProxyError};

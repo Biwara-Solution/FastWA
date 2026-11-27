@@ -31,7 +31,7 @@ async fn protocol_contract<P: Protocol>(protocol: &P) {
     timeout(WAIT, async {
         loop {
             match events.recv().await {
-                Some(ProtocolEvent::Connected) => break,
+                Some(ProtocolEvent::Connected(_)) => break,
                 Some(_) => {}
                 None => panic!("events ended before the session connected"),
             }
@@ -52,7 +52,7 @@ async fn protocol_contract<P: Protocol>(protocol: &P) {
 
 #[tokio::test]
 async fn fake_protocol_meets_the_contract() {
-    protocol_contract(&FakeProtocol::new(vec![ProtocolEvent::Connected])).await;
+    protocol_contract(&FakeProtocol::new(vec![ProtocolEvent::Connected(None)])).await;
 }
 
 #[tokio::test]

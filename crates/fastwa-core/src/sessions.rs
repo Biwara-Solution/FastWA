@@ -9,7 +9,7 @@ use crate::domain::{SessionName, SessionStatus as S};
 use crate::events::{outbox_events, status_event};
 use crate::pairing::QrSlots;
 use crate::port::{
-    Clock, Outbox, OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionStore,
+    Clock, Me, Outbox, OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionStore,
     StoreError, UnixMillis,
 };
 use crate::presence::PresenceBook;
@@ -30,7 +30,7 @@ pub enum SessionError {
 pub enum Input {
     Start,
     QrIssued,
-    Connected,
+    Connected(Option<Me>),
     Dropped(String),
     LoggedOut(String),
     Stop,
@@ -40,6 +40,7 @@ pub enum Input {
 pub struct SessionState {
     pub status: S,
     pub reason: Option<String>,
+    pub me: Option<Me>,
 }
 
 impl Default for SessionState {
@@ -47,6 +48,7 @@ impl Default for SessionState {
         Self {
             status: S::Stopped,
             reason: None,
+            me: None,
         }
     }
 }
@@ -57,7 +59,7 @@ impl SessionState {
         let status = match (self.status, input) {
             (S::Stopped | S::Failed, Input::Start) => S::Starting,
             (S::Starting | S::ScanQrCode, Input::QrIssued) => S::ScanQrCode,
-            (S::Starting | S::ScanQrCode, Input::Connected) => S::Working,
+            (S::Starting | S::ScanQrCode, Input::Connected(_)) => S::Working,
             (S::Starting | S::ScanQrCode | S::Working, Input::Dropped(_) | Input::LoggedOut(_)) => {
                 S::Failed
             }
@@ -68,7 +70,11 @@ impl SessionState {
             Input::Dropped(reason) | Input::LoggedOut(reason) => Some(reason.clone()),
             _ => None,
         };
-        Some(Self { status, reason })
+        let me = match input {
+            Input::Connected(me) => me.clone(),
+            _ => None,
+        };
+        Some(Self { status, reason, me })
     }
 }
 
@@ -183,10 +189,10 @@ impl Sessions {
                             }
                             self.transition(name, Input::QrIssued).await?;
                         }
-                        Some(ProtocolEvent::Connected) => {
+                        Some(ProtocolEvent::Connected(me)) => {
                             slot = None;
                             attempt = 0;
-                            self.transition(name, Input::Connected).await?;
+                            self.transition(name, Input::Connected(me)).await?;
                         }
                         Some(ProtocolEvent::LoggedOut { reason }) => {
                             self.transition(name, Input::LoggedOut(reason)).await?;
@@ -198,7 +204,8 @@ impl Sessions {
                                 self.presence.record(name, chat, *state);
                             }
                             let now = self.clock.now_millis();
-                            self.queue(name, outbox_events(name, &other, now), now)
+                            let me = self.state(name).me;
+                            self.queue(name, outbox_events(name, &other, now, me.as_ref()), now)
                                 .await;
                         }
                         None => break "connection closed".to_owned(),
@@ -215,13 +222,13 @@ impl Sessions {
     }
 
     async fn transition(&self, name: &SessionName, input: Input) -> Result<(), SessionError> {
-        let updated = {
+        let (updated, me) = {
             let mut states = self.states.lock().unwrap_or_else(PoisonError::into_inner);
             let current = states.entry(name.clone()).or_default();
             let Some(next) = current.apply(&input) else {
                 return Ok(());
             };
-            let updated = next.status;
+            let updated = (next.status, next.me.clone());
             *current = next;
             updated
         };
@@ -233,8 +240,12 @@ impl Sessions {
         }
         self.store.set_status(name, updated).await?;
         let now = self.clock.now_millis();
-        self.queue(name, vec![status_event(name, updated, now)], now)
-            .await;
+        self.queue(
+            name,
+            vec![status_event(name, updated, now, me.as_ref())],
+            now,
+        )
+        .await;
         Ok(())
     }
 

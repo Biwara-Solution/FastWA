@@ -47,10 +47,16 @@ pub enum PresenceState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Me {
+    pub id: ChatId,
+    pub push_name: Redacted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtocolEvent {
     Qr(Redacted),
     PairCode(Redacted),
-    Connected,
+    Connected(Option<Me>),
     Disconnected {
         reason: String,
     },

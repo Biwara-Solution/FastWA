@@ -5,13 +5,14 @@ use fastwa_core::capacity::Capacity;
 use fastwa_core::domain::SessionName;
 use fastwa_core::events::outbox_events;
 use fastwa_core::messages::record_event;
-use fastwa_core::port::{Clock, MessageStore, Outbox, StoreError};
+use fastwa_core::port::{Clock, Me, MessageStore, Outbox, StoreError};
 use whatsapp_rust::InboundDurabilityHook;
 use whatsapp_rust::anyhow;
 use whatsapp_rust::prelude::{Client, InboundMessage};
 
 use crate::backend::{PENDING_INBOUND, delete, pending_key};
 use crate::events::message_event;
+use crate::protocol::own_identity;
 
 #[derive(Clone)]
 pub struct Inbound {
@@ -33,6 +34,7 @@ pub async fn commit_inbound(
     inbound: &Inbound,
     session: &SessionName,
     batch: &[InboundMessage],
+    me: Option<&Me>,
 ) -> Result<(), InboundError> {
     if !inbound.capacity.acknowledging() {
         return Err(InboundError::NotAcknowledging);
@@ -55,7 +57,7 @@ pub async fn commit_inbound(
     let received: Vec<_> = batch.iter().filter_map(message_event).collect();
     let events = received
         .iter()
-        .flat_map(|event| outbox_events(session, event, now))
+        .flat_map(|event| outbox_events(session, event, now, me))
         .collect();
     inbound.outbox.commit(session, ops, events, now).await?;
     for event in &received {
@@ -80,11 +82,16 @@ impl InboundHook {
 impl InboundDurabilityHook for InboundHook {
     async fn on_messages(
         &self,
-        _client: Arc<Client>,
+        client: Arc<Client>,
         batch: &[InboundMessage],
     ) -> anyhow::Result<()> {
-        commit_inbound(&self.inbound, &self.session, batch)
-            .await
-            .map_err(|error| anyhow::anyhow!("{error}"))
+        commit_inbound(
+            &self.inbound,
+            &self.session,
+            batch,
+            own_identity(&client).as_ref(),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))
     }
 }

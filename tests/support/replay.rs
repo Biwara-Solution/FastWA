@@ -12,7 +12,7 @@ fn chat() -> ChatId {
 fn script() -> Vec<ProtocolEvent> {
     vec![
         ProtocolEvent::Qr(Redacted::new("qr-1".into())),
-        ProtocolEvent::Connected,
+        ProtocolEvent::Connected(None),
         ProtocolEvent::Message {
             id: MessageId::try_from("3EB0000000000001").unwrap(),
             chat: chat(),

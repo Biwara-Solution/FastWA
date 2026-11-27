@@ -1,5 +1,5 @@
 use fastwa_core::domain::{ChatId, MessageId};
-use fastwa_core::port::{AckLevel, PresenceState, ProtocolEvent, Redacted};
+use fastwa_core::port::{AckLevel, Me, PresenceState, ProtocolEvent, Redacted};
 use whatsapp_rust::Jid;
 use whatsapp_rust::prelude::{Event, InboundMessage, wa};
 use whatsapp_rust::proto_helpers::MessageExt;
@@ -18,6 +18,14 @@ pub fn ends_connection(event: &ProtocolEvent) -> bool {
 
 fn direct_chat(jid: &Jid) -> Option<ChatId> {
     chat_id(jid).filter(ChatId::is_direct)
+}
+
+#[must_use]
+pub fn identity(pn: Option<&Jid>, push_name: &str) -> Option<Me> {
+    Some(Me {
+        id: chat_id(pn?)?,
+        push_name: Redacted::new(push_name.to_owned()),
+    })
 }
 
 fn disconnected(reason: &str) -> Vec<ProtocolEvent> {
@@ -159,7 +167,7 @@ fn server_ack_events(ack: &whatsapp_rust::types::events::ServerAck) -> Vec<Proto
 #[must_use]
 pub fn map_event(event: &Event) -> Vec<ProtocolEvent> {
     match event {
-        Event::Connected(_) => vec![ProtocolEvent::Connected],
+        Event::Connected(_) => vec![ProtocolEvent::Connected(None)],
         Event::Disconnected(gone) => disconnected(&gone.reason.to_string()),
         Event::LoggedOut(out) => logged_out(format!("logged out, code {}", out.reason.code())),
         Event::TemporaryBan(ban) => temporary_ban(ban),

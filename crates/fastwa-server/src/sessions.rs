@@ -8,6 +8,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use fastwa_core::domain::{SessionName, SessionStatus};
 use fastwa_core::port::{Redacted, SessionRecord, SessionStore};
+use fastwa_core::sessions::SessionState;
 use fastwa_store::SessionNetwork;
 use fastwa_whatsapp::ProxyEndpoint;
 use serde::{Deserialize, Serialize};
@@ -169,20 +170,24 @@ fn prepare(state: &AppState, config: ConfigIn) -> Result<Prepared, ApiError> {
     })
 }
 
-fn view(state: &AppState, record: &SessionRecord, status: SessionStatus) -> Value {
+fn view(state: &AppState, record: &SessionRecord, live: &SessionState) -> Value {
     let config = serde_json::from_str(&record.config).unwrap_or_else(|_| json!({}));
-    json!({
+    let mut shown = json!({
         "name": record.name,
-        "status": status,
+        "status": live.status,
         "config": config,
         "presence": null,
         "timestamps": {"activity": null},
         "assignedWorker": state.config.worker_id,
-    })
+    });
+    if let Some(me) = &live.me {
+        shown["me"] = json!({"id": me.id, "pushName": me.push_name.expose()});
+    }
+    shown
 }
 
 fn live_view(state: &AppState, record: &SessionRecord) -> Value {
-    view(state, record, state.sessions.state(&record.name).status)
+    view(state, record, &state.sessions.state(&record.name))
 }
 
 pub(crate) async fn existing(state: &AppState, raw: &str) -> Result<SessionRecord, ApiError> {
@@ -292,9 +297,9 @@ async fn list(
         .await?
         .iter()
         .filter_map(|record| {
-            let status = state.sessions.state(&record.name).status;
-            (include_stopped || status != SessionStatus::Stopped)
-                .then(|| view(&state, record, status))
+            let live = state.sessions.state(&record.name);
+            (include_stopped || live.status != SessionStatus::Stopped)
+                .then(|| view(&state, record, &live))
         })
         .collect();
     Ok((StatusCode::OK, Json(Value::Array(views))))

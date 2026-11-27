@@ -103,7 +103,7 @@ async fn a_qr_is_refused_before_it_exists_and_after_pairing() {
     show_qr(&rig, "alpha", QR_VALUE).await;
     assert_eq!(qr_reply(&rig, "", None).await.status, StatusCode::OK);
 
-    emit_until(&rig, "alpha", ProtocolEvent::Connected, "WORKING").await;
+    emit_until(&rig, "alpha", ProtocolEvent::Connected(None), "WORKING").await;
     assert_eq!(
         qr_reply(&rig, "", None).await.status,
         StatusCode::UNPROCESSABLE_ENTITY

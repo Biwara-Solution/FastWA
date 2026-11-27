@@ -6,12 +6,21 @@ use std::time::Duration;
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::port::{
-    Clock, ConvertError, Converter, Idempotency, Outbox, OutboxEntry, OutboxEvent, Protocol,
+    Clock, ConvertError, Converter, Idempotency, Me, Outbox, OutboxEntry, OutboxEvent, Protocol,
     ProtocolError, ProtocolEvent, Redacted, Reservation, ResourceStats, ResourceUsage, SendRecord,
     SendState, SessionRecord, SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError,
     StoreError, UnixMillis,
 };
 use tokio::sync::{mpsc, watch};
+
+#[allow(clippy::missing_panics_doc)]
+#[must_use]
+pub fn fixture_me() -> Me {
+    Me {
+        id: ChatId::try_from("628000000001@c.us").unwrap(),
+        push_name: Redacted::new("Toko Contoh".to_owned()),
+    }
+}
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)

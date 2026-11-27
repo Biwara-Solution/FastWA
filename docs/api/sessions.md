@@ -24,11 +24,12 @@ Every route that returns a session returns this shape.
   },
   "presence": null,
   "timestamps": {"activity": null},
-  "assignedWorker": "worker-1"
+  "assignedWorker": "worker-1",
+  "me": {"id": "628000000001@c.us", "pushName": "Toko Contoh"}
 }
 ```
 
-`status` is one of `STOPPED`, `STARTING`, `SCAN_QR_CODE`, `WORKING` and `FAILED`. The HMAC key and the proxy are stored encrypted and never returned. `me` is not present until pairing lands.
+`status` is one of `STOPPED`, `STARTING`, `SCAN_QR_CODE`, `WORKING` and `FAILED`. The HMAC key and the proxy are stored encrypted and never returned. `me` is the linked account: `id` is its number as `<number>@c.us` and `pushName` is its WhatsApp display name, which is empty when the account has none. It is present while `status` is `WORKING` and left out in every other status. It is not stored: after a restart it returns when the session connects again.
 
 ## Session config
 

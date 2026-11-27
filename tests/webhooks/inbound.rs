@@ -4,7 +4,7 @@ use fastwa_core::capacity::Capacity;
 use fastwa_core::domain::{ChatId, SessionName};
 use fastwa_core::port::{MessageStore, Outbox, SignalState, StateOp};
 use fastwa_store::{MasterKey, Store};
-use fastwa_tests::fakes::{FakeClock, FakeStats};
+use fastwa_tests::fakes::{FakeClock, FakeStats, fixture_me};
 use fastwa_whatsapp::{Inbound, commit_inbound};
 use rusqlite::Connection;
 use whatsapp_rust::Jid;
@@ -85,7 +85,9 @@ async fn a_batch_commits_direct_events_and_clears_every_pending_row_together() {
     store.apply(&session(), pending).await.unwrap();
     let inbound = gate(&store, &Arc::default());
 
-    commit_inbound(&inbound, &session(), &batch).await.unwrap();
+    commit_inbound(&inbound, &session(), &batch, None)
+        .await
+        .unwrap();
 
     let heads = store.due(u64::MAX, 10).await.unwrap();
     assert_eq!(heads.len(), 1);
@@ -107,7 +109,9 @@ async fn a_replayed_batch_adds_no_second_row() {
     let inbound = gate(&store, &Arc::default());
 
     for _ in 0..2 {
-        commit_inbound(&inbound, &session(), &batch).await.unwrap();
+        commit_inbound(&inbound, &session(), &batch, None)
+            .await
+            .unwrap();
     }
 
     assert_eq!(queued_rows(&dir), 2);
@@ -118,7 +122,7 @@ async fn a_committed_message_is_also_kept_for_the_recent_ids_route() {
     let (_dir, store) = open().await;
     let batch = [inbound(Jid::pn("628000000001"), "3EB0000000000013")];
 
-    commit_inbound(&gate(&store, &Arc::default()), &session(), &batch)
+    commit_inbound(&gate(&store, &Arc::default()), &session(), &batch, None)
         .await
         .unwrap();
 
@@ -138,15 +142,36 @@ async fn a_nearly_full_disk_refuses_the_batch_so_whatsapp_keeps_the_message() {
     stats.set_disk(950, 1_000);
     inbound_gate.capacity.refresh().unwrap();
 
-    let refused = commit_inbound(&inbound_gate, &session(), &batch).await;
+    let refused = commit_inbound(&inbound_gate, &session(), &batch, None).await;
 
     assert!(refused.is_err());
     assert_eq!(queued_rows(&dir), 0);
 
     stats.set_disk(900, 1_000);
     inbound_gate.capacity.refresh().unwrap();
-    commit_inbound(&inbound_gate, &session(), &batch)
+    commit_inbound(&inbound_gate, &session(), &batch, None)
         .await
         .unwrap();
     assert_eq!(queued_rows(&dir), 2);
+}
+
+#[tokio::test]
+async fn a_committed_message_carries_the_linked_identity() {
+    let (_dir, store) = open().await;
+    let batch = [inbound(Jid::pn("628000000002"), "3EB0000000000014")];
+    let me = fixture_me();
+
+    commit_inbound(
+        &gate(&store, &Arc::default()),
+        &session(),
+        &batch,
+        Some(&me),
+    )
+    .await
+    .unwrap();
+
+    let heads = store.due(u64::MAX, 10).await.unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(heads[0].event.body.expose()).unwrap();
+    assert_eq!(envelope["me"]["id"], "628000000001@c.us");
+    assert_eq!(envelope["me"]["pushName"], "Toko Contoh");
 }
