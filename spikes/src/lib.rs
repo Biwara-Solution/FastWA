@@ -12,6 +12,8 @@ use whatsapp_rust::prelude::{Event, EventKind, SqliteStore};
 use whatsapp_rust::traits::{Backend, DeviceStore};
 use whatsapp_rust::{Client, Jid, shutdown_signal};
 
+pub mod listen;
+pub mod snapshot;
 pub mod transport;
 
 pub type Builder = BotBuilder<Provided, Provided, Provided, Provided>;
