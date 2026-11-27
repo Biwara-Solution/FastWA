@@ -41,6 +41,8 @@ pub struct Store {
     reader: Mutex<Connection>,
     writer: writer::Writer,
     keyring: Arc<crypto::Keyring>,
+    key_mac_secret: Zeroizing<Vec<u8>>,
+    argon2_permits: tokio::sync::Semaphore,
     signal_cache: Mutex<cache::ByteLru>,
     signal_generation: AtomicU64,
     dead_letters_moved: AtomicU64,
@@ -52,12 +54,16 @@ impl Store {
     }
 
     pub fn open_with_signal_budget(path: &Path, budget: usize) -> Result<Self, Error> {
-        let writer = writer::Writer::start(db::open(path)?)?;
+        let conn = db::open(path)?;
+        let key_mac_secret = keys::load_mac_secret(&conn)?;
+        let writer = writer::Writer::start(conn)?;
         Ok(Self {
             path: path.to_owned(),
             reader: Mutex::new(db::open_reader(path)?),
             writer,
             keyring: Arc::default(),
+            key_mac_secret,
+            argon2_permits: tokio::sync::Semaphore::new(keys::ARGON2_PERMITS),
             signal_cache: Mutex::new(cache::ByteLru::new(budget)),
             signal_generation: AtomicU64::new(0),
             dead_letters_moved: AtomicU64::new(0),

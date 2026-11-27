@@ -2,9 +2,6 @@
 
 - `fastwa-store` keys: Argon2 parameters are the crate defaults and are not stored per key. Raising
   them needs a `params` column and a rehash on the next successful verify.
-- `fastwa-store` keys: `verify_api_key` runs Argon2 on every call. The server caches verified keys for
-  30 seconds, but a request with an unknown key still costs a hash and no limit applies to failed
-  attempts. Add a per-peer limit on failures if a worker is ever reachable from outside the overlay.
 - `fastwa-server` auth: a key changed by editing the store directly, not through `/api/v2/keys`, stays
   valid in the 30-second cache for up to 30 seconds. The routes forget the key at once.
 - `fastwa-server` unseal: the request buffer of a JSON body is wiped only when axum hands over an

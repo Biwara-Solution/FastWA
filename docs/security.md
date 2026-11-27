@@ -6,8 +6,10 @@ How the worker protects keys, requests and logs. [design.md](design.md#security)
 
 - The worker listens on a private network only. Every route but `/ping`, `/healthz` and `/readyz` needs `X-Api-Key`.
 - The admin key is `WAHA_API_KEY`. It is stored as an Argon2id hash under the id `admin`, replaced at every start, and compared in constant time. The plain key is never written to the database.
-- Keys made through the store carry a `fwk_` prefix, a public id and a secret. Only a hash of the secret is stored.
-- The check runs Argon2id once per key per 30 seconds. The worker remembers a SHA-256 digest of a verified key for that time, never the key text, and forgets it at once when the key is revoked or rotated. Nothing about a key is logged.
+- Keys made through the store carry a `fwk_` prefix, a public id and a 256-bit random secret. Only an HMAC-SHA256 of the secret, under a random 32-byte store secret kept in the `meta` table, is stored. The check is one HMAC and a constant-time compare, so a request with a made-up key costs no memory.
+- The admin key can be low-entropy, so it keeps Argon2id. Argon2id runs only for a token that is not in the `fwk_` format, and at most 2 run at once. A third answers `429` with `Retry-After: 1` at once instead of queuing.
+- A peer address that fails 10 key checks in 60 seconds gets `429` until the window ends, before any hash runs. The limit reads the TCP peer, so it does not see past a proxy.
+- The worker remembers a SHA-256 digest of a verified key for 30 seconds, never the key text, and forgets it at once when the key is revoked or rotated. Nothing about a key is logged.
 - A scoped key carries scopes, a session list, a recipient list and an optional daily send cap. The check lives in `crates/fastwa-server/src/scopes.rs`: a route without a row in its table answers only to the admin key, so a new route is closed to scoped keys until someone opens it. An empty session list reaches no session and an empty recipient list reaches no chat. `tests/security/isolation.rs` builds its requests from the router and proves a key for one session is refused on every route of another. See [api/keys.md](api/keys.md#scoped-keys).
 - A key, the worker key and a session webhook key each rotate with an overlap, in which the old and the new secret both work. See [api/keys.md](api/keys.md#rotation).
 - Each backup call writes an audit row.

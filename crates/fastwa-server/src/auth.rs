@@ -1,8 +1,9 @@
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
 use fastwa_store::ApiKeyInfo;
@@ -18,6 +19,9 @@ pub const PUBLIC_PATHS: [&str; 3] = ["/ping", "/healthz", "/readyz"];
 const KEY_HEADER: &str = "x-api-key";
 const VERIFIED_KEY_TTL: Duration = Duration::from_secs(30);
 const VERIFIED_KEY_CAPACITY: usize = 1024;
+const PEER_FAILURE_LIMIT: u32 = 10;
+const PEER_FAILURE_WINDOW: Duration = Duration::from_secs(60);
+const PEER_CAPACITY: usize = 4096;
 
 type Digest256 = [u8; 32];
 
@@ -26,7 +30,13 @@ struct Bucket {
     refilled: Instant,
 }
 
+struct Failures {
+    count: u32,
+    since: Instant,
+}
+
 pub struct AuthState {
+    failures: Mutex<HashMap<IpAddr, Failures>>,
     verified: Mutex<HashMap<Digest256, (ApiKeyInfo, Instant)>>,
     buckets: Mutex<HashMap<String, Bucket>>,
     rate_per_second: f64,
@@ -45,6 +55,7 @@ impl AuthState {
     #[must_use]
     pub fn new(rate_per_second: u32, burst: u32) -> Self {
         Self {
+            failures: Mutex::new(HashMap::new()),
             verified: Mutex::new(HashMap::new()),
             buckets: Mutex::new(HashMap::new()),
             rate_per_second: f64::from(rate_per_second),
@@ -83,6 +94,31 @@ impl AuthState {
         locked(&self.buckets).remove(key_id);
     }
 
+    fn peer_wait(&self, peer: IpAddr) -> Option<Duration> {
+        let failures = locked(&self.failures);
+        let entry = failures.get(&peer)?;
+        let remaining = PEER_FAILURE_WINDOW.checked_sub(entry.since.elapsed())?;
+        (entry.count >= PEER_FAILURE_LIMIT).then_some(remaining)
+    }
+
+    fn record_failure(&self, peer: IpAddr) {
+        let mut failures = locked(&self.failures);
+        if failures.len() >= PEER_CAPACITY {
+            failures.retain(|_, entry| entry.since.elapsed() < PEER_FAILURE_WINDOW);
+        }
+        let entry = failures.entry(peer).or_insert(Failures {
+            count: 0,
+            since: Instant::now(),
+        });
+        if entry.since.elapsed() >= PEER_FAILURE_WINDOW {
+            *entry = Failures {
+                count: 0,
+                since: Instant::now(),
+            };
+        }
+        entry.count += 1;
+    }
+
     fn take_token(&self, key_id: &str) -> Result<(), Duration> {
         let now = Instant::now();
         let mut buckets = locked(&self.buckets);
@@ -102,6 +138,17 @@ impl AuthState {
     }
 }
 
+async fn verify(state: &AppState, token: &str) -> Result<Option<ApiKeyInfo>, ApiError> {
+    if let Some(info) = state.auth.verified(token) {
+        return Ok(Some(info));
+    }
+    let info = state.store.verify_api_key(token).await?;
+    if let Some(info) = &info {
+        state.auth.remember(token, info);
+    }
+    Ok(info)
+}
+
 pub async fn require_key(
     State(state): State<AppState>,
     request: Request,
@@ -111,24 +158,27 @@ pub async fn require_key(
     if PUBLIC_PATHS.contains(&path.as_str()) {
         return Ok(next.run(request).await);
     }
-    let token = Zeroizing::new(
-        request
-            .headers()
-            .get(KEY_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .ok_or(ApiError::Unauthorized)?
-            .to_owned(),
-    );
-    let info = if let Some(info) = state.auth.verified(&token) {
-        info
-    } else {
-        let info = state
-            .store
-            .verify_api_key(&token)
-            .await?
-            .ok_or(ApiError::Unauthorized)?;
-        state.auth.remember(&token, &info);
-        info
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|peer| peer.0.ip());
+    if let Some(wait) = peer.and_then(|peer| state.auth.peer_wait(peer)) {
+        return Err(ApiError::RateLimited(wait));
+    }
+    let token = request
+        .headers()
+        .get(KEY_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| Zeroizing::new(value.to_owned()));
+    let verified = match &token {
+        Some(token) => verify(&state, token).await?,
+        None => None,
+    };
+    let Some(info) = verified else {
+        if let Some(peer) = peer {
+            state.auth.record_failure(peer);
+        }
+        return Err(ApiError::Unauthorized);
     };
     state
         .auth

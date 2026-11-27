@@ -19,7 +19,11 @@ fn insert(key: String) -> impl FnOnce(&Connection) -> Result<(), Error> + Send +
 fn count_rows(path: &Path) -> i64 {
     Connection::open(path)
         .unwrap()
-        .query_row("SELECT count(*) FROM meta", [], |row| row.get(0))
+        .query_row(
+            "SELECT count(*) FROM meta WHERE key <> 'key_mac_secret'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap()
 }
 

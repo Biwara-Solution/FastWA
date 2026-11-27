@@ -2,6 +2,7 @@
 
 mod auth;
 mod isolation;
+mod key_hashing;
 mod keys;
 mod media;
 mod probe;

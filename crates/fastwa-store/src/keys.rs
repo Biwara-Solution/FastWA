@@ -1,10 +1,13 @@
 use std::fmt::Write;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use aes_gcm::KeyInit;
 use argon2::Argon2;
 use fastwa_core::domain::SessionName;
 use fastwa_core::port::Redacted;
-use rusqlite::{OptionalExtension, Row};
+use hmac::{Hmac, Mac};
+use rusqlite::{Connection, OptionalExtension, Row};
+use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use tokio::task::spawn_blocking;
 use zeroize::Zeroizing;
@@ -19,6 +22,8 @@ const ID_BYTES: usize = 8;
 const SECRET_BYTES: usize = 32;
 const SALT_BYTES: usize = 16;
 const HASH_BYTES: usize = 32;
+pub(crate) const ARGON2_PERMITS: usize = 2;
+const MAC_SECRET_ROW: &str = "key_mac_secret";
 const SECONDS_PER_DAY: i64 = 86_400;
 const INFO_COLUMNS: &str = "scopes, sessions, recipients, daily_send_cap, previous_until";
 
@@ -74,6 +79,21 @@ fn argon2_hash(secret: &str, salt: &[u8]) -> Result<[u8; HASH_BYTES], Error> {
     Ok(hash)
 }
 
+pub(crate) fn load_mac_secret(conn: &Connection) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let stored: Vec<u8> = conn.query_row(
+        "SELECT value FROM meta WHERE key = ?1",
+        [MAC_SECRET_ROW],
+        |row| row.get(0),
+    )?;
+    Ok(Zeroizing::new(stored))
+}
+
+fn mac_hash(mac_secret: &[u8], secret: &str) -> Result<[u8; HASH_BYTES], Error> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(mac_secret).map_err(|_| Error::CryptoFailed)?;
+    mac.update(secret.as_bytes());
+    Ok(mac.finalize().into_bytes().into())
+}
+
 async fn hash_off_thread(
     secret: Zeroizing<String>,
     salt: Vec<u8>,
@@ -111,8 +131,7 @@ impl Store {
     pub async fn create_api_key(&self, new: NewKey) -> Result<(ApiKeyInfo, Redacted), Error> {
         let id = hex(&random::<ID_BYTES>()?);
         let secret = Zeroizing::new(hex(&random::<SECRET_BYTES>()?));
-        let salt = random::<SALT_BYTES>()?;
-        let hash = hash_off_thread(secret.clone(), salt.to_vec()).await?;
+        let hash = mac_hash(&self.key_mac_secret, &secret)?;
         let scopes_json = serde_json::to_string(&new.scopes)?;
         let sessions_json = serde_json::to_string(&new.sessions)?;
         let recipients_json = serde_json::to_string(&new.recipients)?;
@@ -123,7 +142,7 @@ impl Store {
                  daily_send_cap) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 (
                     row_id,
-                    salt.as_slice(),
+                    Vec::<u8>::new(),
                     hash.as_slice(),
                     scopes_json,
                     sessions_json,
@@ -148,7 +167,9 @@ impl Store {
 
     pub async fn bootstrap_admin_key(&self, key: &Redacted) -> Result<(), Error> {
         let salt = random::<SALT_BYTES>()?;
+        let permit = self.argon2_permits.acquire().await;
         let hash = hash_off_thread(Zeroizing::new(key.expose().to_owned()), salt.to_vec()).await?;
+        drop(permit);
         let scopes_json = serde_json::to_string(&[ADMIN_SCOPE])?;
         self.write(move |conn| {
             conn.execute(
@@ -166,7 +187,8 @@ impl Store {
     }
 
     pub async fn verify_api_key(&self, token: &str) -> Result<Option<ApiKeyInfo>, Error> {
-        let (id, secret) = split_token(token).unwrap_or((ADMIN_ID, token));
+        let scoped = split_token(token);
+        let (id, secret) = scoped.unwrap_or((ADMIN_ID, token));
         let row: Option<(HashColumns, InfoColumns)> = self
             .reader()
             .query_row(
@@ -191,15 +213,30 @@ impl Store {
             )
         });
         let now = now_secs();
-        let computed = hash_off_thread(Zeroizing::new(secret.to_owned()), salt).await?;
-        let mut matches = bool::from(computed.as_slice().ct_eq(&stored));
-        if let (false, Some(salt), Some(stored), Some(until)) =
-            (matches, previous_salt, previous_hash, columns.4)
-            && until > now
-        {
+        let live_previous = previous_hash
+            .zip(columns.4)
+            .filter(|(_, until)| *until > now)
+            .map(|(hash, _)| (previous_salt, hash));
+        let matches = if scoped.is_some() {
+            let computed = mac_hash(&self.key_mac_secret, secret)?;
+            let mut matches = bool::from(computed.as_slice().ct_eq(&stored));
+            if let (false, Some((_, previous))) = (matches, live_previous) {
+                matches = bool::from(computed.as_slice().ct_eq(&previous));
+            }
+            matches
+        } else {
+            let _permit = self
+                .argon2_permits
+                .try_acquire()
+                .map_err(|_| Error::VerifyBusy)?;
             let computed = hash_off_thread(Zeroizing::new(secret.to_owned()), salt).await?;
-            matches = bool::from(computed.as_slice().ct_eq(&stored));
-        }
+            let mut matches = bool::from(computed.as_slice().ct_eq(&stored));
+            if let (false, Some((Some(salt), previous))) = (matches, live_previous) {
+                let computed = hash_off_thread(Zeroizing::new(secret.to_owned()), salt).await?;
+                matches = bool::from(computed.as_slice().ct_eq(&previous));
+            }
+            matches
+        };
         if found && matches {
             Ok(Some(info_from(id.to_owned(), columns, now)?))
         } else {
@@ -245,8 +282,15 @@ impl Store {
             let token = Redacted::new(format!("{TOKEN_PREFIX}{id}.{}", secret.as_str()));
             (secret, token)
         };
-        let salt = random::<SALT_BYTES>()?;
-        let hash = hash_off_thread(secret, salt.to_vec()).await?;
+        let (salt, hash) = if id == ADMIN_ID {
+            let salt = random::<SALT_BYTES>()?.to_vec();
+            let permit = self.argon2_permits.acquire().await;
+            let hash = hash_off_thread(secret, salt.clone()).await?;
+            drop(permit);
+            (salt, hash)
+        } else {
+            (Vec::new(), mac_hash(&self.key_mac_secret, &secret)?)
+        };
         let until = now_secs().saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX));
         let id = id.to_owned();
         let changed = self
@@ -254,7 +298,7 @@ impl Store {
                 Ok(conn.execute(
                     "UPDATE api_keys SET previous_salt = salt, previous_hash = hash, \
                      previous_until = ?2, salt = ?3, hash = ?4 WHERE id = ?1",
-                    (id, until, salt.as_slice(), hash.as_slice()),
+                    (id, until, salt, hash.as_slice()),
                 )? > 0)
             })
             .await?;
