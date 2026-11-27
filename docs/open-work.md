@@ -160,3 +160,22 @@
   answer of `{"key": {"id": ...}}` or a serialized object id, and the transport cases of Wavely's
   client (timeouts, refused connections, redirects). FastWA never emits them, so the fixtures cover
   what it does emit.
+
+- Image: no `HEALTHCHECK`. The runtime image has no `curl` and the design names no health command.
+  Add a `fastwa healthcheck` subcommand that calls `/healthz`, or set the check in the stack file,
+  when `deploy/wavely-stack.yml` is written.
+- Image: `fastwa-mcp` is an empty `main` until the MCP task, so it ships as a placeholder binary.
+- Image: the ffmpeg build the design lists (LGPL, pinned by checksum) is added with task 2.5, which
+  introduces the first caller. The runtime stage is `bookworm-slim`, so `dash` and `bash` remain in
+  the image, as the design chose; the user has the `nologin` shell. Move to a distroless base if the
+  shell is ever a finding.
+- Release: Trivy runs with `--ignore-unfixed`. Without it the image reports 35 HIGH or CRITICAL
+  findings (for example `zlib1g` CVE-2023-45853, `will_not_fix` in Debian 12), so the gate would
+  block every release. Review the unfixed list at each release and drop the flag if the base changes.
+- Release: the arm64 build runs under QEMU on an amd64 runner, so a cold arm64 build is slow. The
+  cache scopes keep later releases quick. A native arm64 runner is the next step if cold builds hurt.
+- Release: action references use version tags, not commit SHAs, and the base images are pinned by
+  digest, which Dependabot or Renovate must bump. No bot is configured yet.
+- Release: the workflow has been checked with actionlint and the image built, scanned and run
+  locally; the workflow itself has not run on GitHub. Task 1.25's done-when needs a pushed tag and a
+  pull from a Wavely host.

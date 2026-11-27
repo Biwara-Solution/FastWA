@@ -5,3 +5,7 @@ docs
 *.db
 .env
 .env.*
+.github
+deploy
+Dockerfile
+.dockerignore
