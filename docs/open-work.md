@@ -173,7 +173,6 @@
 - Image: no `HEALTHCHECK`. The runtime image has no `curl` and the design names no health command.
   Add a `fastwa healthcheck` subcommand that calls `/healthz`, or set the check in the stack file,
   when `deploy/wavely-stack.yml` is written.
-- Image: `fastwa-mcp` is an empty `main` until the MCP task, so it ships as a placeholder binary.
 - Image: the ffmpeg build the design lists (LGPL, pinned by checksum) is added with task 2.5, which
   introduces the first caller. The runtime stage is `bookworm-slim`, so `dash` and `bash` remain in
   the image, as the design chose; the user has the `nologin` shell. Move to a distroless base if the
@@ -266,3 +265,17 @@
   oldest pending row in a counter. `fastwa_webhook_dead_total` counts moves since the process started and
   restarts at 0, so alert on `fastwa_webhook_dead_letters`, the rows still held. The clock-drift alert
   compares the worker with the Prometheus server, so it is only as right as that server's clock.
+
+- `fastwa-mcp` scopes: the server has no route that reports a key's scopes, so `FASTWA_MCP_SCOPES`,
+  `FASTWA_MCP_ALLOWED_RECIPIENTS` and `FASTWA_MCP_DAILY_SEND_CAP` are configured copies of what task 2.10
+  stores on the key. Read them from the key through a v2 route once 2.10 offers one, and reconcile the
+  scope names `sessions:pair`, `contacts:read` and `messages:read` with its vocabulary.
+- `fastwa-mcp` send cap: the count is in memory and resets when the process restarts, so a restart loop
+  lifts the cap. FastWA's own per-key cap from 2.10 is the durable one.
+- `fastwa-mcp` media: `send_media` calls the v1 `sendImage`, `sendVideo`, `sendVoice` and `sendFile`
+  routes with base64 JSON, so it is bounded by `FASTWA_MAX_BODY_BYTES`. Move it to `POST /api/v2/send/media`
+  once that route exists.
+- `fastwa-mcp` HTTP: the transport has no session id and no server-sent stream, and it answers one
+  message per `POST`. Add them if a client needs notifications from the server.
+- `fastwa-mcp` logs: the tool line goes to standard error with `eprintln`, without the structured JSON
+  the server writes. The request id in it is the JSON-RPC id, not a FastWA request id.

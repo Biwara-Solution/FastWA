@@ -1,0 +1,74 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("set {0}")]
+    Missing(&'static str),
+    #[error("{0} is not valid")]
+    Invalid(&'static str),
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub base_url: String,
+    pub api_key: String,
+    pub scopes: HashSet<String>,
+    pub allowed_recipients: HashSet<String>,
+    pub daily_send_cap: u32,
+    pub media_dir: Option<PathBuf>,
+    pub max_media_bytes: u64,
+    pub bind: String,
+    pub allowed_origin_hosts: Vec<String>,
+}
+
+fn list(value: &str) -> impl Iterator<Item = String> + '_ {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+}
+
+#[must_use]
+pub fn recipient_key(chat: &str) -> &str {
+    chat.split('@').next().unwrap_or(chat)
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        let var = |name: &'static str| std::env::var(name).ok().filter(|value| !value.is_empty());
+        let number = |name: &'static str, default: u64| {
+            var(name).map_or(Ok(default), |value| {
+                value.parse().map_err(|_| ConfigError::Invalid(name))
+            })
+        };
+        let allowed_origin_hosts = ["localhost", "127.0.0.1", "[::1]"]
+            .map(str::to_owned)
+            .into_iter()
+            .chain(list(&var("FASTWA_MCP_ALLOWED_ORIGINS").unwrap_or_default()))
+            .collect();
+        Ok(Self {
+            base_url: var("FASTWA_URL")
+                .unwrap_or_else(|| "http://127.0.0.1:3000".to_owned())
+                .trim_end_matches('/')
+                .to_owned(),
+            api_key: var("FASTWA_API_KEY").ok_or(ConfigError::Missing("FASTWA_API_KEY"))?,
+            scopes: list(
+                &var("FASTWA_MCP_SCOPES").ok_or(ConfigError::Missing("FASTWA_MCP_SCOPES"))?,
+            )
+            .collect(),
+            allowed_recipients: list(&var("FASTWA_MCP_ALLOWED_RECIPIENTS").unwrap_or_default())
+                .map(|entry| recipient_key(&entry).to_owned())
+                .collect(),
+            daily_send_cap: u32::try_from(number("FASTWA_MCP_DAILY_SEND_CAP", 100)?)
+                .map_err(|_| ConfigError::Invalid("FASTWA_MCP_DAILY_SEND_CAP"))?,
+            media_dir: var("FASTWA_MCP_MEDIA_DIR").map(PathBuf::from),
+            max_media_bytes: number("FASTWA_MCP_MAX_MEDIA_BYTES", 5 * 1024 * 1024)?,
+            bind: var("FASTWA_MCP_BIND").unwrap_or_else(|| "127.0.0.1:3100".to_owned()),
+            allowed_origin_hosts,
+        })
+    }
+}

@@ -609,6 +609,15 @@ dependencies = [
 [[package]]
 name = "fastwa-mcp"
 version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "serde_json",
+ "subtle",
+ "thiserror",
+ "tokio",
+ "ureq",
+]
 
 [[package]]
 name = "fastwa-server"
@@ -671,6 +680,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "fastwa-core",
+ "fastwa-mcp",
  "fastwa-server",
  "fastwa-store",
  "fastwa-whatsapp",

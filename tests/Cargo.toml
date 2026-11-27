@@ -10,6 +10,7 @@ fastwa-core = { path = "../crates/fastwa-core" }
 fastwa-store = { path = "../crates/fastwa-store" }
 fastwa-whatsapp = { path = "../crates/fastwa-whatsapp" }
 fastwa-server = { path = "../crates/fastwa-server" }
+fastwa-mcp = { path = "../crates/fastwa-mcp" }
 async-trait.workspace = true
 axum.workspace = true
 rusqlite.workspace = true
@@ -95,6 +96,10 @@ path = "media/main.rs"
 [[test]]
 name = "backup"
 path = "backup/main.rs"
+
+[[test]]
+name = "mcp"
+path = "mcp/main.rs"
 
 [lints.rust]
 unsafe_code = "forbid"
