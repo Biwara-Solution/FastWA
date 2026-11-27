@@ -9,6 +9,7 @@ publish.workspace = true
 fastwa-core = { path = "../crates/fastwa-core" }
 fastwa-store = { path = "../crates/fastwa-store" }
 fastwa-whatsapp = { path = "../crates/fastwa-whatsapp" }
+serde_json.workspace = true
 
 [lib]
 path = "lib.rs"
@@ -16,6 +17,10 @@ path = "lib.rs"
 [[test]]
 name = "support"
 path = "support/main.rs"
+
+[[test]]
+name = "sessions"
+path = "sessions/main.rs"
 
 [lints.rust]
 unsafe_code = "forbid"
