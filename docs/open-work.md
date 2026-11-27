@@ -27,17 +27,28 @@
   calls `Sessions::stop`. A ban reaches the loop as `ProtocolEvent::LoggedOut`, so the adapter in
   task 1.8 must map a ban to that event with its reason.
 
-- `fastwa-whatsapp` buffers: `TokioWebSocketTransportFactory` offers no setting for the WebSocket read
-  and write buffers or the rustls buffers, so sessions keep the library defaults, not 16 KB. Getting
-  16 KB means a `TransportFactory` of our own on `tokio-websockets` (`Config` and `Limits`), measured
-  in the soak test first.
+- `fastwa-whatsapp` buffers: `SessionTransport` sets the WebSocket frame size and flush threshold to 16 KB
+  and the media client's ureq buffers stay at 16 KB. `tokio-websockets` and rustls grow their read
+  buffers on demand and expose no setting for them, so the saving is unmeasured. Read it from
+  `Client::resource_report()` in the soak test, and confirm in the live check that WhatsApp accepts
+  16 KB frames. `Limits` (64 MiB inbound payload) is left at the library default.
+- `fastwa-whatsapp` proxy: the live check of task 1.23 (two sessions through two real proxies, DNS capture
+  on the host) has not run. The `SessionTransport` and the media client both go through the proxy, and the
+  tests use a recording dialer, so the DNS claim rests on the SOCKS5 name type and `socks5h` in ureq. A
+  proxy given as a name is resolved by the host, as in spike S5. Without a proxy, ureq may still read
+  `HTTP_PROXY` and `ALL_PROXY` from the environment for media traffic; set none on the worker.
+- `fastwa-whatsapp` proxy: after a proxy failure the library keeps retrying the dial inside its own loop
+  until `Sessions::run` calls `Protocol::start` again and replaces the bot. Each retry goes through the
+  proxy only. Make `Sessions::run` call `Protocol::stop` before its backoff sleep if the idle retries cost
+  too much.
 - `tests/sessions/protocol_contract.rs`: the run against the real adapter is `#[ignore]` and reads
   `FASTWA_MOCK_WS_URL`. The library's mock server is a private image pinned by digest in its CI, so the
   test has never run here. Wire it once the image is available.
 - `fastwa-whatsapp` start: the library retries connect-stage failures (DNS, TLS, refused socket) inside
   its own run loop with its own backoff and raises no event, so `Sessions` shows `STARTING` until a
-  connection or a protocol failure arrives. Add a start deadline in `Sessions::run` or a connect-failure
-  hook upstream.
+  connection or a protocol failure arrives. Proxy failures are the exception: `SessionTransport` raises
+  a disconnect with reason `proxy_unreachable`. Add a start deadline in `Sessions::run` or a
+  connect-failure hook upstream for the rest.
 - `fastwa-whatsapp` events: the library hands events to the adapter through a mailbox of 256 and drops
   an event when it is full. Task 1.15 installs the library's inbound durability hook, on the outbox that task
   1.14 added, so an inbound message is written to the outbox before it is acknowledged, which removes

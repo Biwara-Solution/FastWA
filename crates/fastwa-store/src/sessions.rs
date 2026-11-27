@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use fastwa_core::domain::{SessionName, SessionStatus};
-use fastwa_core::port::{Redacted, SessionRecord, SessionStore, StoreError};
+use fastwa_core::port::{Redacted, SessionProxies, SessionRecord, SessionStore, StoreError};
 use rusqlite::{OptionalExtension, Row};
 use serde_json::Value;
 
@@ -99,6 +99,14 @@ impl Store {
             webhook_url,
             webhook_hmac_key: open(HMAC_COLUMN, hmac_key)?,
         }))
+    }
+}
+
+impl SessionProxies for Store {
+    fn proxy(&self, session: &SessionName) -> Result<Option<Redacted>, StoreError> {
+        Ok(self
+            .session_network(session)?
+            .and_then(|network| network.proxy))
     }
 }
 

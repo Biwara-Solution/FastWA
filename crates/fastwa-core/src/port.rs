@@ -190,6 +190,10 @@ pub trait ResourceStats: Send + Sync {
     fn sample(&self) -> Result<ResourceUsage, StatsError>;
 }
 
+pub trait SessionProxies: Send + Sync {
+    fn proxy(&self, session: &SessionName) -> Result<Option<Redacted>, StoreError>;
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("store is sealed")]

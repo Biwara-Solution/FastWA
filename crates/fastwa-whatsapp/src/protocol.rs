@@ -5,20 +5,23 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::port::{
-    Clock, Outbox, Protocol, ProtocolError, ProtocolEvent, Redacted, SignalState,
+    Clock, Outbox, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionProxies, SignalState,
 };
 use tokio::sync::mpsc;
+use whatsapp_rust::http::UreqHttpClient;
 use whatsapp_rust::pair_code::PairCodeOptions;
 use whatsapp_rust::prelude::{Bot, BotHandle, Client, Event, EventDelivery, EventKind, wa};
 use whatsapp_rust::proto_helpers::MessageBuilderExt;
 use whatsapp_rust::store::Backend;
-use whatsapp_rust::transport::TokioWebSocketTransportFactory;
+use whatsapp_rust::wacore::net::WHATSAPP_WEB_WS_URL;
 use whatsapp_rust::{ClientError, IqError, Jid, RevokeType, SendError, SendOptions};
 
 use crate::backend::SessionBackend;
 use crate::chat::{chat_id, jid};
 use crate::events::{ends_connection, map_event};
 use crate::inbound::InboundHook;
+use crate::proxy::ProxyEndpoint;
+use crate::transport::{Dialer, PROXY_UNREACHABLE, SessionTransport, TcpDialer};
 
 const EVENT_QUEUE: usize = 256;
 const WATCHED: [EventKind; 16] = [
@@ -77,22 +80,41 @@ async fn forward(event: &Event, client: &Arc<Client>, events: &mpsc::Sender<Prot
     }
 }
 
+enum Route {
+    Direct,
+    Proxy(ProxyEndpoint, ureq::Agent),
+    Unreachable,
+}
+
 pub struct WhatsappProtocol {
     state: Arc<dyn SignalState>,
     inbound: Option<(Arc<dyn Outbox>, Arc<dyn Clock>)>,
+    proxies: Arc<dyn SessionProxies>,
+    dialer: Arc<dyn Dialer>,
     websocket_url: Option<String>,
     running: Mutex<HashMap<SessionName, BotHandle>>,
 }
 
 impl WhatsappProtocol {
     #[must_use]
-    pub fn new(state: Arc<dyn SignalState>) -> Self {
+    pub fn new<S>(store: Arc<S>) -> Self
+    where
+        S: SignalState + SessionProxies + 'static,
+    {
         Self {
-            state,
+            state: store.clone(),
+            proxies: store,
+            dialer: Arc::new(TcpDialer),
             inbound: None,
             websocket_url: None,
             running: Mutex::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_dialer(mut self, dialer: Arc<dyn Dialer>) -> Self {
+        self.dialer = dialer;
+        self
     }
 
     #[must_use]
@@ -121,15 +143,38 @@ impl WhatsappProtocol {
         ))
     }
 
+    fn route(&self, session: &SessionName) -> Result<Route, ProtocolError> {
+        let stored = self
+            .proxies
+            .proxy(session)
+            .map_err(|_| ProtocolError::Failed("could not read the session proxy".into()))?;
+        let Some(stored) = stored else {
+            return Ok(Route::Direct);
+        };
+        let route = ProxyEndpoint::parse(stored.expose())
+            .and_then(|endpoint| endpoint.agent().map(|agent| (endpoint, agent)))
+            .map_or(Route::Unreachable, |(endpoint, agent)| {
+                Route::Proxy(endpoint, agent)
+            });
+        Ok(route)
+    }
+
     async fn build(
         &self,
         session: &SessionName,
         events: mpsc::Sender<ProtocolEvent>,
+        route: Route,
     ) -> Result<Bot, ProtocolError> {
-        let mut transport = TokioWebSocketTransportFactory::new();
-        if let Some(url) = &self.websocket_url {
-            transport = transport.with_url(url.clone());
-        }
+        let url = self
+            .websocket_url
+            .clone()
+            .unwrap_or_else(|| WHATSAPP_WEB_WS_URL.to_owned());
+        let (endpoint, http) = match route {
+            Route::Proxy(endpoint, agent) => (Some(endpoint), UreqHttpClient::with_agent(agent)),
+            Route::Direct | Route::Unreachable => (None, UreqHttpClient::new()),
+        };
+        let transport =
+            SessionTransport::new(url, endpoint, Arc::clone(&self.dialer), events.clone());
         let watched: Vec<EventKind> = WATCHED
             .into_iter()
             .filter(|kind| self.inbound.is_none() || *kind != EventKind::Messages)
@@ -137,6 +182,7 @@ impl WhatsappProtocol {
         let mut builder = Bot::builder()
             .with_backend_arc(self.backend(session))
             .with_transport_factory(transport)
+            .with_http_client(http)
             .skip_history_sync()
             .with_event_delivery(EventDelivery::Ordered {
                 capacity: EVENT_QUEUE,
@@ -167,7 +213,14 @@ impl Protocol for WhatsappProtocol {
     ) -> Result<mpsc::Receiver<ProtocolEvent>, ProtocolError> {
         self.stop(session).await?;
         let (sender, receiver) = mpsc::channel(EVENT_QUEUE);
-        let handle = self.build(session, sender).await?.spawn();
+        let route = self.route(session)?;
+        if matches!(route, Route::Unreachable) {
+            let _ = sender.try_send(ProtocolEvent::Disconnected {
+                reason: PROXY_UNREACHABLE.to_owned(),
+            });
+            return Ok(receiver);
+        }
+        let handle = self.build(session, sender, route).await?.spawn();
         locked(&self.running).insert(session.clone(), handle);
         Ok(receiver)
     }
