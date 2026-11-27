@@ -5,13 +5,14 @@ use std::time::Duration;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::post;
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fastwa_core::domain::{ChatId, SessionName};
 use fastwa_core::events::hex;
 use fastwa_core::media::{MediaKind, SpoolFiles, check_size, prepare};
 use fastwa_core::port::{OutboundMedia, Redacted, Spool, SpoolId};
+use fastwa_store::ApiKeyInfo;
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -20,6 +21,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use crate::error::ApiError;
 use crate::json::ApiJson;
 use crate::multipart::{Parts, boundary_of};
+use crate::scopes::authorize_media_send;
 use crate::sending::{idempotency_key, sent_view, working_session};
 use crate::state::AppState;
 use crate::thumbnail::{ThumbnailError, jpeg_thumbnail};
@@ -95,19 +97,27 @@ pub fn routes(max_media_bytes: u64) -> Router<AppState> {
     let legacy = Router::new()
         .route(
             "/api/sendImage",
-            post(|state, headers, body| send_legacy(state, headers, body, MediaKind::Image)),
+            post(|state, caller, headers, body| {
+                send_legacy(state, caller, headers, body, MediaKind::Image)
+            }),
         )
         .route(
             "/api/sendVideo",
-            post(|state, headers, body| send_legacy(state, headers, body, MediaKind::Video)),
+            post(|state, caller, headers, body| {
+                send_legacy(state, caller, headers, body, MediaKind::Video)
+            }),
         )
         .route(
             "/api/sendVoice",
-            post(|state, headers, body| send_legacy(state, headers, body, MediaKind::Voice)),
+            post(|state, caller, headers, body| {
+                send_legacy(state, caller, headers, body, MediaKind::Voice)
+            }),
         )
         .route(
             "/api/sendFile",
-            post(|state, headers, body| send_legacy(state, headers, body, MediaKind::File)),
+            post(|state, caller, headers, body| {
+                send_legacy(state, caller, headers, body, MediaKind::File)
+            }),
         )
         .layer(DefaultBodyLimit::max(legacy_body));
     Router::new()
@@ -176,6 +186,7 @@ fn declared_length(headers: &HeaderMap) -> Option<u64> {
 
 async fn send_streamed(
     State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
     headers: HeaderMap,
     request: Request,
 ) -> Reply {
@@ -200,6 +211,7 @@ async fn send_streamed(
     expect_part(&mut parts, "json").await?;
     let meta: StreamedIn = serde_json::from_slice(&small_part(&mut parts, JSON_PART_BYTES).await?)
         .map_err(|error| ApiError::Invalid(error.to_string()))?;
+    authorize_media_send(&state, &caller, &meta.session, meta.chat_id.as_str()).await?;
     check_size(meta.size, max_bytes).map_err(|_| ApiError::PayloadTooLarge)?;
     let session = working_session(&state, &meta.session).await?;
     let file_name = clean_file_name(meta.file_name)?;
@@ -342,10 +354,12 @@ struct LegacyIn {
 
 async fn send_legacy(
     State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
     headers: HeaderMap,
     ApiJson(request): ApiJson<LegacyIn>,
     kind: MediaKind,
 ) -> Reply {
+    authorize_media_send(&state, &caller, &request.session, request.chat_id.as_str()).await?;
     let key = idempotency_key(&headers)?;
     let data = match (request.file.data, request.file.url) {
         (Some(data), _) => data,

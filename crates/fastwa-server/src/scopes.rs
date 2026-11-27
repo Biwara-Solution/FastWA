@@ -28,6 +28,7 @@ pub struct Rule {
     pub scope: &'static str,
     pub bound_to_session: bool,
     pub counts_as_send: bool,
+    pub checked_in_handler: bool,
 }
 
 const fn open(scope: &'static str) -> Rule {
@@ -35,6 +36,7 @@ const fn open(scope: &'static str) -> Rule {
         scope,
         bound_to_session: false,
         counts_as_send: false,
+        checked_in_handler: false,
     }
 }
 
@@ -43,6 +45,7 @@ const fn bound(scope: &'static str) -> Rule {
         scope,
         bound_to_session: true,
         counts_as_send: false,
+        checked_in_handler: false,
     }
 }
 
@@ -51,6 +54,16 @@ const fn counted(scope: &'static str) -> Rule {
         scope,
         bound_to_session: true,
         counts_as_send: true,
+        checked_in_handler: false,
+    }
+}
+
+const fn handled(scope: &'static str) -> Rule {
+    Rule {
+        scope,
+        bound_to_session: false,
+        counts_as_send: false,
+        checked_in_handler: true,
     }
 }
 
@@ -90,6 +103,12 @@ const RULES: &[(&str, &str, Rule)] = &[
         bound("sessions:write"),
     ),
     ("POST", "/api/sendText", counted("messages:send")),
+    ("POST", "/api/sendImage", handled("messages:send")),
+    ("POST", "/api/sendVideo", handled("messages:send")),
+    ("POST", "/api/sendVoice", handled("messages:send")),
+    ("POST", "/api/sendFile", handled("messages:send")),
+    ("POST", "/api/v2/send/media", handled("messages:send")),
+    ("GET", "/api/files/{token}", handled("messages:read")),
     ("POST", "/api/sendSeen", bound("messages:send")),
     ("POST", "/api/startTyping", bound("messages:send")),
     ("POST", "/api/stopTyping", bound("messages:send")),
@@ -142,6 +161,43 @@ pub fn is_admin(key: &ApiKeyInfo) -> bool {
         .any(|scope| scope == fastwa_store::ADMIN_SCOPE)
 }
 
+#[must_use]
+pub fn holds_session(key: &ApiKeyInfo, session: &str) -> bool {
+    is_admin(key)
+        || key
+            .sessions
+            .iter()
+            .any(|allowed| allowed.as_str() == session)
+}
+
+fn holds_chat(key: &ApiKeyInfo, chat: &str) -> bool {
+    key.recipients
+        .iter()
+        .any(|entry| entry == ALL_RECIPIENTS || entry == chat_local_part(chat))
+}
+
+async fn count_send(state: &AppState, key: &ApiKeyInfo) -> Result<(), ApiError> {
+    if let Some(cap) = key.daily_send_cap {
+        state.store.reserve_send(&key.id, cap).await?;
+    }
+    Ok(())
+}
+
+pub async fn authorize_media_send(
+    state: &AppState,
+    key: &ApiKeyInfo,
+    session: &str,
+    chat: &str,
+) -> Result<(), ApiError> {
+    if is_admin(key) {
+        return Ok(());
+    }
+    if !holds_session(key, session) || !holds_chat(key, chat) {
+        return Err(ApiError::Forbidden);
+    }
+    count_send(state, key).await
+}
+
 fn chat_local_part(chat: &str) -> &str {
     chat.split_once('@').map_or(chat, |(local, _)| local)
 }
@@ -166,6 +222,9 @@ pub async fn authorize(
     let rule = rule_for(request.method(), &matched).ok_or(ApiError::Forbidden)?;
     if !key.scopes.iter().any(|scope| scope == rule.scope) {
         return Err(ApiError::Forbidden);
+    }
+    if rule.checked_in_handler {
+        return Ok(request);
     }
     let (mut parts, body) = request.into_parts();
     let path_params: HashMap<String, String> = RawPathParams::from_request_parts(&mut parts, &())
@@ -203,27 +262,15 @@ pub async fn authorize(
         body = Body::from(bytes);
     }
     if rule.bound_to_session
-        && (sessions.is_empty()
-            || sessions
-                .iter()
-                .any(|name| !key.sessions.iter().any(|allowed| allowed.as_str() == name)))
+        && (sessions.is_empty() || sessions.iter().any(|name| !holds_session(key, name)))
     {
         return Err(ApiError::Forbidden);
     }
-    let every_recipient = key.recipients.iter().any(|entry| entry == ALL_RECIPIENTS);
-    if !every_recipient
-        && chats.iter().any(|chat| {
-            !key.recipients
-                .iter()
-                .any(|entry| entry == chat_local_part(chat))
-        })
-    {
+    if chats.iter().any(|chat| !holds_chat(key, chat)) {
         return Err(ApiError::Forbidden);
     }
-    if rule.counts_as_send
-        && let Some(cap) = key.daily_send_cap
-    {
-        state.store.reserve_send(&key.id, cap).await?;
+    if rule.counts_as_send {
+        count_send(state, key).await?;
     }
     Ok(Request::from_parts(parts, body))
 }

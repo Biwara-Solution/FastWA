@@ -6,6 +6,8 @@ Every send needs a session in status `WORKING`. A session that does not exist or
 
 A send takes an optional `Idempotency-Key` header with the same rules as `POST /api/sendText`; see [sending.md](sending.md).
 
+A key made through `/api/v2/keys` may send media only through its listed sessions and to its listed recipients, and each media send counts against its `dailySendCap`; a send outside them answers `403`, one over the cap `429`. The same key reads `GET /api/files/{token}` with the `messages:read` scope, only for files that arrived on its sessions. See [keys.md](keys.md#scoped-keys).
+
 ## Limits
 
 | Limit | Value | Setting |
@@ -31,7 +33,7 @@ The worker downloads the file from WhatsApp when the message arrives and checks 
 
 | Status | When |
 | --- | --- |
-| `404` | The token does not exist or is malformed, the file's time is up, or `session` names a session other than the one that received the file. |
+| `404` | The token does not exist or is malformed, the file's time is up, or `session` names a session other than the one that received the file. A key limited to some sessions gets `404` for a file that arrived on another one. |
 
 ## POST /api/v2/send/media
 
@@ -102,7 +104,7 @@ Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
 | `409` | The key is `pending` or `unknown`. |
 | `413` | `size` is above the limit, `Content-Length` is far above the limit, the `json` part is larger than 64 KB, or the file part is longer than `size`. |
 | `422` | The `json` part does not fit the shape, the file is shorter than `size`, the digest does not match, the file is empty, its type is not allowed for the kind, a video cannot be converted (ffmpeg could not read it, or ran past its time or size limit), an image is above 40 megapixels, or the session is not `WORKING`. |
-| `429` | 4 jobs are running and 64 are waiting. `Retry-After` gives seconds. |
+| `429` | 4 jobs are running and 64 are waiting, or the key reached its daily send cap. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the send, or the connection failed. |
 | `503` | The spool is full, or the worker is above its memory or disk limit. |
 
@@ -141,6 +143,6 @@ Response `201` is the same as `POST /api/v2/send/media`.
 | `409` | The key is `pending` or `unknown`. |
 | `413` | The decoded file is above the limit. |
 | `422` | A field is missing or not valid, `file.data` is not base64, `file.url` is given, the file is empty, its type is not allowed for the route, a video cannot be converted, an image is above 40 megapixels, or the session is not `WORKING`. |
-| `429` | 4 jobs are running and 64 are waiting. `Retry-After` gives seconds. |
+| `429` | 4 jobs are running and 64 are waiting, or the key reached its daily send cap. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the send, or the connection failed. A failure while staging or uploading the file is recorded `failed` with code `0`, because nothing reached the recipient. |
 | `503` | The spool is full, or the worker is above its memory or disk limit. |

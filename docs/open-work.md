@@ -16,8 +16,9 @@
   not caught. Add a drill that runs the image with `--ulimit core=0` and reads `/proc/1/limits` when
   `deploy/wavely-stack.yml` exists.
 - `fastwa-server` scopes: the route table in `scopes.rs` is written by hand. A route added by a later
-  task, such as the media sends and `GET /api/files/{file}`, answers only to the admin key until it gets a
-  row. The send cap counts `POST /api/sendText` only; add each new send route to it with its row.
+  task answers only to the admin key until it gets a row. The send cap counts `POST /api/sendText` and the
+  media sends; add each new send route to it with its row. The media routes and `GET /api/files/{token}`
+  check the session and recipient in their handlers, so a new route with a large or streamed body does the same.
 - `fastwa-server` scopes: the daily cap is counted per UTC day before the send, so a refused send uses
   one. The overlap of a rotation is counted in whole seconds, so it may end up to one second early.
 - `fastwa-server` rotation: rotating the worker key online lasts until the next start, which restores
@@ -238,7 +239,7 @@
   the commit, and rewrite the queued event, if the soak test shows acknowledgement lag.
 - `fastwa-server` files: the token is bound to the session by an optional `session` query parameter on
   `GET /api/files/{token}`: a different session is `404`. Wavely does not send it, so it sees every file with
-  the admin key. Tasks 2.10 and 2.11 must make a key limited to some sessions see only theirs.
+  the admin key. A key limited to some sessions sees only the files of those sessions.
 - `fastwa-server` files: tokens and their spool files live in memory and in the spool folder, so a restart
   loses every file that had not been fetched yet; Wavely's retry loop asks again only through a new message.
   A burst of inbound media counts against the 2 GiB spool quota for `WHATSAPP_FILES_LIFETIME` seconds, and a

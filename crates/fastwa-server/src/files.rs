@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use axum::Extension;
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
@@ -15,11 +16,13 @@ use fastwa_core::events::hex;
 use fastwa_core::port::{
     Clock, MediaDownloader, MediaIntake, MediaRef, Spool, SpoolId, UnixMillis,
 };
+use fastwa_store::ApiKeyInfo;
 use futures_util::stream;
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
 use crate::error::ApiError;
+use crate::scopes::holds_session;
 use crate::state::AppState;
 
 const TOKEN_BYTES: usize = 16;
@@ -85,11 +88,15 @@ impl Files {
         expired.len()
     }
 
-    fn open(&self, token: &str, session: Option<&str>) -> Option<(SpoolId, String, u64)> {
+    fn open(
+        &self,
+        token: &str,
+        permits: impl Fn(&SessionName) -> bool,
+    ) -> Option<(SpoolId, String, u64)> {
         self.sweep();
         let entries = self.locked();
         let entry = entries.get(token)?;
-        if session.is_some_and(|session| session != entry.session.as_str()) {
+        if !permits(&entry.session) {
             return None;
         }
         Some((entry.file, entry.mimetype.clone(), entry.length))
@@ -170,12 +177,19 @@ fn pump(mut reader: Box<dyn Read + Send>, sender: &mpsc::Sender<io::Result<Bytes
 
 async fn serve(
     State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
     Path(token): Path<String>,
     Query(query): Query<FileQuery>,
 ) -> Result<Response, ApiError> {
     let (file, mimetype, length) = state
         .files
-        .open(&token, query.session.as_deref())
+        .open(&token, |owner| {
+            holds_session(&caller, owner.as_str())
+                && query
+                    .session
+                    .as_deref()
+                    .is_none_or(|session| session == owner.as_str())
+        })
         .ok_or(ApiError::NotFound)?;
     let reader = state
         .spool

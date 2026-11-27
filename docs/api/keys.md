@@ -30,18 +30,18 @@ An empty `sessions` list reaches no session, and an empty `recipients` list reac
 | --- | --- |
 | `sessions:read` | `GET /api/sessions` (lists only the key's sessions), `GET /api/sessions/{name}`, `GET /api/sessions/{name}/capping` |
 | `sessions:write` | `PUT` and `DELETE /api/sessions/{name}`, `POST /api/sessions/{name}/start`, `/stop`, `/restart`, `/logout`, `GET /api/{session}/auth/qr`, `POST /api/{session}/auth/request-code` |
-| `messages:send` | `POST /api/sendText`, `/sendSeen`, `/startTyping`, `/stopTyping`, `PUT` and `DELETE /api/{session}/chats/{chat}/messages/{id}` |
-| `messages:read` | `GET /api/{session}/chats/{chat}/messages` |
+| `messages:send` | `POST /api/sendText`, `/sendSeen`, `/startTyping`, `/stopTyping`, `/sendImage`, `/sendVideo`, `/sendVoice`, `/sendFile`, `POST /api/v2/send/media`, `PUT` and `DELETE /api/{session}/chats/{chat}/messages/{id}` |
+| `messages:read` | `GET /api/{session}/chats/{chat}/messages`, `GET /api/files/{token}` |
 | `contacts:read` | `GET /api/contacts/check-exists`, `GET /api/contacts/profile-picture`, `GET /api/{session}/lids/{id}` |
 | `presence:read` | `POST /api/{session}/presence/{chat}/subscribe`, `GET /api/{session}/presence/{chat}` |
 | `server:read` | `GET /api/server/version`, `GET /api/v2/server/load` |
 | `backup:export` | `GET /api/v2/backup`. Reads every session, so the session list does not limit it. |
 
-Routes that exist only on some builds, such as the media sends, answer only to the worker key until they get a row in this table.
+The media sends read the session and chat from a body that can be large, so they check the key after the body is parsed, in the handler. They answer `403` for the same reasons as the other routes. `GET /api/files/{token}` reads the session from the file: a key whose sessions do not include the one that received the file gets `404`, the same answer as for a token that does not exist.
 
 ### Daily send cap
 
-A key with `dailySendCap` may start that many `POST /api/sendText` calls per UTC day. The count is taken before the message is sent, so a send that WhatsApp refuses still uses one. The next call answers `429` with `Retry-After` set to the seconds until the day ends. `sendSeen`, typing and edits do not count. A key without a cap is not limited.
+A key with `dailySendCap` may start that many sends per UTC day: `POST /api/sendText`, the four v1 media routes and `POST /api/v2/send/media`. The count is taken before the message is sent, so a send that WhatsApp refuses still uses one. The next call answers `429` with `Retry-After` set to the seconds until the day ends. `sendSeen`, typing and edits do not count. A key without a cap is not limited.
 
 ## Rotation
 
