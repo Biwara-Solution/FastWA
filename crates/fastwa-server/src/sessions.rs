@@ -180,7 +180,7 @@ fn live_view(state: &AppState, record: &SessionRecord) -> Value {
     view(state, record, state.sessions.state(&record.name).status)
 }
 
-async fn existing(state: &AppState, raw: &str) -> Result<SessionRecord, ApiError> {
+pub(crate) async fn existing(state: &AppState, raw: &str) -> Result<SessionRecord, ApiError> {
     let name = SessionName::try_from(raw).map_err(|_| ApiError::NotFound)?;
     state.store.get(&name).await?.ok_or(ApiError::NotFound)
 }

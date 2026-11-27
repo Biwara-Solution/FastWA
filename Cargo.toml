@@ -45,5 +45,8 @@ subtle = "2"
 whatsapp-rust = { version = "=0.7.0", default-features = false, features = ["tokio-runtime", "tokio-transport", "ureq-client"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 tower = { version = "0.5", features = ["util"] }
+qrcode = { version = "0.15", default-features = false }
+png = "0.18"
+base64 = "0.22"
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std"] }

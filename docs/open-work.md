@@ -17,9 +17,14 @@
 - `fastwa-store` keys: an empty session list on a key is stored as given. Task 2.10 decides whether
   empty means every session or none.
 
-- `fastwa-core::sessions::Sessions::run` reads protocol events for the lifecycle only. QR values,
-  pair codes and inbound messages are dropped inside the loop. Task 1.13 (pairing) and task 1.14
-  (outbox) must give `run` a sink for them before they can serve or store those events.
+- `fastwa-core::sessions::Sessions::run` keeps the latest QR value per session (`QrSlots`) and
+  reads everything else for the lifecycle only. Pair codes and inbound messages are dropped inside
+  the loop: the pair code reaches the caller through `Protocol::request_pair_code`, and task 1.14
+  (outbox) must give `run` a sink for inbound messages.
+- `fastwa-core::pairing`: a QR value is served for 60 seconds after `run` receives it, because
+  `ProtocolEvent::Qr` carries no timeout. WhatsApp's first code lasts 60 seconds and later ones 20,
+  and the library sends a new event for each, so a stale code is only served if the library stalls.
+  Carry the library's timeout on the event if that ever shows.
 - `Sessions::run` leaves cancellation to the caller: the server spawns it, aborts the task, then
   calls `Sessions::stop`. A ban reaches the loop as `ProtocolEvent::LoggedOut`, so the adapter in
   task 1.8 must map a ban to that event with its reason.

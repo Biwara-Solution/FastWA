@@ -6,7 +6,10 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 
 use crate::domain::{SessionName, SessionStatus as S};
-use crate::port::{Clock, Protocol, ProtocolError, ProtocolEvent, SessionStore, StoreError};
+use crate::pairing::QrSlots;
+use crate::port::{
+    Clock, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionStore, StoreError,
+};
 
 pub const DEFAULT_CONCURRENT_STARTS: usize = 8;
 pub const BACKOFF_FLOOR: Duration = Duration::from_secs(2);
@@ -98,6 +101,7 @@ pub struct Sessions {
     clock: Arc<dyn Clock>,
     jitter: Arc<dyn Jitter>,
     start_slots: Semaphore,
+    qr_slots: QrSlots,
     states: Mutex<HashMap<SessionName, SessionState>>,
 }
 
@@ -116,6 +120,7 @@ impl Sessions {
             clock,
             jitter,
             start_slots: Semaphore::new(concurrent_starts),
+            qr_slots: QrSlots::default(),
             states: Mutex::new(HashMap::new()),
         }
     }
@@ -128,6 +133,11 @@ impl Sessions {
             .get(name)
             .cloned()
             .unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn qr(&self, name: &SessionName) -> Option<Redacted> {
+        self.qr_slots.current(name, self.clock.now_millis())
     }
 
     pub async fn stop(&self, name: &SessionName) -> Result<(), SessionError> {
@@ -148,12 +158,16 @@ impl Sessions {
                 Err(error) => error.to_string(),
                 Ok(mut events) => loop {
                     match events.recv().await {
-                        Some(ProtocolEvent::Qr(_) | ProtocolEvent::PairCode(_)) => {
+                        Some(event @ (ProtocolEvent::Qr(_) | ProtocolEvent::PairCode(_))) => {
                             slot = None;
+                            if let ProtocolEvent::Qr(qr) = event {
+                                self.qr_slots.put(name, qr, self.clock.now_millis());
+                            }
                             self.transition(name, Input::QrIssued).await?;
                         }
                         Some(ProtocolEvent::Connected) => {
                             slot = None;
+                            self.qr_slots.clear(name);
                             attempt = 0;
                             self.transition(name, Input::Connected).await?;
                         }

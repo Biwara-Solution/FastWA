@@ -17,6 +17,8 @@ serde_json.workspace = true
 tempfile.workspace = true
 whatsapp-rust.workspace = true
 tower.workspace = true
+png.workspace = true
+base64.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
@@ -42,6 +44,10 @@ path = "security/main.rs"
 [[test]]
 name = "server"
 path = "server/main.rs"
+
+[[test]]
+name = "pairing"
+path = "pairing/main.rs"
 
 [lints.rust]
 unsafe_code = "forbid"

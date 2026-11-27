@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::missing_errors_doc)]
 
+pub mod access;
 pub mod auth;
 pub mod clock;
 pub mod config;
 pub mod error;
 pub mod json;
 pub mod logging;
+pub mod pairing;
 pub mod serve;
 pub mod sessions;
 pub mod shell;
@@ -30,6 +32,7 @@ pub fn router(state: AppState) -> Router {
         .merge(shell::routes())
         .merge(unseal::routes())
         .merge(sessions::routes())
+        .merge(pairing::routes())
         .fallback(unknown_route)
         .layer(from_fn_with_state(state.clone(), auth::require_key))
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes))

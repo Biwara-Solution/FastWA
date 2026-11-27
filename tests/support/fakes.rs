@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -7,8 +7,8 @@ use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::port::{
     Clock, ConvertError, Converter, Idempotency, Outbox, OutboxEntry, OutboxEvent, Protocol,
-    ProtocolError, ProtocolEvent, Reservation, SendRecord, SendState, SessionRecord, SessionStore,
-    Spool, SpoolError, SpoolId, StoreError, UnixMillis,
+    ProtocolError, ProtocolEvent, Redacted, Reservation, SendRecord, SendState, SessionRecord,
+    SessionStore, Spool, SpoolError, SpoolId, StoreError, UnixMillis,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -66,6 +66,10 @@ pub enum Call {
         session: SessionName,
         chat: ChatId,
     },
+    RequestPairCode {
+        session: SessionName,
+        phone: String,
+    },
 }
 
 pub struct FakeProtocol {
@@ -75,6 +79,9 @@ pub struct FakeProtocol {
     picture_url: Mutex<Option<String>>,
     lids: Mutex<HashMap<String, ChatId>>,
     refuse_code: Mutex<Option<u16>>,
+    pair_code: Mutex<String>,
+    keep_open: AtomicBool,
+    open_events: Mutex<HashMap<SessionName, mpsc::Sender<ProtocolEvent>>>,
     start_gate: watch::Sender<bool>,
     starts_in_flight: AtomicUsize,
     peak_starts_in_flight: AtomicUsize,
@@ -90,10 +97,28 @@ impl FakeProtocol {
             picture_url: Mutex::new(None),
             lids: Mutex::new(HashMap::new()),
             refuse_code: Mutex::new(None),
+            pair_code: Mutex::new("ABCD-EFGH".to_owned()),
+            keep_open: AtomicBool::new(false),
+            open_events: Mutex::new(HashMap::new()),
             start_gate: watch::channel(true).0,
             starts_in_flight: AtomicUsize::new(0),
             peak_starts_in_flight: AtomicUsize::new(0),
         }
+    }
+
+    pub fn keep_events_open(&self) {
+        self.keep_open.store(true, Ordering::SeqCst);
+    }
+
+    pub async fn emit(&self, session: &SessionName, event: ProtocolEvent) {
+        let sender = locked(&self.open_events).get(session).cloned();
+        if let Some(sender) = sender {
+            let _ = sender.send(event).await;
+        }
+    }
+
+    pub fn set_pair_code(&self, code: &str) {
+        code.clone_into(&mut locked(&self.pair_code));
     }
 
     pub fn hold_starts(&self) {
@@ -156,11 +181,14 @@ impl Protocol for FakeProtocol {
             .fetch_max(in_flight, Ordering::SeqCst);
         let _ = self.start_gate.subscribe().wait_for(|open| *open).await;
         self.starts_in_flight.fetch_sub(1, Ordering::SeqCst);
-        let (sender, receiver) = mpsc::channel(self.script.len().max(1));
+        let (sender, receiver) = mpsc::channel(self.script.len().max(16));
         for event in &self.script {
             sender
                 .try_send(event.clone())
                 .map_err(|error| ProtocolError::Failed(error.to_string()))?;
+        }
+        if self.keep_open.load(Ordering::SeqCst) {
+            locked(&self.open_events).insert(session.clone(), sender);
         }
         Ok(receiver)
     }
@@ -285,6 +313,18 @@ impl Protocol for FakeProtocol {
             session: session.clone(),
             chat: chat.clone(),
         })
+    }
+
+    async fn request_pair_code(
+        &self,
+        session: &SessionName,
+        phone: &str,
+    ) -> Result<Redacted, ProtocolError> {
+        self.record(Call::RequestPairCode {
+            session: session.clone(),
+            phone: phone.to_owned(),
+        })?;
+        Ok(Redacted::new(locked(&self.pair_code).clone()))
     }
 }
 

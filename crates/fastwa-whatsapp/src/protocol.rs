@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
-use fastwa_core::port::{Protocol, ProtocolError, ProtocolEvent, SignalState};
+use fastwa_core::port::{Protocol, ProtocolError, ProtocolEvent, Redacted, SignalState};
 use tokio::sync::mpsc;
+use whatsapp_rust::pair_code::PairCodeOptions;
 use whatsapp_rust::prelude::{Bot, BotHandle, Client, Event, EventDelivery, EventKind, wa};
 use whatsapp_rust::proto_helpers::MessageBuilderExt;
 use whatsapp_rust::store::Backend;
@@ -309,5 +310,24 @@ impl Protocol for WhatsappProtocol {
             .subscribe(jid(chat))
             .await
             .map_err(|error| failure(&error))
+    }
+
+    async fn request_pair_code(
+        &self,
+        session: &SessionName,
+        phone: &str,
+    ) -> Result<Redacted, ProtocolError> {
+        let code = self
+            .client(session)?
+            .pair_with_code(PairCodeOptions {
+                phone_number: phone.to_owned(),
+                ..PairCodeOptions::default()
+            })
+            .await
+            .map_err(|error| failure(&error))?;
+        let shown = code
+            .split_at_checked(4)
+            .map_or_else(|| code.clone(), |(head, tail)| format!("{head}-{tail}"));
+        Ok(Redacted::new(shown))
     }
 }

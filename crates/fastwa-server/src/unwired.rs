@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
-use fastwa_core::port::{Protocol, ProtocolError, ProtocolEvent};
+use fastwa_core::port::{Protocol, ProtocolError, ProtocolEvent, Redacted};
 use tokio::sync::mpsc;
 
 pub struct Unwired;
@@ -102,6 +102,14 @@ impl Protocol for Unwired {
         _session: &SessionName,
         _chat: &ChatId,
     ) -> Result<(), ProtocolError> {
+        Err(refusal())
+    }
+
+    async fn request_pair_code(
+        &self,
+        _session: &SessionName,
+        _phone: &str,
+    ) -> Result<Redacted, ProtocolError> {
         Err(refusal())
     }
 }

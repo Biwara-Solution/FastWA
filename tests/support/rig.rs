@@ -34,12 +34,14 @@ pub struct Reply {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Value,
+    pub bytes: Vec<u8>,
 }
 
 pub struct Rig {
     pub dir: TempDir,
     pub store: Arc<Store>,
     pub protocol: Arc<FakeProtocol>,
+    pub clock: Arc<FakeClock>,
     pub state: AppState,
     pub router: Router,
 }
@@ -55,11 +57,12 @@ pub async fn rig_with(sealed: bool, overrides: &[(&str, &str)]) -> Rig {
         store.unseal(MasterKey::from_bytes([1; 32])).await.unwrap();
     }
     let protocol = Arc::new(FakeProtocol::new(Vec::new()));
+    let clock = Arc::new(FakeClock::new(0));
     let state = AppState::new(
         config(overrides),
         store.clone(),
         protocol.clone(),
-        Arc::new(FakeClock::new(0)),
+        clock.clone(),
     )
     .await
     .unwrap();
@@ -67,6 +70,7 @@ pub async fn rig_with(sealed: bool, overrides: &[(&str, &str)]) -> Rig {
         dir,
         store,
         protocol,
+        clock,
         router: router(state.clone()),
         state,
     }
@@ -80,9 +84,23 @@ impl Rig {
         key: Option<&str>,
         body: Vec<u8>,
     ) -> Reply {
+        self.send_accepting(method, path, key, None, body).await
+    }
+
+    pub async fn send_accepting(
+        &self,
+        method: Method,
+        path: &str,
+        key: Option<&str>,
+        accept: Option<&str>,
+        body: Vec<u8>,
+    ) -> Reply {
         let mut builder = Request::builder().method(method).uri(path);
         if let Some(key) = key {
             builder = builder.header("X-Api-Key", key);
+        }
+        if let Some(accept) = accept {
+            builder = builder.header("Accept", accept);
         }
         if !body.is_empty() {
             builder = builder.header("Content-Type", "application/json");
@@ -98,6 +116,7 @@ impl Rig {
             status,
             headers,
             body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+            bytes: bytes.to_vec(),
         }
     }
 

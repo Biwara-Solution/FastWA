@@ -159,6 +159,11 @@ pub trait Protocol: Send + Sync {
         session: &SessionName,
         chat: &ChatId,
     ) -> Result<(), ProtocolError>;
+    async fn request_pair_code(
+        &self,
+        session: &SessionName,
+        phone: &str,
+    ) -> Result<Redacted, ProtocolError>;
 }
 
 #[derive(Debug, thiserror::Error)]
