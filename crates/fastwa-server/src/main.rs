@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +21,7 @@ use tokio::net::TcpListener;
 use tracing::level_filters::LevelFilter;
 
 const CAPACITY_REFRESH: Duration = Duration::from_secs(5);
+const DATABASE_FILE: &str = "fastwa.db";
 
 #[derive(Debug, thiserror::Error)]
 enum StartError {
@@ -29,6 +31,8 @@ enum StartError {
     Store(#[from] fastwa_store::Error),
     #[error("listener failed: {0}")]
     Listener(std::io::Error),
+    #[error("usage: fastwa restore <snapshot file>")]
+    Usage,
 }
 
 fn main() -> ExitCode {
@@ -53,7 +57,13 @@ async fn serve_forever() -> ExitCode {
         }
     };
     logging::init(config.log_level);
-    match run(config).await {
+    let mut args = std::env::args().skip(1);
+    let outcome = if args.next().as_deref() == Some("restore") {
+        restore(&config, args.next())
+    } else {
+        run(config).await
+    };
+    match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "fastwa stopped");
@@ -62,9 +72,17 @@ async fn serve_forever() -> ExitCode {
     }
 }
 
+fn restore(config: &Config, snapshot: Option<String>) -> Result<(), StartError> {
+    let snapshot = snapshot.ok_or(StartError::Usage)?;
+    std::fs::create_dir_all(&config.data_dir).map_err(StartError::DataDir)?;
+    Store::restore(Path::new(&snapshot), &config.data_dir.join(DATABASE_FILE))?;
+    tracing::info!("snapshot restored; start the worker with the master key that sealed it");
+    Ok(())
+}
+
 async fn run(config: Config) -> Result<(), StartError> {
     std::fs::create_dir_all(&config.data_dir).map_err(StartError::DataDir)?;
-    let store = Arc::new(Store::open(&config.data_dir.join("fastwa.db"))?);
+    let store = Arc::new(Store::open(&config.data_dir.join(DATABASE_FILE))?);
     if let Some(master) = config
         .master_key
         .as_ref()

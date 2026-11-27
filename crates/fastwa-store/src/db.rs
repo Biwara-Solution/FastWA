@@ -4,7 +4,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 use crate::Error;
 
-const MIGRATIONS: [&str; 7] = [
+const MIGRATIONS: [&str; 8] = [
     include_str!("../migrations/0001_meta.sql"),
     include_str!("../migrations/0002_sessions_and_keys.sql"),
     include_str!("../migrations/0003_signal_state.sql"),
@@ -12,11 +12,12 @@ const MIGRATIONS: [&str; 7] = [
     include_str!("../migrations/0005_sends.sql"),
     include_str!("../migrations/0006_recent_messages.sql"),
     include_str!("../migrations/0007_recent_chat_hash.sql"),
+    include_str!("../migrations/0008_audit.sql"),
 ];
 
 pub const SCHEMA_VERSION: usize = MIGRATIONS.len();
 
-fn classify(error: rusqlite::Error) -> Error {
+pub(crate) fn classify(error: rusqlite::Error) -> Error {
     match &error {
         rusqlite::Error::SqliteFailure(failure, _)
             if matches!(

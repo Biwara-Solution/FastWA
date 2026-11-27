@@ -8,7 +8,7 @@ How the worker protects keys, requests and logs. [design.md](design.md#security)
 - The admin key is `WAHA_API_KEY`. It is stored as an Argon2id hash under the id `admin`, replaced at every start, and compared in constant time. The plain key is never written to the database.
 - Keys made through the store carry a `fwk_` prefix, a public id and a secret. Only a hash of the secret is stored.
 - The check runs Argon2id once per key per 30 seconds. The verified key is held in memory for that time and is never logged.
-- A key with scopes is refused with `403`. Scope checks arrive with the `v2/keys` routes.
+- A key with scopes is refused with `403`, except that `backup:export` opens `GET /api/v2/backup`. The `v2/keys` routes will check every scope. Each backup call writes an audit row.
 - Each key gets a token bucket: 100 requests per second sustained, 200 at once, both configurable. A key over its rate gets `429` and `Retry-After`.
 
 ## Sealed state

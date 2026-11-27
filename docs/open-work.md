@@ -7,6 +7,7 @@
   attempts. Add a per-peer limit on failures if a worker is ever reachable from outside the overlay.
 - `fastwa-server` auth: the 30-second cache holds the verified key text in memory, a revoked key stays
   valid for that long, and keys with scopes get `403` until task 2.10 adds scope checks per route.
+  The one exception is `backup:export` on `GET /api/v2/backup`, a check in `auth::require_key` that task 2.10 replaces with its per-route scope table.
 - `fastwa-server` unseal: the master key arrives in a request buffer and a `String` that are not
   zeroized when freed.
 - `fastwa-store` reads: one read connection behind a mutex, used from async code. Replace it with a
@@ -236,3 +237,10 @@
 - `fastwa-whatsapp` inbound media: only image, video, audio and document messages are mapped. Stickers,
   locations, contacts and polls carry no `media`, and a media message missing its path, key or hashes is
   treated as having none.
+- `fastwa-store` backup: the snapshot is staged as a file in the data directory before it streams, so
+  a backup needs free disk equal to the database. A crash mid-request leaves `fastwa.db.snapshot-*`
+  behind and nothing sweeps it; add a sweep at start if it ever shows. `fastwa restore` needs the
+  worker's environment (`WAHA_API_KEY` included) because it reads the config, and it refuses to
+  replace an existing store instead of moving it aside.
+- `fastwa-store` audit: the `audit` table is written by the backup and session-move routes and has no
+  reader and no retention. Add a listing route and a sweep with task 2.10.

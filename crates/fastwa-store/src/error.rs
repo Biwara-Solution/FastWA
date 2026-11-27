@@ -19,6 +19,10 @@ pub enum Error {
     WriterStopped,
     #[error("the batch commit failed and nothing in it was written")]
     CommitFailed,
+    #[error("a store already exists at the restore target; move it away first")]
+    RestoreTargetExists,
+    #[error("file operation failed: {0}")]
+    Io(#[from] std::io::Error),
     #[error("no such session")]
     NoSuchSession,
     #[error("stored json is unreadable: {0}")]

@@ -90,5 +90,9 @@ path = "drills/main.rs"
 name = "media"
 path = "media/main.rs"
 
+[[test]]
+name = "backup"
+path = "backup/main.rs"
+
 [lints.rust]
 unsafe_code = "forbid"

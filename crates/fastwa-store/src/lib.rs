@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::missing_errors_doc)]
 
+mod backup;
 mod cache;
 mod crypto;
 mod db;
@@ -13,7 +14,7 @@ mod sessions;
 mod signal;
 mod writer;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -30,6 +31,7 @@ pub use sessions::SessionNetwork;
 pub const SIGNAL_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct Store {
+    path: PathBuf,
     reader: Mutex<Connection>,
     writer: writer::Writer,
     keyring: Arc<crypto::Keyring>,
@@ -45,6 +47,7 @@ impl Store {
     pub fn open_with_signal_budget(path: &Path, budget: usize) -> Result<Self, Error> {
         let writer = writer::Writer::start(db::open(path)?)?;
         Ok(Self {
+            path: path.to_owned(),
             reader: Mutex::new(db::open_reader(path)?),
             writer,
             keyring: Arc::default(),

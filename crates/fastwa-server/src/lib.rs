@@ -3,6 +3,7 @@
 
 pub mod access;
 pub mod auth;
+pub mod backup;
 pub mod clock;
 pub mod config;
 pub mod contacts;
@@ -43,6 +44,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .merge(shell::routes())
         .merge(unseal::routes())
+        .merge(backup::routes())
         .merge(sessions::routes())
         .merge(pairing::routes())
         .merge(sending::routes())

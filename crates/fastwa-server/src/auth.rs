@@ -7,6 +7,7 @@ use axum::middleware::Next;
 use axum::response::Response;
 use fastwa_store::{ADMIN_SCOPE, ApiKeyInfo};
 
+use crate::backup::{BACKUP_PATH, BACKUP_SCOPE};
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -86,7 +87,7 @@ impl AuthState {
 
 pub async fn require_key(
     State(state): State<AppState>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
     let path = request.uri().path().to_owned();
@@ -110,7 +111,12 @@ pub async fn require_key(
         state.auth.remember(&token, &info);
         info
     };
-    if !info.scopes.iter().any(|scope| scope == ADMIN_SCOPE) {
+    let route_scope = (path == BACKUP_PATH).then_some(BACKUP_SCOPE);
+    let permitted = info
+        .scopes
+        .iter()
+        .any(|scope| scope == ADMIN_SCOPE || Some(scope.as_str()) == route_scope);
+    if !permitted {
         return Err(ApiError::Forbidden);
     }
     state
@@ -120,5 +126,6 @@ pub async fn require_key(
     if state.store.is_sealed() && path != UNSEAL_PATH {
         return Err(ApiError::Sealed);
     }
+    request.extensions_mut().insert(info);
     Ok(next.run(request).await)
 }
