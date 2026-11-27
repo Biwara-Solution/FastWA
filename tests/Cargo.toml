@@ -1,0 +1,21 @@
+[package]
+name = "fastwa-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fastwa-core = { path = "../crates/fastwa-core" }
+fastwa-store = { path = "../crates/fastwa-store" }
+fastwa-whatsapp = { path = "../crates/fastwa-whatsapp" }
+
+[lib]
+path = "lib.rs"
+
+[[test]]
+name = "support"
+path = "support/main.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
