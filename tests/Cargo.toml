@@ -49,5 +49,9 @@ path = "server/main.rs"
 name = "pairing"
 path = "pairing/main.rs"
 
+[[test]]
+name = "webhooks"
+path = "webhooks/main.rs"
+
 [lints.rust]
 unsafe_code = "forbid"

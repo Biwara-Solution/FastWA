@@ -10,8 +10,8 @@ use whatsapp_rust::bytes::Bytes;
 use whatsapp_rust::store::error::{Result, StoreError as LibraryError};
 use whatsapp_rust::store::{
     AppStateSyncKey, AppSyncStore, DeviceListRecord, DeviceStore, LidPnMappingEntry,
-    MsgSecretEntry, MsgSecretStore, ProtocolStore, SignalStore, TcTokenEntry,
-    merge_msg_secret_expiry, merge_msg_secret_message_ts,
+    MsgSecretEntry, MsgSecretStore, PendingInboundKey, PendingInboundRow, ProtocolStore,
+    SignalStore, TcTokenEntry, merge_msg_secret_expiry, merge_msg_secret_message_ts,
 };
 use whatsapp_rust::wacore::appstate::hash::HashState;
 use whatsapp_rust::wacore::appstate::processor::AppStateMutationMAC;
@@ -35,6 +35,7 @@ const TC_TOKEN: &str = "tc_token";
 const SENT_MESSAGE: &str = "sent_message";
 const MSG_SECRET: &str = "msg_secret";
 const DEVICE: &str = "device";
+pub(crate) const PENDING_INBOUND: &str = "pending_inbound";
 const SELF_KEY: &str = "self";
 const LATEST_KEY: &str = "latest";
 const SECRET_LEN: usize = 32;
@@ -63,6 +64,10 @@ fn pair(first: &str, second: &str) -> String {
     format!("{first}{SEPARATOR}{second}")
 }
 
+pub(crate) fn pending_key(chat: &str, sender: &str, id: &str) -> String {
+    format!("{chat}{SEPARATOR}{sender}{SEPARATOR}{id}")
+}
+
 fn put(kind: &'static str, key: impl Into<String>, value: impl Into<Vec<u8>>) -> StateOp {
     StateOp::Put {
         kind,
@@ -71,7 +76,7 @@ fn put(kind: &'static str, key: impl Into<String>, value: impl Into<Vec<u8>>) ->
     }
 }
 
-fn delete(kind: &'static str, key: impl Into<String>) -> StateOp {
+pub(crate) fn delete(kind: &'static str, key: impl Into<String>) -> StateOp {
     StateOp::Delete {
         kind,
         key: key.into(),
@@ -574,6 +579,56 @@ impl ProtocolStore for SessionBackend {
         let count = u32::try_from(expired.len()).unwrap_or(u32::MAX);
         self.apply(expired).await?;
         Ok(count)
+    }
+
+    async fn store_pending_inbound(
+        &self,
+        chat: &str,
+        sender: &str,
+        id: &str,
+        message: &[u8],
+    ) -> Result<()> {
+        self.put_one(PENDING_INBOUND, pending_key(chat, sender, id), message)
+            .await
+    }
+
+    async fn get_pending_inbound(
+        &self,
+        chat: &str,
+        sender: &str,
+        id: &str,
+    ) -> Result<Option<Vec<u8>>> {
+        self.get(PENDING_INBOUND, &pending_key(chat, sender, id))
+            .await
+    }
+
+    async fn delete_pending_inbound(&self, chat: &str, sender: &str, id: &str) -> Result<()> {
+        self.delete_one(PENDING_INBOUND, pending_key(chat, sender, id))
+            .await
+    }
+
+    async fn store_pending_inbound_batch(&self, rows: &[PendingInboundRow<'_>]) -> Result<()> {
+        self.apply(
+            rows.iter()
+                .map(|row| {
+                    put(
+                        PENDING_INBOUND,
+                        pending_key(row.chat, row.sender, row.id),
+                        row.message,
+                    )
+                })
+                .collect(),
+        )
+        .await
+    }
+
+    async fn delete_pending_inbound_batch(&self, keys: &[PendingInboundKey<'_>]) -> Result<()> {
+        self.apply(
+            keys.iter()
+                .map(|key| delete(PENDING_INBOUND, pending_key(key.chat, key.sender, key.id)))
+                .collect(),
+        )
+        .await
     }
 }
 

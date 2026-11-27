@@ -8,7 +8,7 @@ use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::port::{
     Clock, ConvertError, Converter, Idempotency, Outbox, OutboxEntry, OutboxEvent, Protocol,
     ProtocolError, ProtocolEvent, Redacted, Reservation, SendRecord, SendState, SessionRecord,
-    SessionStore, Spool, SpoolError, SpoolId, StoreError, UnixMillis,
+    SessionStore, Spool, SpoolError, SpoolId, StateOp, StoreError, UnixMillis,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -398,27 +398,48 @@ impl FakeOutbox {
 
 #[async_trait]
 impl Outbox for FakeOutbox {
-    async fn enqueue(&self, event: OutboxEvent, now: UnixMillis) -> Result<u64, StoreError> {
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
-        locked(&self.entries).push(OutboxEntry {
-            id,
-            event,
-            attempts: 0,
-            due_at: now,
-        });
-        Ok(id)
+    async fn commit(
+        &self,
+        _session: &SessionName,
+        _ops: Vec<StateOp>,
+        events: Vec<OutboxEvent>,
+        now: UnixMillis,
+    ) -> Result<(), StoreError> {
+        for event in events {
+            let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+            locked(&self.entries).push(OutboxEntry {
+                id,
+                event,
+                attempts: 0,
+                due_at: now,
+                enqueued_at: now,
+            });
+        }
+        Ok(())
     }
 
-    async fn due(&self, now: UnixMillis, limit: usize) -> Result<Vec<OutboxEntry>, StoreError> {
+    async fn due(
+        &self,
+        now: UnixMillis,
+        per_session: usize,
+    ) -> Result<Vec<OutboxEntry>, StoreError> {
         Ok(locked(&self.entries)
             .iter()
             .filter(|entry| entry.due_at <= now)
-            .take(limit)
+            .take(per_session)
             .cloned()
             .collect())
     }
 
-    async fn delivered(&self, id: u64) -> Result<(), StoreError> {
+    async fn compact(
+        &self,
+        _delivered_before: UnixMillis,
+        _cap_bytes: u64,
+    ) -> Result<u64, StoreError> {
+        Ok(0)
+    }
+
+    async fn delivered(&self, id: u64, _now: UnixMillis) -> Result<(), StoreError> {
         locked(&self.entries).retain(|entry| entry.id != id);
         Ok(())
     }

@@ -6,6 +6,7 @@ mod crypto;
 mod db;
 mod error;
 mod keys;
+mod outbox;
 mod sessions;
 mod signal;
 mod writer;
@@ -21,6 +22,7 @@ pub use crypto::MasterKey;
 pub use db::SCHEMA_VERSION;
 pub use error::Error;
 pub use keys::{ADMIN_SCOPE, ApiKeyInfo};
+pub use outbox::PreparedCommit;
 pub use sessions::SessionNetwork;
 
 pub const SIGNAL_CACHE_BYTES: usize = 64 * 1024 * 1024;

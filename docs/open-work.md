@@ -41,8 +41,9 @@
   connection or a protocol failure arrives. Add a start deadline in `Sessions::run` or a connect-failure
   hook upstream.
 - `fastwa-whatsapp` events: the library hands events to the adapter through a mailbox of 256 and drops
-  an event when it is full. Task 1.14 must install the library's inbound durability hook so an inbound
-  message is written to the outbox before it is acknowledged, which removes the drop.
+  an event when it is full. Task 1.15 installs the library's inbound durability hook, on the outbox that task
+  1.14 added, so an inbound message is written to the outbox before it is acknowledged, which removes
+  the drop.
 - `fastwa-whatsapp` events: group, channel and broadcast chats are filtered in `map_event` through
   `ChatId::is_direct`. The library still decrypts them, because sender keys need that.
 - `fastwa-whatsapp` errors: library error text is never forwarded, because it can carry chat ids. Only
@@ -58,9 +59,14 @@
   `get_max_prekey_id`, `delete_expired_tc_tokens` and the sent-message sweep decrypt all of them. They
   run on prekey upload and on maintenance timers only. Add a keys-only listing if the soak test shows
   them on a hot path.
-- `fastwa-whatsapp` backend: pending-inbound rows are not implemented, so the library's inbound
-  durability hook cannot be installed yet. Task 1.14 adds a `pending_inbound` kind. Group metadata is
-  not persisted either; the library falls back to its own cache and a fetch.
+- `fastwa-whatsapp` backend: pending-inbound rows live under the `pending_inbound` kind. The library
+  sweeps expired ones through `delete_expired_pending_inbound`, which this backend leaves at the default
+  `Ok(0)`, so a row whose message is never redelivered stays. Group metadata is not persisted either;
+  the library falls back to its own cache and a fetch.
+- `fastwa-store` outbox: `Outbox::compact` is not called by anything until task 1.16 starts the sender.
+  The 1 GB cap counts each row's sealed body plus 256 bytes. Rows still waiting for delivery are never
+  compacted, so a Wavely outage longer than the cap fills the disk, and the disk high-water marks of
+  task 1.22 are the only limit.
 - `fastwa-whatsapp` backend: `store_sent_message` has no row cap. The library's in-memory backend caps
   at 4,096 rows; here the sweep by `delete_expired_sent_messages` is the only bound.
 - Memory budget: the 64 MB LRU covers rows read through `SessionBackend` only. The library's own

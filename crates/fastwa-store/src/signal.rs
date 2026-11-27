@@ -8,7 +8,7 @@ use crate::{Error, Store};
 
 const VALUE_COLUMN: &str = "signal_state.value";
 
-enum SealedOp {
+pub(crate) enum SealedOp {
     Put {
         kind: &'static str,
         key: String,
@@ -28,7 +28,7 @@ fn row_id(session: &str, kind: &str, key: &str) -> String {
     format!("{session}\0{kind}\0{key}")
 }
 
-fn write_ops(conn: &Connection, session: &str, ops: &[SealedOp]) -> Result<(), Error> {
+pub(crate) fn write_ops(conn: &Connection, session: &str, ops: &[SealedOp]) -> Result<(), Error> {
     for op in ops {
         match op {
             SealedOp::Put { kind, key, sealed } => conn.execute(
@@ -51,7 +51,7 @@ fn write_ops(conn: &Connection, session: &str, ops: &[SealedOp]) -> Result<(), E
 }
 
 impl Store {
-    fn seal_ops(&self, session: &str, ops: &[StateOp]) -> Result<Vec<SealedOp>, Error> {
+    pub(crate) fn seal_ops(&self, session: &str, ops: &[StateOp]) -> Result<Vec<SealedOp>, Error> {
         ops.iter()
             .map(|op| {
                 Ok(match op {
@@ -123,7 +123,7 @@ impl Store {
             .collect()
     }
 
-    fn cache_after_write(&self, session: &str, ops: Vec<StateOp>) {
+    pub(crate) fn cache_after_write(&self, session: &str, ops: Vec<StateOp>) {
         let mut cache = self.signal_cache();
         for op in ops {
             match op {

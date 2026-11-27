@@ -194,9 +194,10 @@ pub trait SessionStore: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutboxEvent {
     pub session: SessionName,
-    pub chat: ChatId,
+    pub chat: Option<ChatId>,
     pub event: String,
-    pub body: String,
+    pub key: String,
+    pub body: Redacted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,15 +206,31 @@ pub struct OutboxEntry {
     pub event: OutboxEvent,
     pub attempts: u32,
     pub due_at: UnixMillis,
+    pub enqueued_at: UnixMillis,
 }
 
 #[async_trait]
 pub trait Outbox: Send + Sync {
-    async fn enqueue(&self, event: OutboxEvent, now: UnixMillis) -> Result<u64, StoreError>;
-    async fn due(&self, now: UnixMillis, limit: usize) -> Result<Vec<OutboxEntry>, StoreError>;
-    async fn delivered(&self, id: u64) -> Result<(), StoreError>;
+    async fn commit(
+        &self,
+        session: &SessionName,
+        ops: Vec<StateOp>,
+        events: Vec<OutboxEvent>,
+        now: UnixMillis,
+    ) -> Result<(), StoreError>;
+    async fn due(
+        &self,
+        now: UnixMillis,
+        per_session: usize,
+    ) -> Result<Vec<OutboxEntry>, StoreError>;
+    async fn delivered(&self, id: u64, now: UnixMillis) -> Result<(), StoreError>;
     async fn retry_at(&self, id: u64, at: UnixMillis) -> Result<(), StoreError>;
     async fn dead_letter(&self, id: u64) -> Result<(), StoreError>;
+    async fn compact(
+        &self,
+        delivered_before: UnixMillis,
+        cap_bytes: u64,
+    ) -> Result<u64, StoreError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
