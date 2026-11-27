@@ -1,14 +1,17 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::missing_errors_doc)]
 
+mod cache;
 mod crypto;
 mod db;
 mod error;
 mod keys;
 mod sessions;
+mod signal;
 mod writer;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
@@ -20,20 +23,49 @@ pub use error::Error;
 pub use keys::ApiKeyInfo;
 pub use sessions::SessionNetwork;
 
+pub const SIGNAL_CACHE_BYTES: usize = 64 * 1024 * 1024;
+
 pub struct Store {
     reader: Mutex<Connection>,
     writer: writer::Writer,
     keyring: Arc<crypto::Keyring>,
+    signal_cache: Mutex<cache::ByteLru>,
+    signal_generation: AtomicU64,
 }
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self, Error> {
+        Self::open_with_signal_budget(path, SIGNAL_CACHE_BYTES)
+    }
+
+    pub fn open_with_signal_budget(path: &Path, budget: usize) -> Result<Self, Error> {
         let writer = writer::Writer::start(db::open(path)?)?;
         Ok(Self {
             reader: Mutex::new(db::open_reader(path)?),
             writer,
             keyring: Arc::default(),
+            signal_cache: Mutex::new(cache::ByteLru::new(budget)),
+            signal_generation: AtomicU64::new(0),
         })
+    }
+
+    fn signal_cache(&self) -> MutexGuard<'_, cache::ByteLru> {
+        self.signal_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn signal_generation(&self) -> u64 {
+        self.signal_generation.load(Ordering::SeqCst)
+    }
+
+    fn bump_signal_generation(&self) {
+        self.signal_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[must_use]
+    pub fn signal_cache_bytes(&self) -> usize {
+        self.signal_cache().used()
     }
 
     fn reader(&self) -> MutexGuard<'_, Connection> {

@@ -288,3 +288,38 @@ pub trait Clock: Send + Sync {
     fn now_millis(&self) -> UnixMillis;
     async fn sleep(&self, duration: Duration);
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StateOp {
+    Put {
+        kind: &'static str,
+        key: String,
+        value: Vec<u8>,
+    },
+    Delete {
+        kind: &'static str,
+        key: String,
+    },
+    DeletePrefix {
+        kind: &'static str,
+        prefix: String,
+    },
+}
+
+#[async_trait]
+pub trait SignalState: Send + Sync {
+    async fn get(
+        &self,
+        session: &SessionName,
+        kind: &'static str,
+        key: &str,
+    ) -> Result<Option<Vec<u8>>, StoreError>;
+    async fn list(
+        &self,
+        session: &SessionName,
+        kind: &'static str,
+        prefix: &str,
+    ) -> Result<Vec<(String, Vec<u8>)>, StoreError>;
+    async fn apply(&self, session: &SessionName, ops: Vec<StateOp>) -> Result<(), StoreError>;
+    async fn clear(&self, session: &SessionName) -> Result<(), StoreError>;
+}

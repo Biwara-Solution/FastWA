@@ -1,7 +1,9 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::port::{Protocol, ProtocolError, ProtocolEvent};
+use fastwa_store::{MasterKey, Store};
 use fastwa_tests::fakes::FakeProtocol;
 use fastwa_whatsapp::WhatsappProtocol;
 use tokio::time::timeout;
@@ -15,6 +17,13 @@ fn session() -> SessionName {
 
 fn chat() -> ChatId {
     ChatId::try_from("628000000001@c.us").unwrap()
+}
+
+async fn adapter() -> (tempfile::TempDir, WhatsappProtocol) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("fastwa.db")).unwrap();
+    store.unseal(MasterKey::from_bytes([7; 32])).await.unwrap();
+    (dir, WhatsappProtocol::new(Arc::new(store)))
 }
 
 async fn protocol_contract<P: Protocol>(protocol: &P) {
@@ -50,12 +59,13 @@ async fn fake_protocol_meets_the_contract() {
 #[ignore = "needs the WhatsApp mock server at FASTWA_MOCK_WS_URL"]
 async fn whatsapp_adapter_meets_the_contract() {
     let url = std::env::var(MOCK_URL_VARIABLE).unwrap();
-    protocol_contract(&WhatsappProtocol::new().with_websocket_url(url)).await;
+    let (_dir, protocol) = adapter().await;
+    protocol_contract(&protocol.with_websocket_url(url)).await;
 }
 
 #[tokio::test]
 async fn adapter_refuses_to_send_before_a_session_starts() {
-    let protocol = WhatsappProtocol::new();
+    let (_dir, protocol) = adapter().await;
     let id = MessageId::try_from("3EB0000000000002").unwrap();
     let outcome = protocol.send_text(&session(), &chat(), &id, "hello").await;
     assert!(matches!(outcome, Err(ProtocolError::NotConnected)));
@@ -63,7 +73,7 @@ async fn adapter_refuses_to_send_before_a_session_starts() {
 
 #[tokio::test]
 async fn adapter_stops_a_session_that_never_started() {
-    let protocol = WhatsappProtocol::new();
+    let (_dir, protocol) = adapter().await;
     protocol.stop(&session()).await.unwrap();
     protocol.logout(&session()).await.unwrap();
 }

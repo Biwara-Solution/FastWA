@@ -4,15 +4,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
-use fastwa_core::port::{Protocol, ProtocolError, ProtocolEvent};
+use fastwa_core::port::{Protocol, ProtocolError, ProtocolEvent, SignalState};
 use tokio::sync::mpsc;
 use whatsapp_rust::prelude::{Bot, BotHandle, Client, Event, EventDelivery, EventKind, wa};
 use whatsapp_rust::proto_helpers::MessageBuilderExt;
 use whatsapp_rust::store::Backend;
 use whatsapp_rust::transport::TokioWebSocketTransportFactory;
-use whatsapp_rust::wacore::store::InMemoryBackend;
 use whatsapp_rust::{ClientError, IqError, Jid, RevokeType, SendError, SendOptions};
 
+use crate::backend::SessionBackend;
 use crate::chat::{chat_id, jid};
 use crate::events::{ends_connection, map_event};
 
@@ -73,17 +73,20 @@ async fn forward(event: &Event, client: &Arc<Client>, events: &mpsc::Sender<Prot
     }
 }
 
-#[derive(Default)]
 pub struct WhatsappProtocol {
+    state: Arc<dyn SignalState>,
     websocket_url: Option<String>,
     running: Mutex<HashMap<SessionName, BotHandle>>,
-    backends: Mutex<HashMap<SessionName, Arc<InMemoryBackend>>>,
 }
 
 impl WhatsappProtocol {
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(state: Arc<dyn SignalState>) -> Self {
+        Self {
+            state,
+            websocket_url: None,
+            running: Mutex::default(),
+        }
     }
 
     #[must_use]
@@ -100,10 +103,10 @@ impl WhatsappProtocol {
     }
 
     fn backend(&self, session: &SessionName) -> Arc<dyn Backend> {
-        locked(&self.backends)
-            .entry(session.clone())
-            .or_default()
-            .clone()
+        Arc::new(SessionBackend::new(
+            Arc::clone(&self.state),
+            session.clone(),
+        ))
     }
 
     async fn build(
@@ -159,7 +162,10 @@ impl Protocol for WhatsappProtocol {
             handle.client().logout().await;
             handle.shutdown().await;
         }
-        locked(&self.backends).remove(session);
+        self.state
+            .clear(session)
+            .await
+            .map_err(|_| ProtocolError::Failed("could not clear session state".into()))?;
         Ok(())
     }
 

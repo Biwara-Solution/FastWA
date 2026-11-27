@@ -43,3 +43,16 @@
 - `deny.toml`: RUSTSEC-2026-0543 (chrono unmaintained, no fix) is ignored because whatsapp-rust and its
   `wacore` crate expose chrono types in their event structs and cannot be built without it. Drop the
   ignore when upstream moves off chrono.
+
+- `fastwa-store` signal state: `SignalState::list` opens every row of a kind, so
+  `get_max_prekey_id`, `delete_expired_tc_tokens` and the sent-message sweep decrypt all of them. They
+  run on prekey upload and on maintenance timers only. Add a keys-only listing if the soak test shows
+  them on a hot path.
+- `fastwa-whatsapp` backend: pending-inbound rows are not implemented, so the library's inbound
+  durability hook cannot be installed yet. Task 1.14 adds a `pending_inbound` kind. Group metadata is
+  not persisted either; the library falls back to its own cache and a fetch.
+- `fastwa-whatsapp` backend: `store_sent_message` has no row cap. The library's in-memory backend caps
+  at 4,096 rows; here the sweep by `delete_expired_sent_messages` is the only bound.
+- Memory budget: the 64 MB LRU covers rows read through `SessionBackend` only. The library's own
+  per-client caches (signal write-behind, device lists, group metadata) sit outside it until the soak
+  test says whether to move them in.
