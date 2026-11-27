@@ -475,6 +475,7 @@ impl Idempotency for FakeIdempotency {
         &self,
         key: &str,
         message_id: &MessageId,
+        request: Option<&Redacted>,
         now: UnixMillis,
     ) -> Result<Reservation, StoreError> {
         let mut records = locked(&self.records);
@@ -487,6 +488,7 @@ impl Idempotency for FakeIdempotency {
                 message_id: message_id.clone(),
                 state: SendState::Pending,
                 created_at: now,
+                request: request.cloned(),
             },
         );
         Ok(Reservation::Fresh)

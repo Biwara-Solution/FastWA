@@ -100,7 +100,7 @@ pub enum ProtocolEvent {
 pub enum ProtocolError {
     #[error("session is not connected")]
     NotConnected,
-    #[error("WhatsApp refused the request with code {code}")]
+    #[error("server returned error {code}")]
     Refused { code: u16 },
     #[error("protocol failure: {0}")]
     Failed(String),
@@ -253,6 +253,7 @@ pub struct SendRecord {
     pub message_id: MessageId,
     pub state: SendState,
     pub created_at: UnixMillis,
+    pub request: Option<Redacted>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,6 +268,7 @@ pub trait Idempotency: Send + Sync {
         &self,
         key: &str,
         message_id: &MessageId,
+        request: Option<&Redacted>,
         now: UnixMillis,
     ) -> Result<Reservation, StoreError>;
     async fn finish(&self, key: &str, state: SendState) -> Result<(), StoreError>;
