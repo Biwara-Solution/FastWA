@@ -10,6 +10,7 @@ pub mod contacts;
 pub mod convert;
 pub mod error;
 pub mod files;
+pub mod hardening;
 pub mod json;
 pub mod keys;
 pub mod logging;

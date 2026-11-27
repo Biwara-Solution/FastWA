@@ -1,6 +1,7 @@
 use axum::extract::State;
 use axum::routing::post;
 use axum::{Json, Router};
+use fastwa_core::port::Redacted;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -14,7 +15,7 @@ use crate::state::AppState;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct UnsealRequest {
-    master_key: String,
+    master_key: Redacted,
 }
 
 pub fn routes() -> Router<AppState> {
@@ -25,7 +26,7 @@ async fn unseal(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<UnsealRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let key = master_key_from_hex(&request.master_key)
+    let key = master_key_from_hex(request.master_key.expose())
         .ok_or_else(|| ApiError::Invalid("masterKey must be 64 hex characters".into()))?;
     state.store.unseal(key).await?;
     sessions::resume(&state).await;

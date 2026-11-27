@@ -14,7 +14,7 @@ use fastwa_server::resources::{LinuxStats, refresh_or_keep};
 use fastwa_server::serve::{serve, terminate_signal};
 use fastwa_server::spool::FileSpool;
 use fastwa_server::webhooks::WebhookSender;
-use fastwa_server::{AppState, logging, router, sandbox, sending, sessions};
+use fastwa_server::{AppState, hardening, logging, router, sandbox, sending, sessions};
 use fastwa_store::Store;
 use fastwa_whatsapp::{Inbound, WhatsappProtocol};
 use tokio::net::TcpListener;
@@ -48,6 +48,7 @@ fn main() -> ExitCode {
 
 #[tokio::main]
 async fn serve_forever() -> ExitCode {
+    let hardened = hardening::apply();
     let config = match Config::from_env() {
         Ok(config) => config,
         Err(error) => {
@@ -57,6 +58,10 @@ async fn serve_forever() -> ExitCode {
         }
     };
     logging::init(config.log_level);
+    if let Err(error) = hardened {
+        tracing::error!(%error, "process hardening failed");
+        return ExitCode::FAILURE;
+    }
     let mut args = std::env::args().skip(1);
     let outcome = if args.next().as_deref() == Some("restore") {
         restore(&config, args.next())

@@ -2,6 +2,7 @@ use axum::body::Bytes;
 use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use serde::de::DeserializeOwned;
+use zeroize::Zeroize;
 
 use crate::error::ApiError;
 
@@ -52,12 +53,16 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
                 "the request body nests deeper than {MAX_JSON_DEPTH} levels"
             )));
         }
-        serde_json::from_slice(&body).map(Self).map_err(|error| {
+        let parsed = serde_json::from_slice(&body).map(Self).map_err(|error| {
             if error.is_data() {
                 ApiError::Invalid(error.to_string())
             } else {
                 ApiError::BadRequest("the request body is not valid JSON".into())
             }
-        })
+        });
+        if let Ok(mut bytes) = body.try_into_mut() {
+            bytes[..].zeroize();
+        }
+        parsed
     }
 }

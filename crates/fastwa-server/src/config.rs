@@ -8,6 +8,7 @@ use fastwa_core::port::Redacted;
 use fastwa_core::sessions::DEFAULT_CONCURRENT_STARTS;
 use fastwa_store::MasterKey;
 use tracing::level_filters::LevelFilter;
+use zeroize::Zeroizing;
 
 pub const CONNECTION_DRAIN: Duration = Duration::from_secs(30);
 pub const SESSION_CLOSE: Duration = Duration::from_secs(10);
@@ -125,11 +126,11 @@ pub fn master_key_from_hex(text: &str) -> Option<MasterKey> {
     if text.len() != MASTER_KEY_BYTES * 2 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let mut bytes = [0_u8; MASTER_KEY_BYTES];
+    let mut bytes = Zeroizing::new([0_u8; MASTER_KEY_BYTES]);
     for (byte, pair) in bytes.iter_mut().zip(text.as_bytes().chunks(2)) {
         *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
     }
-    Some(MasterKey::from_bytes(bytes))
+    Some(MasterKey::from_bytes(*bytes))
 }
 
 fn parsed<T: FromStr>(
@@ -164,10 +165,11 @@ impl Config {
         let non_empty = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
         let admin_key = non_empty("WAHA_API_KEY")
             .or_else(|| non_empty("WHATSAPP_API_KEY"))
+            .map(Zeroizing::new)
             .ok_or(ConfigError::Missing {
                 name: "WAHA_API_KEY",
             })?;
-        let master_key = non_empty("FASTWA_MASTER_KEY");
+        let master_key = non_empty("FASTWA_MASTER_KEY").map(Zeroizing::new);
         if let Some(text) = &master_key
             && master_key_from_hex(text.trim()).is_none()
         {

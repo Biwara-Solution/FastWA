@@ -603,6 +603,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -678,6 +679,7 @@ dependencies = [
  "image",
  "png",
  "rusqlite",
+ "rustix",
  "serde_json",
  "sha2",
  "tempfile",
@@ -686,6 +688,7 @@ dependencies = [
  "tracing",
  "ureq",
  "whatsapp-rust",
+ "zeroize",
 ]
 
 [[package]]

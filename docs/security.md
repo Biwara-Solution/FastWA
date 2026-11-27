@@ -34,6 +34,35 @@ A session name is checked against a fixed pattern before any lookup, so a name i
 
 The HMAC key and the proxy credentials of a session are encrypted in the store and are never returned by a route.
 
+## Process hardening
+
+The first thing `fastwa` does, before it reads its configuration, is set `RLIMIT_CORE` to 0 and mark the process non-dumpable (`PR_SET_DUMPABLE` 0). A crash leaves no core file, and another process of the same user cannot attach to it with `ptrace` or read `/proc/<pid>/mem`. If either call fails the worker exits. `crates/fastwa-server/src/hardening.rs` does this with `rustix`, so the crates keep `#![forbid(unsafe_code)]`.
+
+Secrets are held in types that wipe their memory when dropped:
+
+- `Redacted` zeroizes its text on drop. The admin key, the master key text, the session proxy and webhook key, and every key issued by `/api/v2/keys` travel in it.
+- The data key and the master key are `Zeroizing` arrays, and a decrypted secret is a `Zeroizing` buffer.
+- The request body of a JSON route is wiped after it is parsed, when the buffer is not shared with another owner. This covers the master key sent to `POST /api/v2/unseal`.
+- The environment variable that carried `FASTWA_MASTER_KEY` or `WAHA_API_KEY` stays in the process environment. Once the process is non-dumpable, `/proc/<pid>/environ` belongs to root and no other user can read it. In production leave `FASTWA_MASTER_KEY` unset and deliver the key with `POST /api/v2/unseal`.
+
+Memory that a dependency owns is outside this: hyper's read buffers, the TLS library and whatsapp-rust's own state are not wiped. The non-dumpable flag and the container flags below are what protect them.
+
+### Container flags
+
+The stack file sets these on every worker. The process hardening above is a second layer, not a replacement.
+
+| Flag | Compose key | Why |
+| --- | --- | --- |
+| `--ulimit core=0` | `ulimits: {core: 0}` | No core file, even if the process flag were lost |
+| `--memory-swap` equal to `--memory`, `--memory-swappiness 0` | `memswap_limit` equal to `mem_limit`, `mem_swappiness: 0` | Keys never reach swap |
+| `--cap-drop ALL` | `cap_drop: [ALL]` | No capability, so no `ptrace` of another process and no `CAP_SYS_ADMIN` |
+| `--security-opt no-new-privileges` | `security_opt: [no-new-privileges:true]` | A child cannot gain privileges |
+| `--read-only` | `read_only: true` | Only `/data` and the tmpfs paths are writable |
+| `--user 10001:10001` | `user: "10001:10001"` | Not root |
+| `--pids-limit 256` | `pids_limit: 256` | A runaway child cannot fork without bound |
+| default seccomp profile | none; do not set `seccomp=unconfined` | `ptrace` stays filtered |
+| host `kernel.core_pattern` that names no handler | host setting | A host that pipes cores to a handler can still receive them from a process that is dumpable |
+
 ## Logs
 
 Logs are JSON. A run of eight or more digits is replaced with `[redacted]` in every line, whatever put it there. Code never passes message text, captions, phone numbers, keys or tokens to the logger.
