@@ -12,9 +12,131 @@ X-Api-Key: <key>
 
 The worker key is the value of `WAHA_API_KEY`. It is hashed with Argon2id into the store at every start and compared in constant time. It is an admin key: it may call every route.
 
-A key that checked out is remembered for 30 seconds, so a request does not pay for a hash. A key revoked in the store, or a worker key changed by a restart, stays valid on a running worker for up to 30 seconds.
+A key that checked out is remembered for 30 seconds, so a request does not pay for a hash. The memory holds a SHA-256 digest of the key, not its text. Revoking or rotating a key through the routes below forgets it at once. A key is not remembered while a rotation overlap runs on it, so each request pays for the hash until the overlap ends. A worker key changed by a restart starts from an empty memory.
 
-A key with scopes is refused with `403` on every route except the one its scope names. The only scope checked today is `backup:export`, which opens `GET /api/v2/backup` and nothing else. The `v2/keys` routes will check every scope.
+## Scoped keys
+
+`POST /api/v2/keys` makes a key that can do less than the worker key. A scoped key is `fwk_<16 hex>.<64 hex>`. Its secret is shown once, at creation and at rotation, and only a hash is stored.
+
+A scoped key may call a route only when all of these hold:
+
+- Its scopes include the scope the route needs.
+- For a route that acts on one session, that session is in the key's `sessions` list. The session is read from the path, from the `session` query field and from the `session` field of the JSON body. If a request names more than one session, every one must be listed.
+- For a request that names a chat in the path, in `chatId` of the query or in `chatId` of the body, the number before `@` is in the key's `recipients` list, or the list holds `*`.
+
+An empty `sessions` list reaches no session, and an empty `recipients` list reaches no chat. A route that is not in the table below, and every `/api/v2/keys` route, `POST /api/sessions`, `POST /api/v2/unseal` and the webhook key route, answer only to the worker key: a scoped key gets `403`.
+
+| Scope | Routes |
+| --- | --- |
+| `sessions:read` | `GET /api/sessions` (lists only the key's sessions), `GET /api/sessions/{name}`, `GET /api/sessions/{name}/capping` |
+| `sessions:write` | `PUT` and `DELETE /api/sessions/{name}`, `POST /api/sessions/{name}/start`, `/stop`, `/restart`, `/logout`, `GET /api/{session}/auth/qr`, `POST /api/{session}/auth/request-code` |
+| `messages:send` | `POST /api/sendText`, `/sendSeen`, `/startTyping`, `/stopTyping`, `PUT` and `DELETE /api/{session}/chats/{chat}/messages/{id}` |
+| `messages:read` | `GET /api/{session}/chats/{chat}/messages` |
+| `contacts:read` | `GET /api/contacts/check-exists`, `GET /api/contacts/profile-picture`, `GET /api/{session}/lids/{id}` |
+| `presence:read` | `POST /api/{session}/presence/{chat}/subscribe`, `GET /api/{session}/presence/{chat}` |
+| `server:read` | `GET /api/server/version`, `GET /api/v2/server/load` |
+| `backup:export` | `GET /api/v2/backup`. Reads every session, so the session list does not limit it. |
+
+Routes that exist only on some builds, such as the media sends, answer only to the worker key until they get a row in this table.
+
+### Daily send cap
+
+A key with `dailySendCap` may start that many `POST /api/sendText` calls per UTC day. The count is taken before the message is sent, so a send that WhatsApp refuses still uses one. The next call answers `429` with `Retry-After` set to the seconds until the day ends. `sendSeen`, typing and edits do not count. A key without a cap is not limited.
+
+## Rotation
+
+Rotation replaces a secret and keeps the old one working for an overlap, so a caller can switch without a gap. Only one old secret is kept: rotating again during an overlap ends the earlier one. An overlap ends at the first whole second after `overlapSeconds` has passed, and may last up to one second less than asked.
+
+- A scoped key rotates through `POST /api/v2/keys/{id}/rotate`. The id stays the same and FastWA makes the new secret.
+- The worker key rotates through the same route with the id `admin`. The caller supplies the new key, because Wavely holds the key it sealed. The rotation lasts until the worker restarts: a start replaces the stored key with `WAHA_API_KEY` and ends any overlap, so set the new value in `WAHA_API_KEY` before the next start.
+- A session's webhook key rotates through `POST /api/v2/sessions/{name}/webhook-key/rotate`. During the overlap each delivery carries `X-Webhook-Hmac` signed with the new key and `X-Webhook-Hmac-Previous` signed with the old one, so a receiver that holds either key can verify it.
+
+## POST /api/v2/keys
+
+Makes a scoped key. Needs the worker key.
+
+Request:
+
+```json
+{
+  "scopes": ["sessions:read", "messages:send"],
+  "sessions": ["alpha"],
+  "recipients": ["628000000001"],
+  "dailySendCap": 50
+}
+```
+
+`scopes` is required and takes the scopes in the table above. `sessions` and `recipients` default to empty. `recipients` entries are phone numbers of 7 to 15 digits, or `*` for every chat. `dailySendCap` is optional. Unknown fields are refused.
+
+Response `201`:
+
+```json
+{
+  "id": "0f3a9c51d27be648",
+  "key": "fwk_0f3a9c51d27be648.<64 hex>",
+  "scopes": ["sessions:read", "messages:send"],
+  "sessions": ["alpha"],
+  "recipients": ["628000000001"],
+  "dailySendCap": 50,
+  "previousKeyValidUntil": null
+}
+```
+
+| Status | When |
+| --- | --- |
+| `403` | The caller is not the worker key. |
+| `422` | `scopes` is empty or names an unknown scope (the admin scope `*` cannot be requested), a session name or recipient is invalid, `dailySendCap` is 0, or a field is unknown. |
+
+## GET /api/v2/keys
+
+Lists every key, including the worker key under the id `admin`, without secrets. Each entry has the fields of the create response except `key`. `previousKeyValidUntil` is a Unix time in seconds while an overlap runs, and `null` otherwise.
+
+Response `200`: an array. `403` for a caller that is not the worker key.
+
+## POST /api/v2/keys/{id}/rotate
+
+Request:
+
+```json
+{"overlapSeconds": 300}
+```
+
+`overlapSeconds` defaults to 0, which ends the old secret at once, and is at most 604800. For the id `admin` the body also needs `"key"`, 32 to 256 ASCII characters. For any other id `key` must be absent.
+
+Response `200` for a scoped key: `{"id": "...", "overlapSeconds": 300, "key": "fwk_...."}`. For `admin` the response has no `key`.
+
+| Status | When |
+| --- | --- |
+| `403` | The caller is not the worker key. |
+| `404` | No key has this id. |
+| `422` | `overlapSeconds` is above 604800, `admin` has no valid `key`, another id has a `key`, or a field is unknown. |
+
+## DELETE /api/v2/keys/{id}
+
+Revokes a key. The key stops working at once, even if it was used a moment ago.
+
+Response `204`, empty body.
+
+| Status | When |
+| --- | --- |
+| `403` | The caller is not the worker key. |
+| `404` | No key has this id. |
+| `422` | The id is `admin`. Rotate the worker key, or change `WAHA_API_KEY` and restart. |
+
+## POST /api/v2/sessions/{name}/webhook-key/rotate
+
+Replaces the session's webhook HMAC key. Needs the worker key.
+
+Request: `{"key": "<new key>", "overlapSeconds": 300}`. `key` is 1 to 256 characters. `overlapSeconds` defaults to 0 and is at most 604800.
+
+Response `200`: `{"overlapSeconds": 300}`.
+
+| Status | When |
+| --- | --- |
+| `403` | The caller is not the worker key. |
+| `404` | No session has this name. |
+| `422` | `key` is missing or out of range, or `overlapSeconds` is above 604800. |
+| `503` | The store is sealed. |
 
 ## Limits on every route
 
@@ -38,10 +160,10 @@ Every error has this shape. `message` never contains a key, a body field or a ph
 | --- | --- |
 | `400` | The body is not valid JSON, cannot be read, or nests deeper than 32 levels. |
 | `401` | `X-Api-Key` is missing or does not match a key. Unknown paths also answer `401` without a key. |
-| `403` | The key is not the admin key and does not hold the scope this route needs. |
+| `403` | The key is a scoped key and the route, session or chat is outside its scopes, sessions or recipients. |
 | `413` | The body is larger than `FASTWA_MAX_BODY_BYTES`. |
 | `422` | The body is JSON but does not fit the route's shape. |
-| `429` | The key used more requests than its rate allows. `Retry-After` gives whole seconds. |
+| `429` | The key used more requests than its rate allows, or reached its daily send cap. `Retry-After` gives whole seconds. |
 | `503` | The store is sealed and the route is not `POST /api/v2/unseal`. |
 
 ## POST /api/v2/unseal

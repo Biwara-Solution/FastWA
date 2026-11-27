@@ -23,6 +23,8 @@ pub enum Error {
     RestoreTargetExists,
     #[error("file operation failed: {0}")]
     Io(#[from] std::io::Error),
+    #[error("the key reached its daily send cap")]
+    SendCapReached { retry_after_secs: u64 },
     #[error("no such session")]
     NoSuchSession,
     #[error("stored json is unreadable: {0}")]

@@ -26,6 +26,7 @@ fn network() -> SessionNetwork {
         proxy: Some(Redacted::new(PROXY.into())),
         webhook_url: Some("https://hooks.test/wa".into()),
         webhook_hmac_key: Some(Redacted::new(HMAC_KEY.into())),
+        webhook_hmac_previous: None,
     }
 }
 

@@ -4,6 +4,7 @@ use fastwa_core::port::{Redacted, SessionProxies, SessionRecord, SessionStore, S
 use rusqlite::{OptionalExtension, Row};
 use serde_json::Value;
 
+use crate::keys::now_secs;
 use crate::{Error, Store};
 
 pub(crate) const PROXY_COLUMN: &str = "sessions.proxy";
@@ -14,10 +15,17 @@ pub struct SessionNetwork {
     pub proxy: Option<Redacted>,
     pub webhook_url: Option<String>,
     pub webhook_hmac_key: Option<Redacted>,
+    pub webhook_hmac_previous: Option<Redacted>,
 }
 
 type RecordColumns = (String, String, String);
-type NetworkColumns = (Option<Vec<u8>>, Option<String>, Option<Vec<u8>>);
+type NetworkColumns = (
+    Option<Vec<u8>>,
+    Option<String>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<i64>,
+);
 
 pub(crate) fn status_text(status: SessionStatus) -> Result<String, Error> {
     match serde_json::to_value(status)? {
@@ -76,12 +84,21 @@ impl Store {
         let row: Option<NetworkColumns> = self
             .reader()
             .query_row(
-                "SELECT proxy, webhook_url, webhook_hmac_key FROM sessions WHERE name = ?1",
+                "SELECT proxy, webhook_url, webhook_hmac_key, webhook_hmac_previous, \
+                 webhook_hmac_previous_until FROM sessions WHERE name = ?1",
                 [name.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
             )
             .optional()?;
-        let Some((proxy, webhook_url, hmac_key)) = row else {
+        let Some((proxy, webhook_url, hmac_key, previous, previous_until)) = row else {
             return Ok(None);
         };
         let open = |column: &str, sealed: Option<Vec<u8>>| {
@@ -98,7 +115,34 @@ impl Store {
             proxy: open(PROXY_COLUMN, proxy)?,
             webhook_url,
             webhook_hmac_key: open(HMAC_COLUMN, hmac_key)?,
+            webhook_hmac_previous: open(
+                HMAC_COLUMN,
+                previous.filter(|_| previous_until.is_some_and(|until| until > now_secs())),
+            )?,
         }))
+    }
+
+    pub async fn rotate_webhook_key(
+        &self,
+        name: &SessionName,
+        key: &Redacted,
+        overlap_secs: u64,
+    ) -> Result<(), Error> {
+        let sealed = self.seal_secret(HMAC_COLUMN, name.as_str(), key.expose().as_bytes())?;
+        let until = now_secs().saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX));
+        let name = name.as_str().to_owned();
+        self.write(move |conn| {
+            let changed = conn.execute(
+                "UPDATE sessions SET webhook_hmac_previous = webhook_hmac_key, \
+                 webhook_hmac_previous_until = ?2, webhook_hmac_key = ?3 WHERE name = ?1",
+                (name, until, sealed),
+            )?;
+            if changed == 0 {
+                return Err(Error::NoSuchSession);
+            }
+            Ok(())
+        })
+        .await
     }
 }
 

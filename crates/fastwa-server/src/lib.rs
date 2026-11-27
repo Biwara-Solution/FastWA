@@ -11,15 +11,17 @@ pub mod convert;
 pub mod error;
 pub mod files;
 pub mod json;
+pub mod keys;
 pub mod logging;
 pub mod media;
 pub mod messages;
-pub mod multipart;
 pub mod moves;
+pub mod multipart;
 pub mod pairing;
 pub mod presence;
 pub mod resources;
 pub mod sandbox;
+pub mod scopes;
 pub mod sending;
 pub mod serve;
 pub mod sessions;
@@ -47,6 +49,7 @@ pub fn router(state: AppState) -> Router {
         .merge(unseal::routes())
         .merge(backup::routes())
         .merge(moves::routes())
+        .merge(keys::routes())
         .merge(sessions::routes())
         .merge(pairing::routes())
         .merge(sending::routes())

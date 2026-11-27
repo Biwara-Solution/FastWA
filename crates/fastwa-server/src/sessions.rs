@@ -2,14 +2,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use axum::extract::rejection::QueryRejection;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use fastwa_core::domain::{SessionName, SessionStatus};
 use fastwa_core::port::{Redacted, SessionRecord, SessionStore};
 use fastwa_core::sessions::SessionState;
-use fastwa_store::SessionNetwork;
+use fastwa_store::{ApiKeyInfo, SessionNetwork};
 use fastwa_whatsapp::ProxyEndpoint;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,6 +18,7 @@ use tokio::task::JoinHandle;
 use crate::error::ApiError;
 use crate::json::ApiJson;
 use crate::resources::refresh_or_keep;
+use crate::scopes::is_admin;
 use crate::state::AppState;
 
 const WEBHOOK_EVENTS: [&str; 8] = [
@@ -301,6 +302,7 @@ async fn create(State(state): State<AppState>, ApiJson(request): ApiJson<CreateI
 
 async fn list(
     State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
     query: Result<Query<ListQuery>, QueryRejection>,
 ) -> Reply {
     let Query(query) = query.map_err(|_| invalid("all must be true or false"))?;
@@ -310,6 +312,7 @@ async fn list(
         .list()
         .await?
         .iter()
+        .filter(|record| is_admin(&caller) || caller.sessions.contains(&record.name))
         .filter_map(|record| {
             let live = state.sessions.state(&record.name);
             (include_stopped || live.status != SessionStatus::Stopped)

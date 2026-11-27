@@ -11,7 +11,6 @@ use crate::error::ApiError;
 use crate::state::AppState;
 
 pub const BACKUP_PATH: &str = "/api/v2/backup";
-pub const BACKUP_SCOPE: &str = "backup:export";
 const AUDIT_ACTION: &str = "backup.export";
 const CONTENT_TYPE: &str = "application/vnd.sqlite3";
 

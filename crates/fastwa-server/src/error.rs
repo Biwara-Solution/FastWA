@@ -21,6 +21,8 @@ pub enum ApiError {
     Sealed,
     #[error("too many requests; retry after {} seconds", .0.as_secs())]
     RateLimited(Duration),
+    #[error("the key reached its daily send cap; retry after {} seconds", .0.as_secs())]
+    SendCapReached(Duration),
     #[error("{0}")]
     BadRequest(String),
     #[error("the request body is larger than the configured cap")]
@@ -52,7 +54,7 @@ impl ApiError {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden | Self::WrongMasterKey => StatusCode::FORBIDDEN,
             Self::Sealed | Self::AtCapacity | Self::SpoolFull => StatusCode::SERVICE_UNAVAILABLE,
-            Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
+            Self::RateLimited(_) | Self::SendCapReached(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
@@ -85,6 +87,9 @@ impl From<fastwa_store::Error> for ApiError {
             fastwa_store::Error::Sealed => Self::Sealed,
             fastwa_store::Error::WrongMasterKey => Self::WrongMasterKey,
             fastwa_store::Error::NoSuchSession => Self::NotFound,
+            fastwa_store::Error::SendCapReached { retry_after_secs } => {
+                Self::SendCapReached(Duration::from_secs(retry_after_secs))
+            }
             other => Self::internal(&other),
         }
     }
@@ -142,7 +147,7 @@ impl IntoResponse for ApiError {
             "error": status.canonical_reason().unwrap_or("Error"),
         });
         let mut response = (status, Json(body)).into_response();
-        if let Self::RateLimited(wait) = self
+        if let Self::RateLimited(wait) | Self::SendCapReached(wait) = self
             && let Ok(seconds) = HeaderValue::from_str(&wait.as_secs().max(1).to_string())
         {
             response.headers_mut().insert(header::RETRY_AFTER, seconds);

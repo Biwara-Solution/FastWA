@@ -37,6 +37,7 @@ seccompiler.workspace = true
 image.workspace = true
 futures-util.workspace = true
 libc.workspace = true
+zeroize.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tokio-util.workspace = true

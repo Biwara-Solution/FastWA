@@ -220,6 +220,20 @@ impl Rig {
     }
 }
 
+pub fn route_paths(router: &Router) -> Vec<String> {
+    let shown = format!("{router:?}");
+    let mut paths: Vec<String> = shown
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|text| text.starts_with('/') && !text.contains("__private__"))
+        .map(str::to_owned)
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
 pub async fn working_rig() -> Rig {
     let rig = rig_scripted(
         false,

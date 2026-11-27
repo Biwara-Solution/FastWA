@@ -314,3 +314,28 @@ async fn events_the_session_did_not_subscribe_to_are_dropped_not_sent() {
 
     assert_eq!(rig.store.due(u64::MAX, 10).await.unwrap().len(), 0);
 }
+
+#[tokio::test]
+async fn a_rotated_webhook_key_signs_with_both_keys_until_the_overlap_ends() {
+    const NEW_KEY: &str = "the-replacement-webhook-secret";
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    rig.store
+        .rotate_webhook_key(&name("alpha"), &Redacted::new(NEW_KEY.to_owned()), 2)
+        .await
+        .unwrap();
+    queue(&rig, vec![event("alpha", 1, "evt_1")]).await;
+    let seen = requests_reach(&rig, 1).await;
+    let body = seen[0].body.as_bytes();
+    assert_eq!(seen[0].headers["x-webhook-hmac"], sign(NEW_KEY, body));
+    assert_eq!(seen[0].headers["x-webhook-hmac-previous"], sign(KEY, body));
+
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    queue(&rig, vec![event("alpha", 1, "evt_2")]).await;
+    let seen = requests_reach(&rig, 2).await;
+    assert_eq!(
+        seen[1].headers["x-webhook-hmac"],
+        sign(NEW_KEY, seen[1].body.as_bytes())
+    );
+    assert!(!seen[1].headers.contains_key("x-webhook-hmac-previous"));
+}

@@ -30,6 +30,7 @@ enum Outcome {
 struct Target {
     url: String,
     hmac_key: Option<String>,
+    previous_hmac_key: Option<String>,
     metadata: Value,
 }
 
@@ -212,6 +213,9 @@ impl WebhookSender {
         Ok(Some(Target {
             url,
             hmac_key: network.webhook_hmac_key.map(|key| key.expose().to_owned()),
+            previous_hmac_key: network
+                .webhook_hmac_previous
+                .map(|key| key.expose().to_owned()),
             metadata: config["metadata"].clone(),
         }))
     }
@@ -267,6 +271,9 @@ impl WebhookSender {
         if let Some(key) = &target.hmac_key {
             headers.push(("X-Webhook-Hmac", sign(key, body.as_bytes())));
             headers.push(("X-Webhook-Hmac-Algorithm", HMAC_ALGORITHM.to_owned()));
+        }
+        if let Some(key) = &target.previous_hmac_key {
+            headers.push(("X-Webhook-Hmac-Previous", sign(key, body.as_bytes())));
         }
         let agent = self.agent.clone();
         let url = target.url.clone();

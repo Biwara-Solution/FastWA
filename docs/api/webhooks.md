@@ -15,6 +15,7 @@ The webhook is set through `config.webhooks` on the session routes; see [session
 | `X-Webhook-Timestamp` | the attempt time in Unix milliseconds, equal to `sentAt` in the body |
 | `X-Webhook-Hmac` | lower-case hex HMAC-SHA512 of the exact body bytes, keyed with `webhooks[0].hmac.key` |
 | `X-Webhook-Hmac-Algorithm` | `sha512` |
+| `X-Webhook-Hmac-Previous` | only while a webhook key rotation overlaps: the same HMAC-SHA512 keyed with the key that was replaced. See [keys.md](keys.md#rotation). |
 
 The two `X-Webhook-Hmac` headers are left out when the session has no `hmac.key`. WAHA sets `X-Webhook-Timestamp` to the event time; FastWA sets it to the attempt time because each attempt is stamped again.
 

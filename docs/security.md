@@ -7,8 +7,10 @@ How the worker protects keys, requests and logs. [design.md](design.md#security)
 - The worker listens on a private network only. Every route but `/ping`, `/healthz` and `/readyz` needs `X-Api-Key`.
 - The admin key is `WAHA_API_KEY`. It is stored as an Argon2id hash under the id `admin`, replaced at every start, and compared in constant time. The plain key is never written to the database.
 - Keys made through the store carry a `fwk_` prefix, a public id and a secret. Only a hash of the secret is stored.
-- The check runs Argon2id once per key per 30 seconds. The verified key is held in memory for that time and is never logged.
-- A key with scopes is refused with `403`, except that `backup:export` opens `GET /api/v2/backup`. The `v2/keys` routes will check every scope. Each backup call writes an audit row.
+- The check runs Argon2id once per key per 30 seconds. The worker remembers a SHA-256 digest of a verified key for that time, never the key text, and forgets it at once when the key is revoked or rotated. Nothing about a key is logged.
+- A scoped key carries scopes, a session list, a recipient list and an optional daily send cap. The check lives in `crates/fastwa-server/src/scopes.rs`: a route without a row in its table answers only to the admin key, so a new route is closed to scoped keys until someone opens it. An empty session list reaches no session and an empty recipient list reaches no chat. `tests/security/isolation.rs` builds its requests from the router and proves a key for one session is refused on every route of another. See [api/keys.md](api/keys.md#scoped-keys).
+- A key, the worker key and a session webhook key each rotate with an overlap, in which the old and the new secret both work. See [api/keys.md](api/keys.md#rotation).
+- Each backup call writes an audit row.
 - Each key gets a token bucket: 100 requests per second sustained, 200 at once, both configurable. A key over its rate gets `429` and `Retry-After`.
 
 ## Sealed state

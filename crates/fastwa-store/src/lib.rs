@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 pub use crypto::MasterKey;
 pub use db::SCHEMA_VERSION;
 pub use error::Error;
-pub use keys::{ADMIN_SCOPE, ApiKeyInfo};
+pub use keys::{ADMIN_ID, ADMIN_SCOPE, ApiKeyInfo, NewKey};
 pub use moves::SessionBundle;
 pub use outbox::PreparedCommit;
 pub use sessions::SessionNetwork;

@@ -67,7 +67,7 @@ Lists sessions, ordered by name. Without `all=true` it leaves out `STOPPED` sess
 
 Query: `all` is `true` or `false`.
 
-Response `200`: an array of session objects.
+Response `200`: an array of session objects. A scoped key sees only the sessions in its list.
 
 | Status | When |
 | --- | --- |

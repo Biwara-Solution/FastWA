@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
 use fastwa_server::AppState;
+use fastwa_store::NewKey;
 use fastwa_tests::fakes::FakeClock;
 use fastwa_tests::rig::{ADMIN_KEY, MASTER_KEY_HEX, Rig, config, rig, rig_with};
 use serde_json::json;
@@ -69,15 +70,26 @@ async fn ping_healthz_and_readyz_need_no_key() {
 }
 
 #[tokio::test]
-async fn a_scoped_key_is_refused_until_scopes_are_enforced() {
+async fn a_scoped_key_reaches_only_the_routes_of_its_scopes() {
     let rig = rig(false).await;
     let (_, token) = rig
         .store
-        .create_api_key(vec!["sessions:read".into()], vec![])
+        .create_api_key(NewKey {
+            scopes: vec!["sessions:read".into()],
+            ..NewKey::default()
+        })
         .await
         .unwrap();
     assert_eq!(
         status_with(&rig, VERSION, Some(token.expose())).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        status_with(&rig, "/api/sessions", Some(token.expose())).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        status_with(&rig, "/no/such/route", Some(token.expose())).await,
         StatusCode::FORBIDDEN
     );
 }

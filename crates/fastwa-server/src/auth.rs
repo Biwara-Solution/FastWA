@@ -5,17 +5,21 @@ use std::time::{Duration, Instant};
 use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
-use fastwa_store::{ADMIN_SCOPE, ApiKeyInfo};
+use fastwa_store::ApiKeyInfo;
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
-use crate::backup::{BACKUP_PATH, BACKUP_SCOPE};
 use crate::error::ApiError;
+use crate::scopes::authorize;
 use crate::state::AppState;
 
 pub const UNSEAL_PATH: &str = "/api/v2/unseal";
-const PUBLIC_PATHS: [&str; 3] = ["/ping", "/healthz", "/readyz"];
+pub const PUBLIC_PATHS: [&str; 3] = ["/ping", "/healthz", "/readyz"];
 const KEY_HEADER: &str = "x-api-key";
 const VERIFIED_KEY_TTL: Duration = Duration::from_secs(30);
 const VERIFIED_KEY_CAPACITY: usize = 1024;
+
+type Digest256 = [u8; 32];
 
 struct Bucket {
     tokens: f64,
@@ -23,7 +27,7 @@ struct Bucket {
 }
 
 pub struct AuthState {
-    verified: Mutex<HashMap<String, (ApiKeyInfo, Instant)>>,
+    verified: Mutex<HashMap<Digest256, (ApiKeyInfo, Instant)>>,
     buckets: Mutex<HashMap<String, Bucket>>,
     rate_per_second: f64,
     burst: f64,
@@ -31,6 +35,10 @@ pub struct AuthState {
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn digest(token: &str) -> Digest256 {
+    Sha256::digest(token.as_bytes()).into()
 }
 
 impl AuthState {
@@ -45,11 +53,12 @@ impl AuthState {
     }
 
     fn verified(&self, token: &str) -> Option<ApiKeyInfo> {
+        let key = digest(token);
         let mut verified = locked(&self.verified);
-        match verified.get(token) {
+        match verified.get(&key) {
             Some((info, at)) if at.elapsed() < VERIFIED_KEY_TTL => Some(info.clone()),
             Some(_) => {
-                verified.remove(token);
+                verified.remove(&key);
                 None
             }
             None => None,
@@ -57,13 +66,21 @@ impl AuthState {
     }
 
     fn remember(&self, token: &str, info: &ApiKeyInfo) {
+        if info.previous_until.is_some() {
+            return;
+        }
         let mut verified = locked(&self.verified);
         if verified.len() >= VERIFIED_KEY_CAPACITY {
             verified.retain(|_, (_, at)| at.elapsed() < VERIFIED_KEY_TTL);
         }
         if verified.len() < VERIFIED_KEY_CAPACITY {
-            verified.insert(token.to_owned(), (info.clone(), Instant::now()));
+            verified.insert(digest(token), (info.clone(), Instant::now()));
         }
+    }
+
+    pub fn forget(&self, key_id: &str) {
+        locked(&self.verified).retain(|_, (info, _)| info.id != key_id);
+        locked(&self.buckets).remove(key_id);
     }
 
     fn take_token(&self, key_id: &str) -> Result<(), Duration> {
@@ -87,19 +104,21 @@ impl AuthState {
 
 pub async fn require_key(
     State(state): State<AppState>,
-    mut request: Request,
+    request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
     let path = request.uri().path().to_owned();
     if PUBLIC_PATHS.contains(&path.as_str()) {
         return Ok(next.run(request).await);
     }
-    let token = request
-        .headers()
-        .get(KEY_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .ok_or(ApiError::Unauthorized)?
-        .to_owned();
+    let token = Zeroizing::new(
+        request
+            .headers()
+            .get(KEY_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .ok_or(ApiError::Unauthorized)?
+            .to_owned(),
+    );
     let info = if let Some(info) = state.auth.verified(&token) {
         info
     } else {
@@ -111,14 +130,6 @@ pub async fn require_key(
         state.auth.remember(&token, &info);
         info
     };
-    let route_scope = (path == BACKUP_PATH).then_some(BACKUP_SCOPE);
-    let permitted = info
-        .scopes
-        .iter()
-        .any(|scope| scope == ADMIN_SCOPE || Some(scope.as_str()) == route_scope);
-    if !permitted {
-        return Err(ApiError::Forbidden);
-    }
     state
         .auth
         .take_token(&info.id)
@@ -126,6 +137,7 @@ pub async fn require_key(
     if state.store.is_sealed() && path != UNSEAL_PATH {
         return Err(ApiError::Sealed);
     }
+    let mut request = authorize(&state, &info, request).await?;
     request.extensions_mut().insert(info);
     Ok(next.run(request).await)
 }

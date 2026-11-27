@@ -45,7 +45,7 @@ subtle = "2"
 sha2 = { version = "0.11", default-features = false }
 hmac = "0.13"
 whatsapp-rust = { version = "=0.7.0", default-features = false, features = ["tokio-runtime", "tokio-transport", "ureq-client"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
 tower = { version = "0.5", features = ["util"] }
 qrcode = { version = "0.15", default-features = false }
 png = "0.18"

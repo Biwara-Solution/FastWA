@@ -1,31 +1,55 @@
 use std::fmt::Write;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use argon2::Argon2;
 use fastwa_core::domain::SessionName;
 use fastwa_core::port::Redacted;
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, Row};
 use subtle::ConstantTimeEq;
 use tokio::task::spawn_blocking;
+use zeroize::Zeroizing;
 
 use crate::crypto::random;
 use crate::{Error, Store};
 
 pub const ADMIN_SCOPE: &str = "*";
-const ADMIN_ID: &str = "admin";
+pub const ADMIN_ID: &str = "admin";
 const TOKEN_PREFIX: &str = "fwk_";
 const ID_BYTES: usize = 8;
 const SECRET_BYTES: usize = 32;
 const SALT_BYTES: usize = 16;
 const HASH_BYTES: usize = 32;
+const SECONDS_PER_DAY: i64 = 86_400;
+const INFO_COLUMNS: &str = "scopes, sessions, recipients, daily_send_cap, previous_until";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiKeyInfo {
     pub id: String,
     pub scopes: Vec<String>,
     pub sessions: Vec<SessionName>,
+    pub recipients: Vec<String>,
+    pub daily_send_cap: Option<u32>,
+    pub previous_until: Option<u64>,
 }
 
-type KeyColumns = (Vec<u8>, Vec<u8>, String, String);
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewKey {
+    pub scopes: Vec<String>,
+    pub sessions: Vec<SessionName>,
+    pub recipients: Vec<String>,
+    pub daily_send_cap: Option<u32>,
+}
+
+type InfoColumns = (String, String, String, Option<u32>, Option<i64>);
+type HashColumns = (Vec<u8>, Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>);
+
+pub(crate) fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        })
+}
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut text, byte| {
@@ -50,67 +74,90 @@ fn argon2_hash(secret: &str, salt: &[u8]) -> Result<[u8; HASH_BYTES], Error> {
     Ok(hash)
 }
 
-async fn hash_off_thread(secret: String, salt: Vec<u8>) -> Result<[u8; HASH_BYTES], Error> {
+async fn hash_off_thread(
+    secret: Zeroizing<String>,
+    salt: Vec<u8>,
+) -> Result<[u8; HASH_BYTES], Error> {
     spawn_blocking(move || argon2_hash(&secret, &salt))
         .await
         .map_err(|_| Error::CryptoFailed)?
 }
 
-fn info_from(id: String, scopes: &str, sessions: &str) -> Result<ApiKeyInfo, Error> {
+fn info_columns(row: &Row, first: usize) -> rusqlite::Result<InfoColumns> {
+    Ok((
+        row.get(first)?,
+        row.get(first + 1)?,
+        row.get(first + 2)?,
+        row.get(first + 3)?,
+        row.get(first + 4)?,
+    ))
+}
+
+fn info_from(id: String, columns: InfoColumns, now: i64) -> Result<ApiKeyInfo, Error> {
+    let (scopes, sessions, recipients, daily_send_cap, previous_until) = columns;
     Ok(ApiKeyInfo {
         id,
-        scopes: serde_json::from_str(scopes)?,
-        sessions: serde_json::from_str(sessions)?,
+        scopes: serde_json::from_str(&scopes)?,
+        sessions: serde_json::from_str(&sessions)?,
+        recipients: serde_json::from_str(&recipients)?,
+        daily_send_cap,
+        previous_until: previous_until
+            .filter(|until| *until > now)
+            .and_then(|until| u64::try_from(until).ok()),
     })
 }
 
 impl Store {
-    pub async fn create_api_key(
-        &self,
-        scopes: Vec<String>,
-        sessions: Vec<SessionName>,
-    ) -> Result<(ApiKeyInfo, Redacted), Error> {
+    pub async fn create_api_key(&self, new: NewKey) -> Result<(ApiKeyInfo, Redacted), Error> {
         let id = hex(&random::<ID_BYTES>()?);
-        let secret = hex(&random::<SECRET_BYTES>()?);
+        let secret = Zeroizing::new(hex(&random::<SECRET_BYTES>()?));
         let salt = random::<SALT_BYTES>()?;
         let hash = hash_off_thread(secret.clone(), salt.to_vec()).await?;
-        let scopes_json = serde_json::to_string(&scopes)?;
-        let sessions_json = serde_json::to_string(&sessions)?;
-        let row_id = id.clone();
+        let scopes_json = serde_json::to_string(&new.scopes)?;
+        let sessions_json = serde_json::to_string(&new.sessions)?;
+        let recipients_json = serde_json::to_string(&new.recipients)?;
+        let (row_id, cap) = (id.clone(), new.daily_send_cap);
         self.write(move |conn| {
             conn.execute(
-                "INSERT INTO api_keys (id, salt, hash, scopes, sessions) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO api_keys (id, salt, hash, scopes, sessions, recipients, \
+                 daily_send_cap) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 (
                     row_id,
                     salt.as_slice(),
                     hash.as_slice(),
                     scopes_json,
                     sessions_json,
+                    recipients_json,
+                    cap,
                 ),
             )?;
             Ok(())
         })
         .await?;
-        let token = Redacted::new(format!("{TOKEN_PREFIX}{id}.{secret}"));
+        let token = Redacted::new(format!("{TOKEN_PREFIX}{id}.{}", secret.as_str()));
         let info = ApiKeyInfo {
             id,
-            scopes,
-            sessions,
+            scopes: new.scopes,
+            sessions: new.sessions,
+            recipients: new.recipients,
+            daily_send_cap: new.daily_send_cap,
+            previous_until: None,
         };
         Ok((info, token))
     }
 
     pub async fn bootstrap_admin_key(&self, key: &Redacted) -> Result<(), Error> {
         let salt = random::<SALT_BYTES>()?;
-        let hash = hash_off_thread(key.expose().to_owned(), salt.to_vec()).await?;
+        let hash = hash_off_thread(Zeroizing::new(key.expose().to_owned()), salt.to_vec()).await?;
         let scopes_json = serde_json::to_string(&[ADMIN_SCOPE])?;
         self.write(move |conn| {
             conn.execute(
                 "INSERT INTO api_keys (id, salt, hash, scopes, sessions) \
                  VALUES (?1, ?2, ?3, ?4, '[]') \
                  ON CONFLICT(id) DO UPDATE SET salt = excluded.salt, hash = excluded.hash, \
-                 scopes = excluded.scopes, sessions = excluded.sessions",
+                 scopes = excluded.scopes, sessions = excluded.sessions, recipients = '[]', \
+                 daily_send_cap = NULL, previous_salt = NULL, previous_hash = NULL, \
+                 previous_until = NULL",
                 (ADMIN_ID, salt.as_slice(), hash.as_slice(), scopes_json),
             )?;
             Ok(())
@@ -120,27 +167,41 @@ impl Store {
 
     pub async fn verify_api_key(&self, token: &str) -> Result<Option<ApiKeyInfo>, Error> {
         let (id, secret) = split_token(token).unwrap_or((ADMIN_ID, token));
-        let row: Option<KeyColumns> = self
+        let row: Option<(HashColumns, InfoColumns)> = self
             .reader()
             .query_row(
-                "SELECT salt, hash, scopes, sessions FROM api_keys WHERE id = ?1",
+                &format!(
+                    "SELECT salt, hash, previous_salt, previous_hash, {INFO_COLUMNS} \
+                     FROM api_keys WHERE id = ?1"
+                ),
                 [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| {
+                    Ok((
+                        (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?),
+                        info_columns(row, 4)?,
+                    ))
+                },
             )
             .optional()?;
         let found = row.is_some();
-        let (salt, stored, scopes, sessions) = row.unwrap_or_else(|| {
+        let ((salt, stored, previous_salt, previous_hash), columns) = row.unwrap_or_else(|| {
             (
-                vec![0; SALT_BYTES],
-                vec![0; HASH_BYTES],
-                String::new(),
-                String::new(),
+                (vec![0; SALT_BYTES], vec![0; HASH_BYTES], None, None),
+                (String::new(), String::new(), String::new(), None, None),
             )
         });
-        let computed = hash_off_thread(secret.to_owned(), salt).await?;
-        let matches = bool::from(computed.as_slice().ct_eq(&stored));
+        let now = now_secs();
+        let computed = hash_off_thread(Zeroizing::new(secret.to_owned()), salt).await?;
+        let mut matches = bool::from(computed.as_slice().ct_eq(&stored));
+        if let (false, Some(salt), Some(stored), Some(until)) =
+            (matches, previous_salt, previous_hash, columns.4)
+            && until > now
+        {
+            let computed = hash_off_thread(Zeroizing::new(secret.to_owned()), salt).await?;
+            matches = bool::from(computed.as_slice().ct_eq(&stored));
+        }
         if found && matches {
-            Ok(Some(info_from(id.to_owned(), &scopes, &sessions)?))
+            Ok(Some(info_from(id.to_owned(), columns, now)?))
         } else {
             Ok(None)
         }
@@ -149,20 +210,83 @@ impl Store {
     pub fn list_api_keys(&self) -> Result<Vec<ApiKeyInfo>, Error> {
         let rows = {
             let conn = self.reader();
-            let mut statement =
-                conn.prepare("SELECT id, scopes, sessions FROM api_keys ORDER BY id")?;
+            let mut statement = conn.prepare(&format!(
+                "SELECT id, {INFO_COLUMNS} FROM api_keys ORDER BY id"
+            ))?;
             statement
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-                .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?
+                .query_map([], |row| Ok((row.get(0)?, info_columns(row, 1)?)))?
+                .collect::<rusqlite::Result<Vec<(String, InfoColumns)>>>()?
         };
+        let now = now_secs();
         rows.into_iter()
-            .map(|(id, scopes, sessions)| info_from(id, &scopes, &sessions))
+            .map(|(id, columns)| info_from(id, columns, now))
             .collect()
     }
 
     pub async fn revoke_api_key(&self, id: &str) -> Result<bool, Error> {
         let id = id.to_owned();
-        self.write(move |conn| Ok(conn.execute("DELETE FROM api_keys WHERE id = ?1", [id])? > 0))
-            .await
+        self.write(move |conn| {
+            conn.execute("DELETE FROM key_sends WHERE key_id = ?1", [&id])?;
+            Ok(conn.execute("DELETE FROM api_keys WHERE id = ?1", [id])? > 0)
+        })
+        .await
+    }
+
+    pub async fn rotate_api_key(
+        &self,
+        id: &str,
+        replacement: Option<Redacted>,
+        overlap_secs: u64,
+    ) -> Result<Option<Redacted>, Error> {
+        let (secret, token) = if let Some(key) = replacement {
+            (Zeroizing::new(key.expose().to_owned()), key)
+        } else {
+            let secret = Zeroizing::new(hex(&random::<SECRET_BYTES>()?));
+            let token = Redacted::new(format!("{TOKEN_PREFIX}{id}.{}", secret.as_str()));
+            (secret, token)
+        };
+        let salt = random::<SALT_BYTES>()?;
+        let hash = hash_off_thread(secret, salt.to_vec()).await?;
+        let until = now_secs().saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX));
+        let id = id.to_owned();
+        let changed = self
+            .write(move |conn| {
+                Ok(conn.execute(
+                    "UPDATE api_keys SET previous_salt = salt, previous_hash = hash, \
+                     previous_until = ?2, salt = ?3, hash = ?4 WHERE id = ?1",
+                    (id, until, salt.as_slice(), hash.as_slice()),
+                )? > 0)
+            })
+            .await?;
+        Ok(changed.then_some(token))
+    }
+
+    pub async fn reserve_send(&self, key_id: &str, cap: u32) -> Result<(), Error> {
+        let key_id = key_id.to_owned();
+        self.write(move |conn| {
+            let now = now_secs();
+            let day = now / SECONDS_PER_DAY;
+            conn.execute(
+                "DELETE FROM key_sends WHERE key_id = ?1 AND day < ?2",
+                (&key_id, day),
+            )?;
+            let sent: i64 = conn.query_row(
+                "SELECT COALESCE((SELECT sent FROM key_sends WHERE key_id = ?1 AND day = ?2), 0)",
+                (&key_id, day),
+                |row| row.get(0),
+            )?;
+            if sent >= i64::from(cap) {
+                return Err(Error::SendCapReached {
+                    retry_after_secs: u64::try_from((day + 1) * SECONDS_PER_DAY - now).unwrap_or(1),
+                });
+            }
+            conn.execute(
+                "INSERT INTO key_sends (key_id, day, sent) VALUES (?1, ?2, 1) \
+                 ON CONFLICT(key_id, day) DO UPDATE SET sent = sent + 1",
+                (&key_id, day),
+            )?;
+            Ok(())
+        })
+        .await
     }
 }

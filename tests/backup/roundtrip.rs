@@ -3,13 +3,17 @@ use std::path::Path;
 use axum::http::{Method, StatusCode};
 use fastwa_core::domain::SessionName;
 use fastwa_core::port::SessionStore;
-use fastwa_store::{Error, MasterKey, Store};
+use fastwa_store::{Error, MasterKey, NewKey, Store};
 use fastwa_tests::rig::{ADMIN_KEY, Rig, rig};
 use serde_json::json;
 
 async fn key_with(rig: &Rig, scopes: &[&str]) -> (String, String) {
     let scopes = scopes.iter().map(|scope| (*scope).to_owned()).collect();
-    let (info, token) = rig.store.create_api_key(scopes, vec![]).await.unwrap();
+    let new = NewKey {
+        scopes,
+        ..NewKey::default()
+    };
+    let (info, token) = rig.store.create_api_key(new).await.unwrap();
     (info.id, token.expose().to_owned())
 }
 

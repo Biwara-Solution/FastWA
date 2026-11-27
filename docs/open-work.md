@@ -5,15 +5,19 @@
 - `fastwa-store` keys: `verify_api_key` runs Argon2 on every call. The server caches verified keys for
   30 seconds, but a request with an unknown key still costs a hash and no limit applies to failed
   attempts. Add a per-peer limit on failures if a worker is ever reachable from outside the overlay.
-- `fastwa-server` auth: the 30-second cache holds the verified key text in memory, a revoked key stays
-  valid for that long, and keys with scopes get `403` until task 2.10 adds scope checks per route.
-  The one exception is `backup:export` on `GET /api/v2/backup`, a check in `auth::require_key` that task 2.10 replaces with its per-route scope table.
+- `fastwa-server` auth: a key changed by editing the store directly, not through `/api/v2/keys`, stays
+  valid in the 30-second cache for up to 30 seconds. The routes forget the key at once.
 - `fastwa-server` unseal: the master key arrives in a request buffer and a `String` that are not
   zeroized when freed.
+- `fastwa-server` scopes: the route table in `scopes.rs` is written by hand. A route added by a later
+  task, such as the media sends and `GET /api/files/{file}`, answers only to the admin key until it gets a
+  row. The send cap counts `POST /api/sendText` only; add each new send route to it with its row.
+- `fastwa-server` scopes: the daily cap is counted per UTC day before the send, so a refused send uses
+  one. The overlap of a rotation is counted in whole seconds, so it may end up to one second early.
+- `fastwa-server` rotation: rotating the worker key online lasts until the next start, which restores
+  `WAHA_API_KEY`. Wavely must write the new value into the worker's environment before a restart.
 - `fastwa-store` reads: one read connection behind a mutex, used from async code. Replace it with a
   small pool or `spawn_blocking` if read concurrency shows up in the soak test.
-- `fastwa-store` keys: an empty session list on a key is stored as given. Task 2.10 decides whether
-  empty means every session or none.
 
 - `fastwa-core::sessions::Sessions::run` keeps the latest QR value per session (`QrSlots`) and
   queues acks, presence and status changes on the outbox through `with_outbox`, with a plain commit:
