@@ -103,6 +103,7 @@ pub struct Config {
     pub rate_per_second: u32,
     pub rate_burst: u32,
     pub concurrent_starts: usize,
+    pub resend_pending: bool,
     pub worker_id: Option<String>,
     pub log_level: LevelFilter,
 }
@@ -193,6 +194,7 @@ impl Config {
                 "FASTWA_CONCURRENT_STARTS",
                 &DEFAULT_CONCURRENT_STARTS.to_string(),
             )?,
+            resend_pending: parsed(&lookup, "FASTWA_RESEND_PENDING", "false")?,
             worker_id: non_empty("WAHA_WORKER_ID"),
             log_level: parsed(&lookup, "FASTWA_LOG_LEVEL", "info")?,
         })

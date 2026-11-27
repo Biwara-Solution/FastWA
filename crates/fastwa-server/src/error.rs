@@ -3,6 +3,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use fastwa_core::messages::MessageError;
 use fastwa_core::port::{ProtocolError, StoreError};
 use fastwa_core::sessions::SessionError;
 use serde_json::json;
@@ -84,6 +85,20 @@ impl From<SessionError> for ApiError {
         match error {
             SessionError::Store(error) => error.into(),
             SessionError::Protocol(error) => error.into(),
+        }
+    }
+}
+
+impl From<MessageError> for ApiError {
+    fn from(error: MessageError) -> Self {
+        match error {
+            MessageError::Pending => Self::Conflict(error.to_string()),
+            MessageError::Unknown => {
+                Self::Conflict(format!("{error}; read it from GET /api/v2/sends/{{key}}"))
+            }
+            MessageError::Id(_) => Self::Internal,
+            MessageError::Store(error) => error.into(),
+            MessageError::Protocol(error) => error.into(),
         }
     }
 }

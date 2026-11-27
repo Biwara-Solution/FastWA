@@ -9,7 +9,7 @@ use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_
 use fastwa_server::serve::{serve, terminate_signal};
 use fastwa_server::unwired::Unwired;
 use fastwa_server::webhooks::WebhookSender;
-use fastwa_server::{AppState, logging, router, sessions};
+use fastwa_server::{AppState, logging, router, sending, sessions};
 use fastwa_store::Store;
 use tokio::net::TcpListener;
 use tracing::level_filters::LevelFilter;
@@ -66,6 +66,10 @@ async fn run(config: Config) -> Result<(), StartError> {
     ));
     let delivery = tokio::spawn(sender.run());
     let state = AppState::new(config, store, Arc::new(Unwired), clock).await?;
+    if let Err(error) = state.messages.recover().await {
+        tracing::warn!(%error, "pending sends were not settled");
+    }
+    tokio::spawn(sending::maintain(state.messages.clone()));
     let served = serve(
         listener,
         router(state.clone()),

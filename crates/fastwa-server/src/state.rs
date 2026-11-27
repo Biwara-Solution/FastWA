@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use fastwa_core::domain::SessionName;
-use fastwa_core::port::{Clock, Protocol, SessionStore};
+use fastwa_core::messages::Messages;
+use fastwa_core::port::{Clock, Idempotency, Protocol, SessionStore};
 use fastwa_core::sessions::{Sessions, SystemJitter};
 use fastwa_store::Store;
 use tokio::sync::Mutex;
@@ -20,6 +21,7 @@ pub struct AppState {
     pub auth: Arc<AuthState>,
     pub protocol: Arc<dyn Protocol>,
     pub sessions: Arc<Sessions>,
+    pub messages: Arc<Messages>,
     pub running: Arc<RunningSessions>,
 }
 
@@ -33,6 +35,13 @@ impl AppState {
         store.bootstrap_admin_key(&config.admin_key).await?;
         let auth = Arc::new(AuthState::new(config.rate_per_second, config.rate_burst));
         let session_store: Arc<dyn SessionStore> = store.clone();
+        let ledger: Arc<dyn Idempotency> = store.clone();
+        let messages = Arc::new(Messages::new(
+            protocol.clone(),
+            ledger,
+            clock.clone(),
+            config.resend_pending,
+        ));
         let sessions = Arc::new(
             Sessions::new(
                 protocol.clone(),
@@ -49,6 +58,7 @@ impl AppState {
             auth,
             protocol,
             sessions,
+            messages,
             running: Arc::default(),
         })
     }

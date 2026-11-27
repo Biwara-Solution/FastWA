@@ -7,6 +7,7 @@ use crate::fakes::{FakeClock, FakeProtocol};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
+use fastwa_core::port::ProtocolEvent;
 use fastwa_server::config::Config;
 use fastwa_server::{AppState, router};
 use fastwa_store::{MasterKey, Store};
@@ -51,12 +52,20 @@ pub async fn rig(sealed: bool) -> Rig {
 }
 
 pub async fn rig_with(sealed: bool, overrides: &[(&str, &str)]) -> Rig {
+    rig_scripted(sealed, overrides, Vec::new()).await
+}
+
+pub async fn rig_scripted(
+    sealed: bool,
+    overrides: &[(&str, &str)],
+    script: Vec<ProtocolEvent>,
+) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
     if !sealed {
         store.unseal(MasterKey::from_bytes([1; 32])).await.unwrap();
     }
-    let protocol = Arc::new(FakeProtocol::new(Vec::new()));
+    let protocol = Arc::new(FakeProtocol::new(script));
     let clock = Arc::new(FakeClock::new(0));
     let state = AppState::new(
         config(overrides),
@@ -84,7 +93,7 @@ impl Rig {
         key: Option<&str>,
         body: Vec<u8>,
     ) -> Reply {
-        self.send_accepting(method, path, key, None, body).await
+        self.send_with(method, path, key, &[], body).await
     }
 
     pub async fn send_accepting(
@@ -95,12 +104,27 @@ impl Rig {
         accept: Option<&str>,
         body: Vec<u8>,
     ) -> Reply {
+        let headers: Vec<(&str, &str)> = accept
+            .map(|accept| ("Accept", accept))
+            .into_iter()
+            .collect();
+        self.send_with(method, path, key, &headers, body).await
+    }
+
+    pub async fn send_with(
+        &self,
+        method: Method,
+        path: &str,
+        key: Option<&str>,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> Reply {
         let mut builder = Request::builder().method(method).uri(path);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
         if let Some(key) = key {
             builder = builder.header("X-Api-Key", key);
-        }
-        if let Some(accept) = accept {
-            builder = builder.header("Accept", accept);
         }
         if !body.is_empty() {
             builder = builder.header("Content-Type", "application/json");
@@ -139,5 +163,25 @@ impl Rig {
 
     pub async fn post(&self, path: &str, body: &Value) -> (StatusCode, Value) {
         self.call(Method::POST, path, Some(body)).await
+    }
+}
+
+impl Rig {
+    pub async fn post_with_header(
+        &self,
+        path: &str,
+        header: (&str, &str),
+        body: &Value,
+    ) -> (StatusCode, Value) {
+        let reply = self
+            .send_with(
+                Method::POST,
+                path,
+                Some(ADMIN_KEY),
+                &[header],
+                serde_json::to_vec(body).unwrap(),
+            )
+            .await;
+        (reply.status, reply.body)
     }
 }

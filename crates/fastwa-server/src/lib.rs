@@ -9,6 +9,7 @@ pub mod error;
 pub mod json;
 pub mod logging;
 pub mod pairing;
+pub mod sending;
 pub mod serve;
 pub mod sessions;
 pub mod shell;
@@ -34,6 +35,7 @@ pub fn router(state: AppState) -> Router {
         .merge(unseal::routes())
         .merge(sessions::routes())
         .merge(pairing::routes())
+        .merge(sending::routes())
         .fallback(unknown_route)
         .layer(from_fn_with_state(state.clone(), auth::require_key))
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes))

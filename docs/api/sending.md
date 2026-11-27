@@ -1,0 +1,113 @@
+# Sending
+
+Send text, mark a chat as read, show typing, and look up what became of a send. The shapes follow WAHA's routes, as far as Wavely uses them. Every route needs `X-Api-Key`; see [keys.md](keys.md) for the errors every route can return.
+
+Every route here needs a session in status `WORKING`. A session that does not exist or is `STOPPED` answers `404`. A session in any other status answers `422`.
+
+## Message ids
+
+A message id in a response is WAHA's serialized form: `true_<chat>_<id>`, for example `true_628000000000@c.us_3EB0A1B2C3D4E5F60718`. `sendSeen` accepts this form or the bare id after the last `_`.
+
+## Idempotency-Key
+
+`POST /api/sendText` takes an optional `Idempotency-Key` header of 1 to 256 visible ASCII characters. Wavely sends `<channel_outbound id>:<attempt fence>`.
+
+- The first request with a key writes the key as `pending` with the message id, sends, then records `sent` or `failed`.
+- The same key again sends nothing. It answers `201` with the same body when the first send succeeded, and with the same error when it was refused.
+- A key still `pending` answers `409`. A key marked `unknown` also answers `409`; read it from the status route.
+- Keys are deleted 7 days after they were written.
+- Without the header a request is not recorded and is sent every time.
+
+A request that was in flight when the worker stopped leaves its key `pending`. At the next start the key becomes `unknown`, or is sent once more under the same id when `FASTWA_RESEND_PENDING` is `true`; see [configuration.md](../configuration.md).
+
+## POST /api/sendText
+
+Sends a text message.
+
+Request:
+
+```json
+{"session": "alpha", "chatId": "628000000000@c.us", "text": "Your order is ready"}
+```
+
+Response `201`:
+
+```json
+{
+  "id": "true_628000000000@c.us_3EB0A1B2C3D4E5F60718",
+  "timestamp": 1795939200,
+  "fromMe": true,
+  "to": "628000000000@c.us",
+  "source": "api",
+  "hasMedia": false
+}
+```
+
+| Status | When |
+| --- | --- |
+| `400` | `Idempotency-Key` is empty, longer than 256 characters or has a character that is not visible ASCII. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `409` | The key is `pending` or `unknown`. |
+| `422` | `session`, `chatId` or `text` is missing or not valid, `text` is empty, or the session is not `WORKING`. |
+| `502` | WhatsApp refused the send, or the connection failed. A refusal puts `server returned error <code>` in `message`: `463` is the restriction on messaging new contacts and `475` is the message cap. Wavely finds both by that text. The key is recorded `failed` and the same key answers the same error. |
+
+## POST /api/sendSeen
+
+Marks messages as read.
+
+Request: `messageIds` is optional.
+
+```json
+{"session": "alpha", "chatId": "628000000000@c.us", "messageIds": ["false_628000000000@c.us_3EB0A1B2C3D4E5F60718"]}
+```
+
+Response `201`: `{}`. Without `messageIds` nothing is marked.
+
+| Status | When |
+| --- | --- |
+| `404` | The session does not exist or is `STOPPED`. |
+| `422` | `session` or `chatId` is missing or not valid, a message id is not valid, or the session is not `WORKING`. |
+| `502` | WhatsApp refused the request, or the connection failed. |
+
+## POST /api/startTyping and POST /api/stopTyping
+
+Shows or clears the typing indicator in a chat.
+
+Request:
+
+```json
+{"session": "alpha", "chatId": "628000000000@c.us"}
+```
+
+Response `201`: `{}`.
+
+| Status | When |
+| --- | --- |
+| `404` | The session does not exist or is `STOPPED`. |
+| `422` | `session` or `chatId` is missing or not valid, or the session is not `WORKING`. |
+| `502` | WhatsApp refused the request, or the connection failed. |
+
+## GET /api/v2/sends/{key}
+
+Reads the outcome of a send by its idempotency key. Wavely uses it to settle a send whose call timed out.
+
+Response `200`:
+
+```json
+{"status": "sent", "id": "true_628000000000@c.us_3EB0A1B2C3D4E5F60718"}
+```
+
+`status` is one of:
+
+| Status | Meaning |
+| --- | --- |
+| `sent` | WhatsApp accepted the message. |
+| `failed` | The message was not sent. `code` is WhatsApp's refusal code, or `0` when the session was not connected. |
+| `unknown` | The worker stopped before it knew. The message may or may not have gone out. |
+| `pending` | The send is in flight. |
+
+`id` is the message id the send used, so acknowledgements can be matched to it.
+
+| Status | When |
+| --- | --- |
+| `404` | No send has this key, or it is older than 7 days. |
