@@ -91,7 +91,13 @@ Response `201`:
 
 Lists every key, including the worker key under the id `admin`, without secrets. Each entry has the fields of the create response except `key`. `previousKeyValidUntil` is a Unix time in seconds while an overlap runs, and `null` otherwise.
 
-Response `200`: an array. `403` for a caller that is not the worker key.
+Request: no body.
+
+Response `200`: an array.
+
+| Status | When |
+| --- | --- |
+| `403` | The caller is not the worker key. |
 
 ## POST /api/v2/keys/{id}/rotate
 
@@ -114,6 +120,8 @@ Response `200` for a scoped key: `{"id": "...", "overlapSeconds": 300, "key": "f
 ## DELETE /api/v2/keys/{id}
 
 Revokes a key. The key stops working at once, even if it was used a moment ago.
+
+Request: no body.
 
 Response `204`, empty body.
 

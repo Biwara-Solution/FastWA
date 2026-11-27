@@ -285,3 +285,11 @@
   message per `POST`. Add them if a client needs notifications from the server.
 - `fastwa-mcp` logs: the tool line goes to standard error with `eprintln`, without the structured JSON
   the server writes. The request id in it is the JSON-RPC id, not a FastWA request id.
+
+- `fastwa-core` sessions: the reason a session went `FAILED` (a logout code, a ban length, a dropped
+  connection) lives in the in-memory state and is not returned by any route or sent in the
+  `session.status` webhook. The bulk-logout runbook has to tell the operator to read the phone. Add a
+  `reason` field to the session object and the event payload if Wavely wants to show it.
+- `docs/api` parity: `tests/server/docs_parity.rs` checks that each route has a heading, a request, a
+  `Response 2xx` and an errors table or line. It cannot check that the error list is complete; that stays
+  a review item.

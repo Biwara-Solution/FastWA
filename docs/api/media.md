@@ -37,7 +37,9 @@ The worker downloads the file from WhatsApp when the message arrives and checks 
 
 ## POST /api/v2/send/media
 
-Sends one file, streamed. The body is `multipart/form-data` with exactly three parts, in this order, and nothing else:
+Sends one file, streamed.
+
+Request: `multipart/form-data` with exactly three parts, in this order, and nothing else:
 
 1. `json`: the request.
 2. `file`: the bytes, as sent. The part's own `Content-Type` and file name are ignored.

@@ -28,6 +28,8 @@ Response `200`: `{}`.
 
 Deletes a message you sent for everyone in the chat.
 
+Request: no body.
+
 Response `200`, empty body.
 
 | Status | When |
@@ -40,7 +42,7 @@ Response `200`, empty body.
 
 Lists the ids and times of recent messages in a chat, newest first. FastWA keeps no message text, so every `body` is empty and `hasMedia` is always `false`. Ids and times are kept 7 days, then deleted.
 
-Query: `limit` is a whole number, default 10, at most 100. `downloadMedia` is accepted and ignored.
+Request query: `limit` is a whole number, default 10, at most 100. `downloadMedia` is accepted and ignored.
 
 Response `200`:
 

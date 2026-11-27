@@ -8,7 +8,7 @@ Both routes only work while the session is `SCAN_QR_CODE`. Every response, error
 
 Returns the current QR code of a session that waits for a scan. WhatsApp replaces the code about every 20 seconds, so ask again when the phone cannot read it. A code older than 60 seconds is not served.
 
-Query: `format` is `image` (default) or `raw`.
+Request query: `format` is `image` (default) or `raw`.
 
 The reply depends on `format` and the `Accept` header:
 

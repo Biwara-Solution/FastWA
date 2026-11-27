@@ -65,7 +65,7 @@ Response `201`: the session object. With `start` true the status is `STARTING`.
 
 Lists sessions, ordered by name. Without `all=true` it leaves out `STOPPED` sessions.
 
-Query: `all` is `true` or `false`.
+Request query: `all` is `true` or `false`.
 
 Response `200`: an array of session objects. A scoped key sees only the sessions in its list.
 
@@ -76,6 +76,8 @@ Response `200`: an array of session objects. A scoped key sees only the sessions
 ## GET /api/sessions/{name}
 
 Response `200`: the session object.
+
+Request: no body.
 
 | Status | When |
 | --- | --- |
@@ -98,6 +100,8 @@ Response `200`: the session object.
 
 Stops the session, logs it out and removes it. Deleting a name that does not exist also answers `200`.
 
+Request: no body.
+
 Response `200`, empty body.
 
 | Status | When |
@@ -108,6 +112,8 @@ Response `200`, empty body.
 ## POST /api/sessions/{name}/start
 
 Starts the session. Starting a session that is already running changes nothing.
+
+Request: no body.
 
 Response `201`: the session object, `STARTING` unless it has moved on already.
 
@@ -120,6 +126,8 @@ Response `201`: the session object, `STARTING` unless it has moved on already.
 
 Stops the session and keeps its keys. Stopping a stopped session changes nothing.
 
+Request: no body.
+
 Response `201`: the session object with status `STOPPED`.
 
 | Status | When |
@@ -130,6 +138,8 @@ Response `201`: the session object with status `STOPPED`.
 ## POST /api/sessions/{name}/restart
 
 Stops the session and starts it again.
+
+Request: no body.
 
 Response `201`: the session object, `STARTING`.
 
@@ -143,6 +153,8 @@ Response `201`: the session object, `STARTING`.
 
 Unlinks the device. A session that was running starts again and waits for a new QR scan. A stopped session stays stopped.
 
+Request: no body.
+
 Response `201`: the session object.
 
 | Status | When |
@@ -154,6 +166,8 @@ Response `201`: the session object.
 ## GET /api/sessions/{name}/capping
 
 Reports the account's new-chat quota. FastWA does not track WhatsApp's quota yet, so it always reports no cap.
+
+Request: no body.
 
 Response `200`:
 
@@ -215,6 +229,8 @@ Response `201`: the session object.
 
 Call this after the target is online. Deletes the session and its keys from the source. It does not log the device out, because the target now holds the link.
 
+Request: no body.
+
 Response `200`: `{"name": "alpha"}`.
 
 | Status | When |
@@ -225,6 +241,8 @@ Response `200`: `{"name": "alpha"}`.
 ### POST /api/v2/sessions/{name}/export/rollback
 
 Call this when the move is abandoned. Lifts the hold and keeps the session and its keys on the source, stopped. Start it with `POST /api/sessions/{name}/start`. Delete the copy on the target first if it was imported.
+
+Request: no body.
 
 Response `200`: `{"name": "alpha"}`.
 

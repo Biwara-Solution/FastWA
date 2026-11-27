@@ -23,6 +23,8 @@ Response `201`, empty body.
 
 Returns the last presence seen for the chat. A chat that is not subscribed yet is subscribed first, as WAHA does, and answers with no presence until an update arrives.
 
+Request: no body.
+
 Response `200`:
 
 ```json

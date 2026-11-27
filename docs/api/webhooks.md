@@ -108,7 +108,7 @@ An event moves to the dead-letter table after a `4xx` other than `429`, or when 
 
 Lists dead letters, oldest first. The list names each event; it never carries the body, the chat or the sender.
 
-Query: `session` limits the list to one session. `limit` is 1 to 1000, default 100.
+Request query: `session` limits the list to one session. `limit` is 1 to 1000, default 100.
 
 Response `200`:
 

@@ -8,7 +8,7 @@ Every route needs a `WORKING` session. A session that does not exist or has anot
 
 Tells whether a phone number has a WhatsApp account.
 
-Query: `phone` is 7 to 15 digits with the country code and no `+` or spaces. `session` is the session name.
+Request query: `phone` is 7 to 15 digits with the country code and no `+` or spaces. `session` is the session name.
 
 Response `200` for a registered number:
 
@@ -27,7 +27,7 @@ Response `200` for an unregistered number: `{"numberExists": false}`, with no `c
 
 Returns the URL of a contact's profile picture. The URL points at WhatsApp's CDN, and the caller downloads it.
 
-Query: `contactId` is a chat id such as `628000000001@c.us` or `202323578073217@lid`. `session` is the session name. `refresh` is accepted and ignored.
+Request query: `contactId` is a chat id such as `628000000001@c.us` or `202323578073217@lid`. `session` is the session name. `refresh` is accepted and ignored.
 
 Response `200`:
 
@@ -45,6 +45,8 @@ Response `200`:
 ## GET /api/{session}/lids/{id}
 
 Maps a LID to its phone chat id. `id` may be the bare number, as in `123123123`, or the full `123123123@lid`.
+
+Request: no body.
 
 Response `200`:
 

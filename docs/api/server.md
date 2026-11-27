@@ -1,10 +1,12 @@
 # Server routes
 
-Liveness, readiness and version. These routes carry no session data.
+Liveness, readiness, version, load and metrics. These routes carry no session data.
 
 ## GET /ping
 
 Answers while the process runs.
+
+Request: no body.
 
 Response `200`:
 
@@ -18,6 +20,8 @@ Errors: none.
 
 Liveness for a container health check. It answers `200` as long as the HTTP server runs, sealed or not.
 
+Request: no body.
+
 Response `200`:
 
 ```json
@@ -29,6 +33,8 @@ Errors: none.
 ## GET /readyz
 
 Readiness. The worker is ready when the store is unsealed, it is not shutting down, and it is under its memory and disk high-water marks.
+
+Request: no body.
 
 Response `200`:
 
@@ -99,3 +105,23 @@ Response `200`:
 `features` lists what this build serves beyond the WAHA subset. Wavely reads it to choose between routes, for example `media.stream` for streamed uploads. `worker.id` is `WAHA_WORKER_ID` or `null`.
 
 Needs `X-Api-Key`. Errors: the ones every keyed route can return, listed in [keys.md](keys.md#errors-on-any-route).
+
+## GET /metrics
+
+Prometheus metrics in the text format. They are served on `FASTWA_METRICS_BIND` (default port 9090), not on the API port, and need no key. Keep that port on the private network. Series and alerts are listed in [operations.md](../operations.md#metrics-and-alerts).
+
+Request: no body.
+
+Response `200`, `Content-Type: text/plain; version=0.0.4`:
+
+```
+# HELP fastwa_sealed 1 while the store waits for the master key.
+# TYPE fastwa_sealed gauge
+fastwa_sealed 0
+```
+
+It answers while the worker is sealed. No series carries a session name, chat id, phone number or key.
+
+| Status | When |
+| --- | --- |
+| `500` | The worker cannot read the session list or its process stats. |

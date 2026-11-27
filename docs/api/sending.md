@@ -93,6 +93,8 @@ Response `201`: `{}`.
 
 Reads the outcome of a send by its idempotency key. Wavely uses it to settle a send whose call timed out.
 
+Request: no body.
+
 Response `200`:
 
 ```json
