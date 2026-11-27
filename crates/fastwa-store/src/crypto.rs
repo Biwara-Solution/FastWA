@@ -3,7 +3,9 @@ use std::sync::{PoisonError, RwLock};
 
 use aes_gcm::aead::{Aead, Nonce, Payload};
 use aes_gcm::{Aes256Gcm, KeyInit};
+use hmac::{Hmac, Mac};
 use rusqlite::{Connection, OptionalExtension};
+use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use crate::Error;
@@ -140,6 +142,15 @@ impl Keyring {
             &column_context(column, row_id),
             plaintext,
         )
+    }
+
+    pub fn mac(&self, label: &str, value: &str) -> Result<Vec<u8>, Error> {
+        let guard = self.data_key.read().unwrap_or_else(PoisonError::into_inner);
+        let data_key = guard.as_ref().ok_or(Error::Sealed)?;
+        let mut mac =
+            Hmac::<Sha256>::new_from_slice(data_key.as_slice()).map_err(|_| Error::CryptoFailed)?;
+        mac.update(&column_context(label, value));
+        Ok(mac.finalize().into_bytes().to_vec())
     }
 
     pub fn open(

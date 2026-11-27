@@ -157,22 +157,7 @@ impl Messages {
         session: &SessionName,
         event: &ProtocolEvent,
     ) -> Result<(), StoreError> {
-        if let ProtocolEvent::Message {
-            id,
-            chat,
-            from_me,
-            timestamp_secs,
-            ..
-        } = event
-        {
-            let message = RecentMessage {
-                id: id.clone(),
-                from_me: *from_me,
-                at_secs: *timestamp_secs,
-            };
-            self.recent.record(session, chat, &message).await?;
-        }
-        Ok(())
+        record_event(&*self.recent, session, event).await
     }
 
     pub async fn mark_seen(
@@ -227,4 +212,27 @@ impl Messages {
         let messages = self.recent.sweep(oldest_kept / 1000).await?;
         Ok(keys + messages)
     }
+}
+
+pub async fn record_event(
+    recent: &dyn MessageStore,
+    session: &SessionName,
+    event: &ProtocolEvent,
+) -> Result<(), StoreError> {
+    if let ProtocolEvent::Message {
+        id,
+        chat,
+        from_me,
+        timestamp_secs,
+        ..
+    } = event
+    {
+        let message = RecentMessage {
+            id: id.clone(),
+            from_me: *from_me,
+            at_secs: *timestamp_secs,
+        };
+        recent.record(session, chat, &message).await?;
+    }
+    Ok(())
 }

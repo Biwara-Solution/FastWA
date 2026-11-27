@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::port::{
-    Clock, Outbox, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionProxies, SignalState,
+    Protocol, ProtocolError, ProtocolEvent, Redacted, SessionProxies, SignalState,
 };
 use tokio::sync::mpsc;
 use whatsapp_rust::http::UreqHttpClient;
@@ -19,7 +19,7 @@ use whatsapp_rust::{ClientError, IqError, Jid, RevokeType, SendError, SendOption
 use crate::backend::SessionBackend;
 use crate::chat::{chat_id, jid};
 use crate::events::{ends_connection, map_event};
-use crate::inbound::InboundHook;
+use crate::inbound::{Inbound, InboundHook};
 use crate::proxy::ProxyEndpoint;
 use crate::transport::{Dialer, PROXY_UNREACHABLE, SessionTransport, TcpDialer};
 
@@ -88,7 +88,7 @@ enum Route {
 
 pub struct WhatsappProtocol {
     state: Arc<dyn SignalState>,
-    inbound: Option<(Arc<dyn Outbox>, Arc<dyn Clock>)>,
+    inbound: Option<Inbound>,
     proxies: Arc<dyn SessionProxies>,
     dialer: Arc<dyn Dialer>,
     websocket_url: Option<String>,
@@ -124,8 +124,8 @@ impl WhatsappProtocol {
     }
 
     #[must_use]
-    pub fn with_inbound(mut self, outbox: Arc<dyn Outbox>, clock: Arc<dyn Clock>) -> Self {
-        self.inbound = Some((outbox, clock));
+    pub fn with_inbound(mut self, inbound: Inbound) -> Self {
+        self.inbound = Some(inbound);
         self
     }
 
@@ -191,12 +191,9 @@ impl WhatsappProtocol {
                 let events = events.clone();
                 async move { forward(&event, &client, &events).await }
             });
-        if let Some((outbox, clock)) = &self.inbound {
-            builder = builder.with_inbound_durability_hook(InboundHook::new(
-                session.clone(),
-                Arc::clone(outbox),
-                Arc::clone(clock),
-            ));
+        if let Some(inbound) = &self.inbound {
+            builder = builder
+                .with_inbound_durability_hook(InboundHook::new(session.clone(), inbound.clone()));
         }
         builder
             .build()

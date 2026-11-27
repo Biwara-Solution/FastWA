@@ -222,3 +222,19 @@ async fn the_sweep_forgets_ids_older_than_seven_days() {
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].at_secs, 6 * 24 * 60 * 60);
 }
+
+#[tokio::test]
+async fn the_chat_id_is_not_in_the_database_file_but_the_route_still_finds_it() {
+    let rig = working_rig().await;
+    rig.state
+        .messages
+        .record_event(&alpha(), &received("3EB0AC01", 7, RECEIVED_TEXT))
+        .await
+        .unwrap();
+    let bytes = database_bytes(&rig);
+    assert!(contains(&bytes, "3EB0AC01"));
+    assert!(!contains(&bytes, "628000000000"));
+    let (status, reply) = rig.get(PATH).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reply.as_array().unwrap().len(), 1);
+}

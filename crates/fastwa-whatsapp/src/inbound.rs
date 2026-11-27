@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use fastwa_core::capacity::Capacity;
 use fastwa_core::domain::SessionName;
 use fastwa_core::events::outbox_events;
-use fastwa_core::port::{Clock, Outbox, StoreError};
+use fastwa_core::messages::record_event;
+use fastwa_core::port::{Clock, MessageStore, Outbox, StoreError};
 use whatsapp_rust::InboundDurabilityHook;
 use whatsapp_rust::anyhow;
 use whatsapp_rust::prelude::{Client, InboundMessage};
@@ -11,13 +13,31 @@ use whatsapp_rust::prelude::{Client, InboundMessage};
 use crate::backend::{PENDING_INBOUND, delete, pending_key};
 use crate::events::message_event;
 
+#[derive(Clone)]
+pub struct Inbound {
+    pub outbox: Arc<dyn Outbox>,
+    pub recent: Arc<dyn MessageStore>,
+    pub clock: Arc<dyn Clock>,
+    pub capacity: Arc<Capacity>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum InboundError {
+    #[error("the disk is nearly full, so inbound messages are not acknowledged")]
+    NotAcknowledging,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
 pub async fn commit_inbound(
-    outbox: &dyn Outbox,
-    clock: &dyn Clock,
+    inbound: &Inbound,
     session: &SessionName,
     batch: &[InboundMessage],
-) -> Result<(), StoreError> {
-    let now = clock.now_millis();
+) -> Result<(), InboundError> {
+    if !inbound.capacity.acknowledging() {
+        return Err(InboundError::NotAcknowledging);
+    }
+    let now = inbound.clock.now_millis();
     let ops = batch
         .iter()
         .map(|inbound| {
@@ -32,28 +52,27 @@ pub async fn commit_inbound(
             )
         })
         .collect();
-    let events = batch
+    let received: Vec<_> = batch.iter().filter_map(message_event).collect();
+    let events = received
         .iter()
-        .filter_map(message_event)
-        .flat_map(|event| outbox_events(session, &event, now))
+        .flat_map(|event| outbox_events(session, event, now))
         .collect();
-    outbox.commit(session, ops, events, now).await
+    inbound.outbox.commit(session, ops, events, now).await?;
+    for event in &received {
+        record_event(&*inbound.recent, session, event).await?;
+    }
+    Ok(())
 }
 
 pub struct InboundHook {
     session: SessionName,
-    outbox: Arc<dyn Outbox>,
-    clock: Arc<dyn Clock>,
+    inbound: Inbound,
 }
 
 impl InboundHook {
     #[must_use]
-    pub fn new(session: SessionName, outbox: Arc<dyn Outbox>, clock: Arc<dyn Clock>) -> Self {
-        Self {
-            session,
-            outbox,
-            clock,
-        }
+    pub fn new(session: SessionName, inbound: Inbound) -> Self {
+        Self { session, inbound }
     }
 }
 
@@ -64,7 +83,7 @@ impl InboundDurabilityHook for InboundHook {
         _client: Arc<Client>,
         batch: &[InboundMessage],
     ) -> anyhow::Result<()> {
-        commit_inbound(&*self.outbox, &*self.clock, &self.session, batch)
+        commit_inbound(&self.inbound, &self.session, batch)
             .await
             .map_err(|error| anyhow::anyhow!("{error}"))
     }

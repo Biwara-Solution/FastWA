@@ -4,15 +4,16 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use fastwa_core::capacity::Capacity;
 use fastwa_core::sessions::SystemJitter;
 use fastwa_server::clock::SystemClock;
 use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_from_hex};
-use fastwa_server::resources::refresh_or_keep;
+use fastwa_server::resources::{LinuxStats, refresh_or_keep};
 use fastwa_server::serve::{serve, terminate_signal};
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_server::{AppState, logging, router, sending, sessions};
 use fastwa_store::Store;
-use fastwa_whatsapp::WhatsappProtocol;
+use fastwa_whatsapp::{Inbound, WhatsappProtocol};
 use tokio::net::TcpListener;
 use tracing::level_filters::LevelFilter;
 
@@ -62,15 +63,25 @@ async fn run(config: Config) -> Result<(), StartError> {
         .await
         .map_err(StartError::Listener)?;
     tracing::info!("fastwa listening");
-    let protocol = Arc::new(WhatsappProtocol::new(store.clone()));
     let clock = Arc::new(SystemClock);
+    let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(
+        config.data_dir.clone(),
+    ))));
+    let inbound = Inbound {
+        outbox: store.clone(),
+        recent: store.clone(),
+        clock: clock.clone(),
+        capacity: capacity.clone(),
+    };
+    let protocol = Arc::new(WhatsappProtocol::new(store.clone()).with_inbound(inbound));
     let sender = Arc::new(WebhookSender::new(
         store.clone(),
         clock.clone(),
         Arc::new(SystemJitter),
     ));
     let delivery = tokio::spawn(sender.run());
-    let state = AppState::new(config, store, protocol, clock).await?;
+    let mut state = AppState::new(config, store, protocol, clock).await?;
+    state.capacity = capacity.clone();
     if !state.store.is_sealed() {
         sessions::resume(&state).await;
     }
@@ -78,7 +89,6 @@ async fn run(config: Config) -> Result<(), StartError> {
         tracing::warn!(%error, "pending sends were not settled");
     }
     tokio::spawn(sending::maintain(state.messages.clone()));
-    let capacity = state.capacity.clone();
     let watcher = tokio::spawn({
         let capacity = capacity.clone();
         async move {

@@ -4,6 +4,8 @@ use fastwa_core::port::{MessageStore, RecentMessage, StoreError};
 
 use crate::{Error, Store};
 
+const CHAT_LABEL: &str = "recent_messages.chat";
+
 fn seconds(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
@@ -18,7 +20,7 @@ impl MessageStore for Store {
     ) -> Result<(), StoreError> {
         let row = (
             session.as_str().to_owned(),
-            chat.as_str().to_owned(),
+            self.keyed_hash(CHAT_LABEL, chat.as_str())?,
             message.id.as_str().to_owned(),
             message.from_me,
             seconds(message.at_secs),
@@ -41,6 +43,7 @@ impl MessageStore for Store {
         chat: &ChatId,
         limit: usize,
     ) -> Result<Vec<RecentMessage>, StoreError> {
+        let chat_hash = self.keyed_hash(CHAT_LABEL, chat.as_str())?;
         let rows: Vec<(String, bool, i64)> = {
             let conn = self.reader();
             let mut statement = conn
@@ -51,7 +54,7 @@ impl MessageStore for Store {
                 .map_err(Error::from)?;
             statement
                 .query_map(
-                    (session.as_str(), chat.as_str(), seconds(limit as u64)),
+                    (session.as_str(), chat_hash, seconds(limit as u64)),
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .map_err(Error::from)?

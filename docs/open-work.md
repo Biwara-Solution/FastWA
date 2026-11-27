@@ -50,12 +50,11 @@
   a disconnect with reason `proxy_unreachable`. Add a start deadline in `Sessions::run` or a
   connect-failure hook upstream for the rest.
 - `fastwa-whatsapp` events: the library hands events to the adapter through a mailbox of 256 and drops
-  an event when it is full. Task 1.15 installs the library's inbound durability hook, on the outbox that task
-  1.14 added, so an inbound message is written to the outbox before it is acknowledged, which removes
-  the drop.
-- `fastwa-whatsapp` inbound: the durability hook is installed only when `WhatsappProtocol::with_inbound`
-  is called. `main` still wires `Unwired`, so the hook is not live until that is replaced. Without it
-  messages arrive through the lifecycle channel and are queued without the at-least-once guarantee.
+  an event when it is full. `main` installs the library's inbound durability hook, so inbound messages
+  skip the mailbox and are written to the outbox before they are acknowledged.
+- `fastwa-whatsapp` inbound: the hook writes the outbox batch and then the recent-ids rows in two
+  commits. A failure between them returns an error, WhatsApp redelivers, and both writes are idempotent.
+  A refusal on a nearly full disk reaches the library as an error and leaves no log line of ours.
 - `fastwa-core` events: envelopes carry no `me` and no media. `hasMedia` is always false and `body` is
   empty for a message with no text or caption; the media receive task adds `media`, `mimetype` and the
   file URL. `from` or `to` is `null` on the linked account's side because `me` is unknown until pairing.
@@ -96,9 +95,9 @@
   `SIGTERM` to itself without unsafe code. `serve` and its drain window are tested with a shutdown
   future. `main` marks the worker as draining when the signal arrives, which `/readyz` reports; that
   wiring in `main` has no test.
-- `fastwa-core::capacity`: `Capacity::acknowledging` is the flag that stops inbound acknowledgements
-  at 95% of the disk. Nothing reads it yet; the outbox task (1.14) must check it before it
-  acknowledges an inbound message to WhatsApp.
+- `fastwa-server` main: `main` builds the `Capacity` that the inbound hook reads and replaces the one
+  `AppState::new` made, because the protocol is built before the state. Nothing tests that wiring, since
+  `main` is a binary.
 - `fastwa-server` resources: `LinuxStats` reads cgroup v2 only. On cgroup v1 it falls back to
   `/proc/meminfo`, which reports the host and not the container limit. Memory and disk are sampled
   every 5 seconds and on `/readyz`, `/api/v2/server/load` and `POST /api/sessions`, so a burst between
@@ -120,8 +119,6 @@
   `SessionStore::put`, so a status change between the read and the write can leave a stale status in
   the database. The in-memory state, which the routes report, is not affected. A `set_config` on the
   store closes the gap.
-- `fastwa-server` sessions: on start the worker does not resume stopped or running sessions from the
-  store, and a session's in-memory state starts at `STOPPED` after a restart. Task 1.26 owns resume.
 - `fastwa-server` sessions: `GET /api/sessions/{name}/capping` always reports `NONE` and no quota,
   and the session object has no `me` until pairing lands. A deleted session keeps its entry in the
   in-memory state map until restart.
@@ -136,12 +133,9 @@
 - `fastwa-server` webhooks: the outbox is read through the store's single read connection, so a large
   `due` list contends with API reads. The list is capped at 32 rows per session.
 
-- `fastwa-core::messages::Messages::record_event` is the one place that keeps the id and time of a received
-  message for the recent-ids route and for `sendSeen` without ids. Nothing calls it yet, because
-  `Sessions::run` drops inbound events. Task 1.14 must call it for every `ProtocolEvent::Message` it
-  writes to the outbox; until then the route lists only sent messages.
-- `fastwa-store` recent messages: chat ids are stored in the clear, since the route looks rows up by chat.
-  Seal or hash them if a stolen database file must not reveal who a number talked to.
+- `fastwa-store` recent messages: the chat column holds an HMAC-SHA256 of the chat id under the data
+  key, so the route can still look rows up by chat. Message ids and timestamps stay in the clear, and
+  recent ids cannot be read or written while the store is sealed.
 - `FASTWA_RESEND_PENDING=true`: recovery runs once at start. A worker that starts sealed cannot read the
   sealed request of a pending row, so that row stays `pending` until the next restart. Spike S8 decides
   whether the flag is ever turned on; if it is, run recovery again after unseal.
@@ -149,7 +143,7 @@
   code `0`. A connection failure after the library accepted the message is stored `unknown`.
 - `fastwa-server` sending: `sendSeen`, `startTyping`, `stopTyping`, edit and delete answer `422` for a
   session that is `STARTING`, `SCAN_QR_CODE` or `FAILED`, where WAHA waits up to a timeout for `WORKING`.
-- `fastwa-store` migrations: `0005_sends.sql` and `0006_recent_messages.sql` are numbered by their place in
+- `fastwa-store` migrations: `0005_sends.sql`, `0006_recent_messages.sql` and `0007_recent_chat_hash.sql` are numbered by their place in
   the `MIGRATIONS` array. Other tasks that add a migration must renumber on merge.
 - Message ids are generated in `fastwa-core::messages` in WhatsApp Web's shape, `3EB0` and 18 hex
   characters, from the standard library's random hasher seeds. The library's own generator needs a live

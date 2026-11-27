@@ -120,6 +120,10 @@ impl Store {
         self.keyring.seal(column, row_id, plaintext)
     }
 
+    pub fn keyed_hash(&self, label: &str, value: &str) -> Result<Vec<u8>, Error> {
+        self.keyring.mac(label, value)
+    }
+
     pub fn open_secret(
         &self,
         column: &str,

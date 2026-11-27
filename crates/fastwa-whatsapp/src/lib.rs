@@ -11,7 +11,7 @@ mod transport;
 
 pub use backend::SessionBackend;
 pub use events::{ends_connection, map_event};
-pub use inbound::{InboundHook, commit_inbound};
+pub use inbound::{Inbound, InboundError, InboundHook, commit_inbound};
 pub use protocol::WhatsappProtocol;
 pub use proxy::{ProxyEndpoint, ProxyError};
 pub use transport::{BUFFER_BYTES, Dialer, Duplex, PROXY_UNREACHABLE, SessionTransport, TcpDialer};
