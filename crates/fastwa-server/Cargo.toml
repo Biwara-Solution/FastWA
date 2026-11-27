@@ -18,6 +18,7 @@ workspace = true
 [dependencies]
 fastwa-core = { path = "../fastwa-core" }
 fastwa-store = { path = "../fastwa-store" }
+fastwa-whatsapp = { path = "../fastwa-whatsapp" }
 axum.workspace = true
 serde.workspace = true
 serde_json.workspace = true

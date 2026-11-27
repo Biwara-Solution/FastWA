@@ -9,6 +9,7 @@ use axum::{Json, Router};
 use fastwa_core::domain::{SessionName, SessionStatus};
 use fastwa_core::port::{Redacted, SessionRecord, SessionStore};
 use fastwa_store::SessionNetwork;
+use fastwa_whatsapp::ProxyEndpoint;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
@@ -157,6 +158,9 @@ fn prepare(state: &AppState, config: ConfigIn) -> Result<Prepared, ApiError> {
             return Err(invalid("proxy.server is required"));
         }
         let text = serde_json::to_string(&proxy).map_err(|_| ApiError::Internal)?;
+        ProxyEndpoint::parse(&text).map_err(|_| {
+            invalid("proxy.server must be host:port, optionally behind socks5:// or http://")
+        })?;
         network.proxy = Some(Redacted::new(text));
     }
     Ok(Prepared {
@@ -213,6 +217,25 @@ async fn halt(state: &AppState, tasks: &mut Tasks, name: &SessionName) -> Result
     }
     state.sessions.stop(name).await?;
     Ok(was_live)
+}
+
+pub async fn resume(state: &AppState) {
+    let records = match state.store.list().await {
+        Ok(records) => records,
+        Err(error) => {
+            tracing::warn!(%error, "could not list sessions to resume");
+            return;
+        }
+    };
+    let mut tasks = state.running.lock().await;
+    for record in records
+        .iter()
+        .filter(|record| record.status == SessionStatus::Working)
+    {
+        if let Err(error) = launch(state, &mut tasks, &record.name).await {
+            tracing::warn!(%error, "session did not resume");
+        }
+    }
 }
 
 pub async fn stop_all(state: &AppState) {

@@ -600,6 +600,7 @@ dependencies = [
  "base64 0.22.1",
  "fastwa-core",
  "fastwa-store",
+ "fastwa-whatsapp",
  "getrandom 0.4.3",
  "png",
  "qrcode",

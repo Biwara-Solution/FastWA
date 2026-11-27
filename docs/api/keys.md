@@ -64,6 +64,8 @@ Response `200`:
 
 Sending the key to a worker that is already unsealed checks it against the store and answers `200` when it matches.
 
+A successful call starts every stored session whose status is `WORKING`, the same way a worker that boots with `FASTWA_MASTER_KEY` does. Sessions already running are left alone.
+
 | Status | When |
 | --- | --- |
 | `403` | The master key does not open this store. The store stays as it was. |

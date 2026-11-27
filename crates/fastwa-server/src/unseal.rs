@@ -8,6 +8,7 @@ use crate::auth::UNSEAL_PATH;
 use crate::config::master_key_from_hex;
 use crate::error::ApiError;
 use crate::json::ApiJson;
+use crate::sessions;
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -27,5 +28,6 @@ async fn unseal(
     let key = master_key_from_hex(&request.master_key)
         .ok_or_else(|| ApiError::Invalid("masterKey must be 64 hex characters".into()))?;
     state.store.unseal(key).await?;
+    sessions::resume(&state).await;
     Ok(Json(json!({"sealed": false})))
 }

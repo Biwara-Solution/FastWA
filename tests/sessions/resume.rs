@@ -1,0 +1,70 @@
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use fastwa_core::domain::{SessionName, SessionStatus};
+use fastwa_core::port::{SessionRecord, SessionStore};
+use fastwa_tests::fakes::Call;
+use fastwa_tests::rig::{MASTER_KEY_HEX, Rig, rig};
+use serde_json::json;
+
+fn name(text: &str) -> SessionName {
+    SessionName::try_from(text).unwrap()
+}
+
+async fn stored(rig: &Rig, session: &str, status: SessionStatus) {
+    rig.store
+        .put(&SessionRecord {
+            name: name(session),
+            status,
+            config: "{}".into(),
+        })
+        .await
+        .unwrap();
+}
+
+async fn started(rig: &Rig) -> Vec<SessionName> {
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    rig.protocol
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::Start(name) => Some(name),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn resume_starts_only_sessions_that_were_working() {
+    let rig = rig(false).await;
+    stored(&rig, "alpha", SessionStatus::Working).await;
+    stored(&rig, "beta", SessionStatus::Stopped).await;
+    stored(&rig, "gamma", SessionStatus::Failed).await;
+    fastwa_server::sessions::resume(&rig.state).await;
+    assert_eq!(started(&rig).await, [name("alpha")]);
+}
+
+#[tokio::test]
+async fn a_sealed_worker_resumes_its_sessions_after_unseal() {
+    let rig = rig(true).await;
+    stored(&rig, "alpha", SessionStatus::Working).await;
+    assert_eq!(started(&rig).await.len(), 0);
+    let (status, _) = rig
+        .post("/api/v2/unseal", &json!({"masterKey": MASTER_KEY_HEX}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(started(&rig).await, [name("alpha")]);
+}
+
+#[tokio::test]
+async fn a_proxy_server_with_an_unsupported_scheme_is_422() {
+    let rig = rig(false).await;
+    for server in ["https://proxy.internal:3128", "proxy.internal"] {
+        let request = json!({"name": "alpha", "config": {"proxy": {"server": server}}});
+        let (status, _) = rig.post("/api/sessions", &request).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{server}");
+    }
+    assert_eq!(rig.get("/api/sessions?all=true").await.1, json!([]));
+}

@@ -36,7 +36,7 @@ Every route that returns a session returns this shape.
 | --- | --- |
 | `metadata` | Text keys and text values, copied into every webhook. |
 | `webhooks` | At most one entry. `url` is required. `events` may hold `message`, `message.any`, `message.ack`, `message.edited`, `message.revoked`, `message.reaction`, `presence.update` and `session.status`. `hmac.key` signs the body. `retries.policy` is `linear`, `exponential` or `constant`. |
-| `proxy` | `server` is required. `username` and `password` are optional. |
+| `proxy` | `server` is required: `host:port`, optionally behind `socks5://`, `socks5h://` or `http://`. A bare `host:port` is an HTTP CONNECT proxy. `username` and `password` are optional. A session with a proxy never connects directly: if the proxy cannot be reached the session goes to `FAILED` with reason `proxy_unreachable` and retries through the proxy only. |
 
 The webhook `url` must match `FASTWA_WEBHOOK_ALLOW`; see [configuration.md](../configuration.md#webhook-allowlist).
 
@@ -58,7 +58,7 @@ Response `201`: the session object. With `start` true the status is `STARTING`.
 | --- | --- |
 | `409` | A session with this name exists. Nothing changes. |
 | `503` | The worker is at 80% of its memory limit or 85% of its disk, or it is draining. Place the session on another worker. See [GET /api/v2/server/load](server.md#get-apiv2serverload). |
-| `422` | `name` is missing or not valid, the webhook host is not allowed, there is more than one webhook, an event or retry policy is unknown, `proxy.server` is empty, or a field has the wrong type. |
+| `422` | `name` is missing or not valid, the webhook host is not allowed, there is more than one webhook, an event or retry policy is unknown, `proxy.server` is empty or is not `host:port` with a supported scheme, or a field has the wrong type. |
 
 ## GET /api/sessions
 

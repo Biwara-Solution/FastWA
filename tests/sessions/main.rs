@@ -5,4 +5,5 @@ mod lifecycle;
 mod names;
 mod protocol_contract;
 mod proxy;
+mod resume;
 mod routes;

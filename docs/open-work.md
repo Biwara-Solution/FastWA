@@ -106,9 +106,14 @@
 - `fastwa-server` presence: `PresenceBook` holds one entry per subscribed chat with no cap, and
   `lastSeen` is always `null` because `ProtocolEvent::Presence` carries no timestamp.
 
-- `fastwa-server` binary: `main` wires `Unwired`, a placeholder `Protocol` whose `start` refuses and
-  whose `stop` and `logout` succeed. Replace it with the `fastwa-whatsapp` adapter when that crate
-  lands, then delete `unwired.rs`. Until then a started session loops in `FAILED` with backoff.
+- `fastwa-server` resume: `sessions::resume` starts stored sessions whose status is `WORKING`, at boot
+  when the store is unsealed and after `POST /api/v2/unseal`. A graceful shutdown runs `Sessions::stop`,
+  which writes `STOPPED`, so only a crash or `kill -9` leaves `WORKING` rows to resume. Task 1.26 decides
+  whether shutdown should keep the status, and whether `STARTING` and `SCAN_QR_CODE` rows resume too.
+  Resume starts every session at once; the start limiter in `Sessions` is the only throttle.
+- `fastwa-server` proxy: the update route accepts a proxy change while the session runs and applies it
+  at the next start. A failed proxy lookup in the sealed store makes `Protocol::start` fail with
+  `could not read the session proxy`, so the session retries with backoff instead of connecting.
 - `fastwa-server` sessions: lifecycle routes share one lock, so a slow `Protocol::stop` or `logout`
   holds up every other lifecycle call. Make it one lock per session name if a drill shows it.
 - `fastwa-server` sessions: `PUT` reads the stored record and writes it back through
