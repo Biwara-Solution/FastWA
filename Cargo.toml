@@ -42,3 +42,4 @@ zeroize = "1"
 getrandom = "0.4"
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 subtle = "2"
+whatsapp-rust = { version = "=0.7.0", default-features = false, features = ["tokio-runtime", "tokio-transport", "ureq-client"] }

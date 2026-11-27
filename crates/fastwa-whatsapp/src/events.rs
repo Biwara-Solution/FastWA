@@ -1,0 +1,182 @@
+use fastwa_core::domain::{ChatId, MessageId};
+use fastwa_core::port::{AckLevel, PresenceState, ProtocolEvent, Redacted};
+use whatsapp_rust::Jid;
+use whatsapp_rust::prelude::{Event, InboundMessage, wa};
+use whatsapp_rust::proto_helpers::MessageExt;
+use whatsapp_rust::types::events::{ConnectFailure, ConnectFailureReason, TemporaryBan};
+use whatsapp_rust::types::presence::{ChatPresence, ChatPresenceMedia, ReceiptType};
+
+use crate::chat::chat_id;
+
+#[must_use]
+pub fn ends_connection(event: &ProtocolEvent) -> bool {
+    matches!(
+        event,
+        ProtocolEvent::Disconnected { .. } | ProtocolEvent::LoggedOut { .. }
+    )
+}
+
+fn direct_chat(jid: &Jid) -> Option<ChatId> {
+    chat_id(jid).filter(ChatId::is_direct)
+}
+
+fn disconnected(reason: &str) -> Vec<ProtocolEvent> {
+    vec![ProtocolEvent::Disconnected {
+        reason: reason.to_owned(),
+    }]
+}
+
+fn logged_out(reason: String) -> Vec<ProtocolEvent> {
+    vec![ProtocolEvent::LoggedOut { reason }]
+}
+
+fn temporary_ban(ban: &TemporaryBan) -> Vec<ProtocolEvent> {
+    logged_out(format!(
+        "temporarily banned for {} seconds, code {}",
+        ban.expire.num_seconds(),
+        ban.code.code()
+    ))
+}
+
+fn connect_failure(failure: &ConnectFailure) -> Vec<ProtocolEvent> {
+    let code = failure.reason.code();
+    match failure.reason {
+        ConnectFailureReason::TempBanned => logged_out(format!("banned, code {code}")),
+        ConnectFailureReason::AccountLocked => logged_out(format!("account locked, code {code}")),
+        reason if reason.is_logged_out() => logged_out(format!("logged out, code {code}")),
+        ConnectFailureReason::ClientOutdated => disconnected("client version outdated"),
+        _ => disconnected(&format!("connection refused, code {code}")),
+    }
+}
+
+fn message_event(inbound: &InboundMessage) -> Option<ProtocolEvent> {
+    let info = &inbound.info;
+    let chat = direct_chat(&info.source.chat)?;
+    let base = inbound.message.get_base_message();
+    let target = |key: &wa::MessageKey| key.id.clone().and_then(|id| MessageId::try_from(id).ok());
+    if let Some(protocol) = base.protocol_message.as_option() {
+        let id = protocol.key.as_option().and_then(target)?;
+        return match protocol.r#type {
+            Some(wa::message::protocol_message::Type::Revoke) => {
+                Some(ProtocolEvent::Revoked { id, chat })
+            }
+            Some(wa::message::protocol_message::Type::MessageEdit) => {
+                let edited = protocol.edited_message.as_option()?;
+                let text = edited.text_content()?.to_owned();
+                Some(ProtocolEvent::Edited {
+                    id,
+                    chat,
+                    text: Redacted::new(text),
+                })
+            }
+            _ => None,
+        };
+    }
+    if let Some(reaction) = base.reaction_message.as_option() {
+        let id = reaction.key.as_option().and_then(target)?;
+        return Some(ProtocolEvent::Reaction {
+            id,
+            chat,
+            emoji: reaction.text.clone().unwrap_or_default(),
+        });
+    }
+    Some(ProtocolEvent::Message {
+        id: MessageId::try_from(info.id.clone()).ok()?,
+        chat,
+        from_me: info.source.is_from_me,
+        timestamp_secs: u64::try_from(info.timestamp.timestamp()).unwrap_or_default(),
+        text: base
+            .text_content()
+            .or_else(|| base.get_caption())
+            .map(|text| Redacted::new(text.to_owned())),
+    })
+}
+
+fn ack_level(kind: &ReceiptType) -> Option<AckLevel> {
+    match kind {
+        ReceiptType::Sent | ReceiptType::Sender => Some(AckLevel::Server),
+        ReceiptType::Delivered => Some(AckLevel::Device),
+        ReceiptType::Read | ReceiptType::ReadSelf => Some(AckLevel::Read),
+        ReceiptType::Played | ReceiptType::PlayedSelf => Some(AckLevel::Played),
+        _ => None,
+    }
+}
+
+fn presence(chat: &Jid, state: PresenceState) -> Vec<ProtocolEvent> {
+    direct_chat(chat)
+        .map(|chat| ProtocolEvent::Presence { chat, state })
+        .into_iter()
+        .collect()
+}
+
+fn receipt_events(receipt: &whatsapp_rust::types::events::Receipt) -> Vec<ProtocolEvent> {
+    let (Some(chat), Some(level)) = (
+        direct_chat(&receipt.source.chat),
+        ack_level(&receipt.r#type),
+    ) else {
+        return Vec::new();
+    };
+    receipt
+        .message_ids
+        .iter()
+        .filter_map(|id| MessageId::try_from(id.as_str()).ok())
+        .map(|id| ProtocolEvent::Ack {
+            id,
+            chat: chat.clone(),
+            level,
+        })
+        .collect()
+}
+
+fn server_ack_events(ack: &whatsapp_rust::types::events::ServerAck) -> Vec<ProtocolEvent> {
+    let (Some(from), None, Some("message")) = (&ack.from, &ack.error, ack.class.as_deref()) else {
+        return Vec::new();
+    };
+    match (direct_chat(from), MessageId::try_from(ack.id.as_str())) {
+        (Some(chat), Ok(id)) => vec![ProtocolEvent::Ack {
+            id,
+            chat,
+            level: AckLevel::Server,
+        }],
+        _ => Vec::new(),
+    }
+}
+
+#[must_use]
+pub fn map_event(event: &Event) -> Vec<ProtocolEvent> {
+    match event {
+        Event::Connected(_) => vec![ProtocolEvent::Connected],
+        Event::Disconnected(gone) => disconnected(&gone.reason.to_string()),
+        Event::LoggedOut(out) => logged_out(format!("logged out, code {}", out.reason.code())),
+        Event::TemporaryBan(ban) => temporary_ban(ban),
+        Event::ConnectFailure(failure) => connect_failure(failure),
+        Event::StreamReplaced(_) => disconnected("stream replaced by another login"),
+        Event::ClientOutdated(_) => disconnected("client version outdated"),
+        Event::PairError(_) => disconnected("pairing failed"),
+        Event::PairingQrCodesExhausted(_) => disconnected("qr codes exhausted"),
+        Event::PairingQrCode(qr) => vec![ProtocolEvent::Qr(Redacted::new(qr.code.clone()))],
+        Event::PairingCode(pair) => {
+            vec![ProtocolEvent::PairCode(Redacted::new(pair.code.clone()))]
+        }
+        Event::Messages(batch) => batch.iter().filter_map(message_event).collect(),
+        Event::Receipt(receipt) => receipt_events(receipt),
+        Event::ServerAck(ack) => server_ack_events(ack),
+        Event::Presence(update) => presence(
+            &update.from,
+            if update.unavailable {
+                PresenceState::Offline
+            } else {
+                PresenceState::Online
+            },
+        ),
+        Event::ChatPresence(update) => presence(
+            &update.source.chat,
+            match (update.state, update.media) {
+                (ChatPresence::Paused, _) => PresenceState::Paused,
+                (ChatPresence::Composing, ChatPresenceMedia::Audio) => PresenceState::Recording,
+                (ChatPresence::Composing, _) => PresenceState::Typing,
+            },
+        ),
+        _ => Vec::new(),
+    }
+}

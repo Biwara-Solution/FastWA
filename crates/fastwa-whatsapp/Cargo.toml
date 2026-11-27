@@ -7,3 +7,9 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+fastwa-core = { path = "../fastwa-core" }
+whatsapp-rust.workspace = true
+async-trait.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
