@@ -628,19 +628,3 @@ impl Clock for FakeClock {
         let _ = ticks.wait_for(|now| *now >= deadline).await;
     }
 }
-
-#[derive(Default)]
-pub struct WebhookSink {
-    bodies: Mutex<Vec<String>>,
-}
-
-impl WebhookSink {
-    pub fn record(&self, body: &str) {
-        locked(&self.bodies).push(body.to_owned());
-    }
-
-    #[must_use]
-    pub fn bodies(&self) -> Vec<String> {
-        locked(&self.bodies).clone()
-    }
-}

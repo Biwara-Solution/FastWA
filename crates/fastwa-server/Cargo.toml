@@ -26,6 +26,8 @@ async-trait.workspace = true
 qrcode.workspace = true
 png.workspace = true
 base64.workspace = true
+ureq.workspace = true
+getrandom.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

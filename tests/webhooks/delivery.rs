@@ -1,0 +1,316 @@
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
+use fastwa_core::port::{Clock, Outbox, OutboxEvent, Redacted, SessionRecord, SessionStore};
+use fastwa_core::sessions::Jitter;
+use fastwa_core::webhooks::sign;
+use fastwa_server::webhooks::WebhookSender;
+use fastwa_store::{MasterKey, SessionNetwork, Store};
+use fastwa_tests::fakes::FakeClock;
+use fastwa_tests::sink::{Recorded, WebhookServer};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::task::JoinHandle;
+
+const START: u64 = 1_790_000_000_000;
+const KEY: &str = "a-per-link-webhook-secret";
+
+struct NoJitter;
+
+impl Jitter for NoJitter {
+    fn fraction(&self) -> f64 {
+        0.0
+    }
+}
+
+struct Rig {
+    dir: TempDir,
+    store: Arc<Store>,
+    clock: Arc<FakeClock>,
+    server: WebhookServer,
+    sender: Arc<WebhookSender>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn name(text: &str) -> SessionName {
+    SessionName::try_from(text).unwrap()
+}
+
+fn chat(number: u32) -> ChatId {
+    ChatId::try_from(format!("6280000{number:05}@c.us")).unwrap()
+}
+
+fn event(session: &str, chat_number: u32, key: &str) -> OutboxEvent {
+    OutboxEvent {
+        session: name(session),
+        chat: Some(chat(chat_number)),
+        event: "message".to_owned(),
+        key: key.to_owned(),
+        body: Redacted::new(
+            json!({"id": key, "timestamp": START, "event": "message", "session": session})
+                .to_string(),
+        ),
+    }
+}
+
+async fn register(rig: &Rig, session: &str, events: &[&str]) {
+    let config = json!({
+        "metadata": {"link.id": "abc"},
+        "webhooks": [{"url": rig.server.url(), "events": events}],
+    });
+    rig.store
+        .put(&SessionRecord {
+            name: name(session),
+            status: SessionStatus::Working,
+            config: config.to_string(),
+        })
+        .await
+        .unwrap();
+    rig.store
+        .set_session_network(
+            &name(session),
+            &SessionNetwork {
+                webhook_url: Some(rig.server.url()),
+                webhook_hmac_key: Some(Redacted::new(KEY.to_owned())),
+                ..SessionNetwork::default()
+            },
+        )
+        .await
+        .unwrap();
+}
+
+async fn rig() -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
+    store.unseal(MasterKey::from_bytes([5; 32])).await.unwrap();
+    let clock = Arc::new(FakeClock::new(START));
+    let sender = Arc::new(WebhookSender::new(
+        store.clone(),
+        clock.clone(),
+        Arc::new(NoJitter),
+    ));
+    let task = tokio::spawn(Arc::clone(&sender).run());
+    Rig {
+        dir,
+        store,
+        clock,
+        server: WebhookServer::start().await,
+        sender,
+        task,
+    }
+}
+
+async fn queue(rig: &Rig, events: Vec<OutboxEvent>) {
+    let session = events[0].session.clone();
+    rig.store
+        .commit(&session, Vec::new(), events, rig.clock.now_millis())
+        .await
+        .unwrap();
+    rig.sender.wake();
+}
+
+async fn requests_reach(rig: &Rig, count: usize) -> Vec<Recorded> {
+    for _ in 0..200 {
+        let seen = rig.server.requests();
+        if seen.len() >= count {
+            return seen;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!(
+        "only {} of {count} requests arrived",
+        rig.server.requests().len()
+    );
+}
+
+async fn nothing_more_than(rig: &Rig, count: usize) {
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(rig.server.requests().len(), count);
+}
+
+fn ids(requests: &[Recorded]) -> Vec<String> {
+    requests
+        .iter()
+        .map(|request| {
+            let body: Value = serde_json::from_str(&request.body).unwrap();
+            body["id"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+fn count_rows(dir: &Path, table: &str) -> i64 {
+    Connection::open(dir.join("fastwa.db"))
+        .unwrap()
+        .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+}
+
+#[tokio::test]
+async fn one_chat_is_delivered_in_order_and_waits_for_a_failed_event() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    rig.server.answer_next(&[503]);
+    queue(
+        &rig,
+        vec![
+            event("alpha", 1, "evt_1"),
+            event("alpha", 1, "evt_2"),
+            event("alpha", 1, "evt_3"),
+        ],
+    )
+    .await;
+
+    requests_reach(&rig, 1).await;
+    nothing_more_than(&rig, 1).await;
+    rig.clock.advance(Duration::from_secs(1));
+
+    let seen = requests_reach(&rig, 4).await;
+    assert_eq!(ids(&seen), ["evt_1", "evt_1", "evt_2", "evt_3"]);
+}
+
+#[tokio::test]
+async fn failures_retry_at_the_documented_schedule() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    rig.server.answer_next(&[500, 429, 502, 504, 500, 500]);
+    queue(&rig, vec![event("alpha", 1, "evt_1")]).await;
+    requests_reach(&rig, 1).await;
+
+    let schedule = [1, 5, 30, 120, 300, 300];
+    for (index, seconds) in schedule.iter().enumerate() {
+        rig.clock.advance(Duration::from_secs(seconds - 1));
+        nothing_more_than(&rig, index + 1).await;
+        rig.clock.advance(Duration::from_secs(1));
+        requests_reach(&rig, index + 2).await;
+    }
+
+    assert_eq!(rig.server.requests().len(), 7);
+}
+
+#[tokio::test]
+async fn every_attempt_is_stamped_and_signed_again() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    rig.server.answer_next(&[500]);
+    queue(&rig, vec![event("alpha", 1, "evt_1")]).await;
+    requests_reach(&rig, 1).await;
+    rig.clock.advance(Duration::from_secs(1));
+
+    let seen = requests_reach(&rig, 2).await;
+
+    for request in &seen {
+        let body: Value = serde_json::from_str(&request.body).unwrap();
+        assert_eq!(
+            request.headers["x-webhook-hmac"],
+            sign(KEY, request.body.as_bytes())
+        );
+        assert_eq!(request.headers["x-webhook-hmac-algorithm"], "sha512");
+        assert_eq!(
+            request.headers["x-webhook-timestamp"],
+            body["sentAt"].to_string()
+        );
+        assert_eq!(body["metadata"]["link.id"], "abc");
+        assert_eq!(body["timestamp"], START);
+    }
+    let sent_at: Vec<u64> = seen
+        .iter()
+        .map(|request| {
+            serde_json::from_str::<Value>(&request.body).unwrap()["sentAt"]
+                .as_u64()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(sent_at, [START, START + 1_000]);
+    assert_ne!(
+        seen[0].headers["x-webhook-request-id"],
+        seen[1].headers["x-webhook-request-id"]
+    );
+    assert_ne!(
+        seen[0].headers["x-webhook-hmac"],
+        seen[1].headers["x-webhook-hmac"]
+    );
+}
+
+#[tokio::test]
+async fn a_client_error_dead_letters_at_once() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    rig.server.answer_next(&[400]);
+    queue(
+        &rig,
+        vec![event("alpha", 1, "evt_bad"), event("alpha", 1, "evt_next")],
+    )
+    .await;
+
+    let seen = requests_reach(&rig, 2).await;
+
+    assert_eq!(ids(&seen), ["evt_bad", "evt_next"]);
+    nothing_more_than(&rig, 2).await;
+    assert_eq!(count_rows(rig.dir.path(), "dead_letters"), 1);
+    rig.clock.advance(Duration::from_hours(1));
+    nothing_more_than(&rig, 2).await;
+}
+
+#[tokio::test]
+async fn an_event_older_than_a_day_dead_letters_without_another_attempt() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    rig.server.answer_next(&[500]);
+    queue(&rig, vec![event("alpha", 1, "evt_old")]).await;
+    requests_reach(&rig, 1).await;
+
+    rig.clock.advance(Duration::from_hours(25));
+
+    nothing_more_than(&rig, 1).await;
+    assert_eq!(count_rows(rig.dir.path(), "dead_letters"), 1);
+}
+
+#[tokio::test]
+async fn a_flooded_session_does_not_starve_another() {
+    let rig = rig().await;
+    register(&rig, "flood", &[]).await;
+    register(&rig, "quiet", &[]).await;
+    let flood: Vec<OutboxEvent> = (1..=40)
+        .map(|number| event("flood", number, &format!("evt_flood{number}")))
+        .collect();
+    queue(&rig, flood).await;
+    queue(&rig, vec![event("quiet", 1, "evt_quiet")]).await;
+
+    let seen = requests_reach(&rig, 11).await;
+
+    nothing_more_than(&rig, 11).await;
+    let delivered = ids(&seen);
+    assert!(delivered.contains(&"evt_quiet".to_owned()));
+    assert_eq!(
+        delivered
+            .iter()
+            .filter(|id| id.starts_with("evt_flood"))
+            .count(),
+        10
+    );
+
+    rig.clock.advance(Duration::from_secs(1));
+    requests_reach(&rig, 21).await;
+}
+
+#[tokio::test]
+async fn events_the_session_did_not_subscribe_to_are_dropped_not_sent() {
+    let rig = rig().await;
+    register(&rig, "alpha", &["message.ack"]).await;
+    queue(&rig, vec![event("alpha", 1, "evt_1")]).await;
+
+    nothing_more_than(&rig, 0).await;
+
+    assert_eq!(rig.store.due(u64::MAX, 10).await.unwrap().len(), 0);
+}

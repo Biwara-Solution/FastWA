@@ -579,6 +579,7 @@ name = "fastwa-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "hmac",
  "serde",
  "serde_json",
  "sha2",
@@ -599,6 +600,7 @@ dependencies = [
  "base64 0.22.1",
  "fastwa-core",
  "fastwa-store",
+ "getrandom 0.4.3",
  "png",
  "qrcode",
  "serde",
@@ -607,6 +609,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "ureq",
 ]
 
 [[package]]

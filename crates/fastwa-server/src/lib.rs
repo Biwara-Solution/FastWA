@@ -15,6 +15,7 @@ pub mod shell;
 pub mod state;
 pub mod unseal;
 pub mod unwired;
+pub mod webhooks;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;

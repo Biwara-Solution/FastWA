@@ -1,8 +1,5 @@
 # Open work
 
-- `tests/support/fakes.rs`: `WebhookSink` records bodies in memory and does not serve HTTP. Task 1.16
-  replaces it with an in-process HTTP server that also records headers and can answer with a chosen
-  status.
 - `fastwa-store` keys: Argon2 parameters are the crate defaults and are not stored per key. Raising
   them needs a `params` column and a rehash on the next successful verify.
 - `fastwa-store` keys: `verify_api_key` runs Argon2 on every call. The server caches verified keys for
@@ -73,8 +70,8 @@
   sweeps expired ones through `delete_expired_pending_inbound`, which this backend leaves at the default
   `Ok(0)`, so a row whose message is never redelivered stays. Group metadata is not persisted either;
   the library falls back to its own cache and a fetch.
-- `fastwa-store` outbox: `Outbox::compact` is not called by anything until task 1.16 starts the sender.
-  The 1 GB cap counts each row's sealed body plus 256 bytes. Rows still waiting for delivery are never
+- `fastwa-store` outbox: the sender calls `Outbox::compact` once a minute. The 1 GB cap counts each
+  row's sealed body plus 256 bytes. Rows still waiting for delivery are never
   compacted, so a Wavely outage longer than the cap fills the disk, and the disk high-water marks of
   task 1.22 are the only limit.
 - `fastwa-whatsapp` backend: `store_sent_message` has no row cap. The library's in-memory backend caps
@@ -102,3 +99,13 @@
 - `fastwa-server` sessions: `GET /api/sessions/{name}/capping` always reports `NONE` and no quota,
   and the session object has no `me` until pairing lands. A deleted session keeps its entry in the
   in-memory state map until restart.
+- `fastwa-server` webhooks: a delivery waits for the whole HTTP call on a blocking thread, one per
+  request in flight, so the 32-request cap is also a cap of 32 blocked threads. A timeout is 10 seconds
+  for the whole request. `config.webhooks[0].retries` is accepted and stored but ignored: every session
+  follows the fixed schedule in `docs/api/webhooks.md`.
+- `fastwa-server` webhooks: the sender polls the outbox every 200 ms when idle, and acts on a row's
+  session settings as they are at delivery time. A session deleted while events wait drops them as
+  delivered. Dead letters have no listing or replay until the v2 routes of the dead-letter task; they
+  keep the sealed body, so `fastwa_webhook_dead_total` and `/readyz` are not wired yet either.
+- `fastwa-server` webhooks: the outbox is read through the store's single read connection, so a large
+  `due` list contends with API reads. The list is capped at 32 rows per session.
