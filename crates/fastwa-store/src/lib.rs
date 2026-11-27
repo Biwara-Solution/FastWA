@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 pub use crypto::MasterKey;
 pub use db::SCHEMA_VERSION;
 pub use error::Error;
-pub use keys::ApiKeyInfo;
+pub use keys::{ADMIN_SCOPE, ApiKeyInfo};
 pub use sessions::SessionNetwork;
 
 pub const SIGNAL_CACHE_BYTES: usize = 64 * 1024 * 1024;

@@ -6,16 +6,20 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `WAHA_API_KEY` | none, required | The worker's admin API key. `WHATSAPP_API_KEY` is read when this is empty. |
+| `WAHA_API_KEY` | none, required | The worker's admin API key. `WHATSAPP_API_KEY` is read when this is empty. It is hashed into the store at every start, so changing it rotates the key. |
 | `WAHA_WORKER_ID` | empty | Reported as `worker.id` by `GET /api/server/version`. |
 | `FASTWA_BIND` | `0.0.0.0:3000` | Address and port to listen on. |
 | `FASTWA_DATA_DIR` | `/data` | Directory that holds `fastwa.db`. The only writable path in the container. |
 | `FASTWA_MASTER_KEY` | empty | 64 hex characters. When set, the store unseals at start. When empty, the worker starts sealed and `/readyz` answers `503` until the key arrives. |
+| `FASTWA_MAX_BODY_BYTES` | `1048576` | Largest JSON request body. A bigger body gets `413`. |
+| `FASTWA_RATE_LIMIT_PER_SECOND` | `100` | Requests per second each API key may sustain. |
+| `FASTWA_RATE_LIMIT_BURST` | `200` | Requests a key may make at once before the limit bites. |
+| `FASTWA_CONCURRENT_STARTS` | `8` | WhatsApp handshakes allowed at the same time. |
 | `FASTWA_LOG_LEVEL` | `info` | One of `error`, `warn`, `info`, `debug`, `trace`. |
 
 ## Ignored Wavely variables
 
-Wavely also sets `WAHA_API_KEY_EXCLUDE_PATH`, `WAHA_DASHBOARD_ENABLED`, `WHATSAPP_SWAGGER_ENABLED`, `WAHA_LOG_FORMAT`, `WHATSAPP_DEFAULT_ENGINE` and `TZ`. FastWA has no dashboard or Swagger and always logs JSON, so it ignores them. `WAHA_BASE_URL`, `WAHA_PUBLIC_URL` and `WHATSAPP_FILES_LIFETIME` are read when media arrives.
+Wavely also sets `WAHA_API_KEY_EXCLUDE_PATH`, `WAHA_DASHBOARD_ENABLED`, `WHATSAPP_SWAGGER_ENABLED`, `WAHA_LOG_FORMAT`, `WHATSAPP_DEFAULT_ENGINE` and `TZ`. FastWA has no dashboard or Swagger, always logs JSON and always leaves only `/ping`, `/healthz` and `/readyz` open, so it ignores them. `WAHA_BASE_URL`, `WAHA_PUBLIC_URL` and `WHATSAPP_FILES_LIFETIME` are read when media arrives.
 
 ## Logs
 

@@ -10,6 +10,8 @@ use tokio::task::spawn_blocking;
 use crate::crypto::random;
 use crate::{Error, Store};
 
+pub const ADMIN_SCOPE: &str = "*";
+const ADMIN_ID: &str = "admin";
 const TOKEN_PREFIX: &str = "fwk_";
 const ID_BYTES: usize = 8;
 const SECRET_BYTES: usize = 32;
@@ -99,10 +101,25 @@ impl Store {
         Ok((info, token))
     }
 
+    pub async fn bootstrap_admin_key(&self, key: &Redacted) -> Result<(), Error> {
+        let salt = random::<SALT_BYTES>()?;
+        let hash = hash_off_thread(key.expose().to_owned(), salt.to_vec()).await?;
+        let scopes_json = serde_json::to_string(&[ADMIN_SCOPE])?;
+        self.write(move |conn| {
+            conn.execute(
+                "INSERT INTO api_keys (id, salt, hash, scopes, sessions) \
+                 VALUES (?1, ?2, ?3, ?4, '[]') \
+                 ON CONFLICT(id) DO UPDATE SET salt = excluded.salt, hash = excluded.hash, \
+                 scopes = excluded.scopes, sessions = excluded.sessions",
+                (ADMIN_ID, salt.as_slice(), hash.as_slice(), scopes_json),
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn verify_api_key(&self, token: &str) -> Result<Option<ApiKeyInfo>, Error> {
-        let Some((id, secret)) = split_token(token) else {
-            return Ok(None);
-        };
+        let (id, secret) = split_token(token).unwrap_or((ADMIN_ID, token));
         let row: Option<KeyColumns> = self
             .reader()
             .query_row(

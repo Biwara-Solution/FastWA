@@ -1,16 +1,33 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::missing_errors_doc)]
 
+pub mod auth;
 pub mod config;
+pub mod error;
+pub mod json;
 pub mod logging;
 pub mod serve;
 pub mod shell;
 pub mod state;
+pub mod unseal;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::middleware::from_fn_with_state;
 
+pub use error::ApiError;
 pub use state::AppState;
 
+async fn unknown_route() -> ApiError {
+    ApiError::NotFound
+}
+
 pub fn router(state: AppState) -> Router {
-    shell::routes().with_state(state)
+    Router::new()
+        .merge(shell::routes())
+        .merge(unseal::routes())
+        .fallback(unknown_route)
+        .layer(from_fn_with_state(state.clone(), auth::require_key))
+        .layer(DefaultBodyLimit::max(state.config.max_body_bytes))
+        .with_state(state)
 }

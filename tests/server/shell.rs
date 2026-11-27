@@ -185,7 +185,7 @@ async fn started(
 ) {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(fastwa_store::Store::open(&dir.path().join("fastwa.db")).unwrap());
-    let app = router(AppState::new(config(&[]), store));
+    let app = router(AppState::new(config(&[]), store).await.unwrap());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel();

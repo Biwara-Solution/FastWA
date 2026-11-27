@@ -60,4 +60,4 @@ Response `200`:
 
 `features` lists what this build serves beyond the WAHA subset. Wavely reads it to choose between routes, for example `media.stream` for streamed uploads. `worker.id` is `WAHA_WORKER_ID` or `null`.
 
-Errors: none.
+Needs `X-Api-Key`. Errors: the ones every keyed route can return, listed in [keys.md](keys.md#errors-on-any-route).

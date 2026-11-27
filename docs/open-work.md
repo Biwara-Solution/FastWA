@@ -5,8 +5,13 @@
   status.
 - `fastwa-store` keys: Argon2 parameters are the crate defaults and are not stored per key. Raising
   them needs a `params` column and a rehash on the next successful verify.
-- `fastwa-store` keys: `verify_api_key` runs Argon2 on every call. Task 1.11 must cache verified keys
-  for a short time so a request does not cost a hash.
+- `fastwa-store` keys: `verify_api_key` runs Argon2 on every call. The server caches verified keys for
+  30 seconds, but a request with an unknown key still costs a hash and no limit applies to failed
+  attempts. Add a per-peer limit on failures if a worker is ever reachable from outside the overlay.
+- `fastwa-server` auth: the 30-second cache holds the verified key text in memory, a revoked key stays
+  valid for that long, and keys with scopes get `403` until task 2.10 adds scope checks per route.
+- `fastwa-server` unseal: the master key arrives in a request buffer and a `String` that are not
+  zeroized when freed.
 - `fastwa-store` reads: one read connection behind a mutex, used from async code. Replace it with a
   small pool or `spawn_blocking` if read concurrency shows up in the soak test.
 - `fastwa-store` keys: an empty session list on a key is stored as given. Task 2.10 decides whether

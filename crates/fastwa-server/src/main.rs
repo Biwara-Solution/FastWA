@@ -54,7 +54,7 @@ async fn run(config: Config) -> Result<(), StartError> {
         .await
         .map_err(StartError::Listener)?;
     tracing::info!("fastwa listening");
-    let state = AppState::new(config, store);
+    let state = AppState::new(config, store).await?;
     serve(
         listener,
         router(state),

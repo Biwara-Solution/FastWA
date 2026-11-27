@@ -1,0 +1,31 @@
+use axum::extract::State;
+use axum::routing::post;
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::auth::UNSEAL_PATH;
+use crate::config::master_key_from_hex;
+use crate::error::ApiError;
+use crate::json::ApiJson;
+use crate::state::AppState;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct UnsealRequest {
+    master_key: String,
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new().route(UNSEAL_PATH, post(unseal))
+}
+
+async fn unseal(
+    State(state): State<AppState>,
+    ApiJson(request): ApiJson<UnsealRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let key = master_key_from_hex(&request.master_key)
+        .ok_or_else(|| ApiError::Invalid("masterKey must be 64 hex characters".into()))?;
+    state.store.unseal(key).await?;
+    Ok(Json(json!({"sealed": false})))
+}

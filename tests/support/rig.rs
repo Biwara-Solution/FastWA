@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use fastwa_server::config::Config;
 use fastwa_server::{AppState, router};
 use fastwa_store::{MasterKey, Store};
@@ -14,7 +14,6 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 
 pub const MASTER_KEY_HEX: &str = "0101010101010101010101010101010101010101010101010101010101010101";
-
 pub const ADMIN_KEY: &str = "5f1c0ab7d9e24c6e8b3a41f7c2d09e86a1b4c7d3e5f60812934a5b6c7d8e9f01";
 
 pub fn config(overrides: &[(&str, &str)]) -> Config {
@@ -30,6 +29,12 @@ pub fn config(overrides: &[(&str, &str)]) -> Config {
     Config::from_lookup(|name| env.get(name).cloned()).unwrap()
 }
 
+pub struct Reply {
+    pub status: StatusCode,
+    pub headers: HeaderMap,
+    pub body: Value,
+}
+
 pub struct Rig {
     pub dir: TempDir,
     pub store: Arc<Store>,
@@ -37,12 +42,18 @@ pub struct Rig {
 }
 
 pub async fn rig(sealed: bool) -> Rig {
+    rig_with(sealed, &[]).await
+}
+
+pub async fn rig_with(sealed: bool, overrides: &[(&str, &str)]) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
     if !sealed {
         store.unseal(MasterKey::from_bytes([1; 32])).await.unwrap();
     }
-    let state = AppState::new(config(&[]), store.clone());
+    let state = AppState::new(config(overrides), store.clone())
+        .await
+        .unwrap();
     Rig {
         dir,
         store,
@@ -51,16 +62,50 @@ pub async fn rig(sealed: bool) -> Rig {
 }
 
 impl Rig {
-    pub async fn get(&self, path: &str) -> (StatusCode, Value) {
-        let request = Request::get(path).body(Body::empty()).unwrap();
+    pub async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        key: Option<&str>,
+        body: Vec<u8>,
+    ) -> Reply {
+        let mut builder = Request::builder().method(method).uri(path);
+        if let Some(key) = key {
+            builder = builder.header("X-Api-Key", key);
+        }
+        if !body.is_empty() {
+            builder = builder.header("Content-Type", "application/json");
+        }
+        let request = builder.body(Body::from(body)).unwrap();
         let response = self.router.clone().oneshot(request).await.unwrap();
         let status = response.status();
+        let headers = response.headers().clone();
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
-        (
+        Reply {
             status,
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        )
+            headers,
+            body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        }
+    }
+
+    pub async fn get(&self, path: &str) -> (StatusCode, Value) {
+        let reply = self
+            .send(Method::GET, path, Some(ADMIN_KEY), Vec::new())
+            .await;
+        (reply.status, reply.body)
+    }
+
+    pub async fn post_json(&self, path: &str, body: &Value) -> (StatusCode, Value) {
+        let reply = self
+            .send(
+                Method::POST,
+                path,
+                Some(ADMIN_KEY),
+                serde_json::to_vec(body).unwrap(),
+            )
+            .await;
+        (reply.status, reply.body)
     }
 }

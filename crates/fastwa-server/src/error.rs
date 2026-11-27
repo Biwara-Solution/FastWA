@@ -1,0 +1,107 @@
+use std::time::Duration;
+
+use axum::Json;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use fastwa_core::port::{ProtocolError, StoreError};
+use fastwa_core::sessions::SessionError;
+use serde_json::json;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ApiError {
+    #[error("Unauthorized")]
+    Unauthorized,
+    #[error("this key may not use this route")]
+    Forbidden,
+    #[error("the master key does not open this store")]
+    WrongMasterKey,
+    #[error("the store is sealed; send the master key to POST /api/v2/unseal")]
+    Sealed,
+    #[error("too many requests; retry after {} seconds", .0.as_secs())]
+    RateLimited(Duration),
+    #[error("{0}")]
+    BadRequest(String),
+    #[error("the request body is larger than the configured cap")]
+    PayloadTooLarge,
+    #[error("{0}")]
+    Invalid(String),
+    #[error("not found")]
+    NotFound,
+    #[error("{0}")]
+    Conflict(String),
+    #[error("protocol failed: {0}")]
+    Protocol(#[from] ProtocolError),
+    #[error("internal error")]
+    Internal,
+}
+
+impl ApiError {
+    #[must_use]
+    pub fn status(&self) -> StatusCode {
+        match self {
+            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Forbidden | Self::WrongMasterKey => StatusCode::FORBIDDEN,
+            Self::Sealed => StatusCode::SERVICE_UNAVAILABLE,
+            Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
+            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Protocol(_) => StatusCode::BAD_GATEWAY,
+            Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    fn internal(error: &dyn std::fmt::Display) -> Self {
+        tracing::error!(%error, "request failed");
+        Self::Internal
+    }
+}
+
+impl From<StoreError> for ApiError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Sealed => Self::Sealed,
+            StoreError::Failed(_) => Self::internal(&error),
+        }
+    }
+}
+
+impl From<fastwa_store::Error> for ApiError {
+    fn from(error: fastwa_store::Error) -> Self {
+        match error {
+            fastwa_store::Error::Sealed => Self::Sealed,
+            fastwa_store::Error::WrongMasterKey => Self::WrongMasterKey,
+            fastwa_store::Error::NoSuchSession => Self::NotFound,
+            other => Self::internal(&other),
+        }
+    }
+}
+
+impl From<SessionError> for ApiError {
+    fn from(error: SessionError) -> Self {
+        match error {
+            SessionError::Store(error) => error.into(),
+            SessionError::Protocol(error) => error.into(),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        let body = json!({
+            "statusCode": status.as_u16(),
+            "message": self.to_string(),
+            "error": status.canonical_reason().unwrap_or("Error"),
+        });
+        let mut response = (status, Json(body)).into_response();
+        if let Self::RateLimited(wait) = self
+            && let Ok(seconds) = HeaderValue::from_str(&wait.as_secs().max(1).to_string())
+        {
+            response.headers_mut().insert(header::RETRY_AFTER, seconds);
+        }
+        response
+    }
+}
