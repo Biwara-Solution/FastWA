@@ -27,14 +27,17 @@ async fn main() -> Result<()> {
         bail!("{store_file} holds no paired session, copy a paired store file first");
     }
     println!("restored session found in the store file, no pairing needed");
-    let outcome = listen(store, window, None).await?;
+    let outcome = listen(store, window, Some("fastwa spike s6 restored session")).await?;
     verdict(
         "s6",
         !outcome.logged_out && outcome.received >= expected,
         &format!(
-            "restored {store_file}: logged out={}, decrypted={} (need {expected}), undecryptable={}",
-            outcome.logged_out, outcome.received, outcome.undecryptable
+            "restored {store_file}: logged out={}, decrypted={} (need {expected}), undecryptable={}, probe sent={:?}",
+            outcome.logged_out, outcome.received, outcome.undecryptable, outcome.probe_sent
         ),
+    );
+    println!(
+        "PHONE CHECK s6: the text 'fastwa spike s6 restored session' must show once in your own chat; a rolled-back sender chain can make the phone drop it as a duplicate. Record the result in docs/spikes.md."
     );
     Ok(())
 }
