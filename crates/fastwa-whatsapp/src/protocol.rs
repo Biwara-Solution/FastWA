@@ -6,8 +6,8 @@ use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::media::SpoolFiles;
 use fastwa_core::port::{
-    Me, OutboundMedia, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionProxies,
-    SignalState,
+    Me, MediaDownloader, MediaRef, OutboundMedia, Protocol, ProtocolError, ProtocolEvent, Redacted,
+    SessionProxies, SignalState, Spool, SpoolId,
 };
 use tokio::sync::mpsc;
 use whatsapp_rust::http::UreqHttpClient;
@@ -22,7 +22,7 @@ use crate::backend::SessionBackend;
 use crate::chat::{chat_id, jid};
 use crate::events::{ends_connection, identity, map_event};
 use crate::inbound::{Inbound, InboundHook};
-use crate::media::{SpoolSource, media_type, message_for, stage_encrypted};
+use crate::media::{ClientDownloader, SpoolSource, media_type, message_for, stage_encrypted};
 use crate::proxy::ProxyEndpoint;
 use crate::transport::{Dialer, PROXY_UNREACHABLE, SessionTransport, TcpDialer};
 
@@ -306,6 +306,18 @@ impl Protocol for WhatsappProtocol {
             .await
             .map(drop)
             .map_err(|error| failure(&error))
+    }
+
+    async fn download_media(
+        &self,
+        session: &SessionName,
+        media: &MediaRef,
+        spool: &Arc<dyn Spool>,
+        file: SpoolId,
+    ) -> Result<(), ProtocolError> {
+        ClientDownloader(self.client(session)?)
+            .download(media, spool, file)
+            .await
     }
 
     async fn mark_seen(

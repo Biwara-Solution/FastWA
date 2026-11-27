@@ -31,6 +31,7 @@ fn received(id: &str, at_secs: u64, text: &str) -> ProtocolEvent {
         from_me: false,
         timestamp_secs: at_secs,
         text: Some(fastwa_core::port::Redacted::new(text.to_owned())),
+        media: None,
     }
 }
 

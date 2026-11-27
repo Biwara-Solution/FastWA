@@ -1,5 +1,6 @@
 use fastwa_core::domain::{ChatId, MessageId};
-use fastwa_core::port::{AckLevel, Me, PresenceState, ProtocolEvent, Redacted};
+use fastwa_core::media::MediaKind;
+use fastwa_core::port::{AckLevel, Me, MediaRef, PresenceState, ProtocolEvent, Redacted};
 use whatsapp_rust::Jid;
 use whatsapp_rust::prelude::{Event, InboundMessage, wa};
 use whatsapp_rust::proto_helpers::MessageExt;
@@ -57,6 +58,39 @@ fn connect_failure(failure: &ConnectFailure) -> Vec<ProtocolEvent> {
     }
 }
 
+macro_rules! reference {
+    ($message:expr, $kind:expr, $file_name:expr) => {{
+        let message = $message;
+        Some(MediaRef {
+            kind: $kind,
+            mimetype: message.mimetype.clone().unwrap_or_default(),
+            file_name: $file_name,
+            length: message.file_length.unwrap_or_default(),
+            direct_path: message.direct_path.clone()?,
+            key: message.media_key.clone()?,
+            file_sha256: message.file_sha256.clone()?,
+            file_enc_sha256: message.file_enc_sha256.clone()?,
+            url: None,
+        })
+    }};
+}
+
+fn media_ref(base: &wa::Message) -> Option<MediaRef> {
+    if let Some(image) = base.image_message.as_option() {
+        return reference!(image, MediaKind::Image, None);
+    }
+    if let Some(video) = base.video_message.as_option() {
+        return reference!(video, MediaKind::Video, None);
+    }
+    if let Some(audio) = base.audio_message.as_option() {
+        return reference!(audio, MediaKind::Voice, None);
+    }
+    if let Some(document) = base.document_message.as_option() {
+        return reference!(document, MediaKind::File, document.file_name.clone());
+    }
+    None
+}
+
 pub(crate) fn message_event(inbound: &InboundMessage) -> Option<ProtocolEvent> {
     let info = &inbound.info;
     let chat = direct_chat(&info.source.chat)?;
@@ -111,6 +145,7 @@ pub(crate) fn message_event(inbound: &InboundMessage) -> Option<ProtocolEvent> {
             .text_content()
             .or_else(|| base.get_caption())
             .map(|text| Redacted::new(text.to_owned())),
+        media: media_ref(base),
     })
 }
 

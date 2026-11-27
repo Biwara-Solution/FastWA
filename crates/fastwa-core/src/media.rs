@@ -4,7 +4,13 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
-use crate::port::{ConvertError, Converter, Spool, SpoolError, SpoolId};
+use async_trait::async_trait;
+
+use crate::domain::SessionName;
+use crate::port::{
+    ConvertError, Converter, MediaDownloader, MediaIntake, MediaRef, Protocol, ProtocolError,
+    ProtocolEvent, Spool, SpoolError, SpoolId,
+};
 
 pub const SNIFF_BYTES: usize = 8192;
 
@@ -323,5 +329,50 @@ impl Drop for SpoolFiles {
         for id in &self.ids {
             self.spool.remove(*id);
         }
+    }
+}
+
+pub struct SessionDownloads<'a> {
+    pub protocol: &'a dyn Protocol,
+    pub session: &'a SessionName,
+}
+
+#[async_trait]
+impl MediaDownloader for SessionDownloads<'_> {
+    async fn download(
+        &self,
+        media: &MediaRef,
+        spool: &Arc<dyn Spool>,
+        file: SpoolId,
+    ) -> Result<(), ProtocolError> {
+        self.protocol
+            .download_media(self.session, media, spool, file)
+            .await
+    }
+}
+
+pub async fn resolve_media(
+    intake: &dyn MediaIntake,
+    session: &SessionName,
+    downloader: &dyn MediaDownloader,
+    event: ProtocolEvent,
+) -> ProtocolEvent {
+    match event {
+        ProtocolEvent::Message {
+            id,
+            chat,
+            from_me,
+            timestamp_secs,
+            text,
+            media: Some(media),
+        } => ProtocolEvent::Message {
+            id,
+            chat,
+            from_me,
+            timestamp_secs,
+            text,
+            media: Some(intake.receive(session, media, downloader).await),
+        },
+        other => other,
     }
 }

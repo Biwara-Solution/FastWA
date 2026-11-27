@@ -4,7 +4,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::domain::{ChatId, MessageId, SessionName, SessionStatus};
-use crate::port::{AckLevel, Me, OutboxEvent, PresenceState, ProtocolEvent, Redacted, UnixMillis};
+use crate::port::{
+    AckLevel, Me, MediaRef, OutboxEvent, PresenceState, ProtocolEvent, Redacted, UnixMillis,
+};
 
 pub const ENGINE: &str = "FASTWA";
 const EVENT_ID_DIGITS: usize = 26;
@@ -93,6 +95,7 @@ fn message_payload(
     id: &MessageId,
     timestamp_secs: u64,
     body: &str,
+    media: Option<&MediaRef>,
 ) -> Value {
     let (from, to) = sides(from_me, chat);
     let mut payload = json!({
@@ -102,8 +105,14 @@ fn message_payload(
         "to": to,
         "fromMe": from_me,
         "body": body,
-        "hasMedia": false,
+        "hasMedia": media.is_some(),
     });
+    if let Some(media) = media {
+        payload["media"] = media.url.as_ref().map_or(
+            Value::Null,
+            |url| json!({"url": url, "mimetype": media.mimetype, "filename": media.file_name}),
+        );
+    }
     if from_me {
         payload["source"] = json!(PHONE_SOURCE);
     }
@@ -136,9 +145,9 @@ fn message_events(
     chat: &ChatId,
     from_me: bool,
     timestamp_secs: u64,
-    body: &str,
+    (body, media): (&str, Option<&MediaRef>),
 ) -> Vec<OutboxEvent> {
-    let payload = message_payload(from_me, chat, id, timestamp_secs, body);
+    let payload = message_payload(from_me, chat, id, timestamp_secs, body, media);
     let names: &[&str] = if from_me {
         &["message.any"]
     } else {
@@ -207,7 +216,7 @@ fn edited_events(
     timestamp_secs: u64,
     text: &str,
 ) -> Vec<OutboxEvent> {
-    let mut payload = message_payload(from_me, chat, id, timestamp_secs, text);
+    let mut payload = message_payload(from_me, chat, id, timestamp_secs, text, None);
     payload["editedMessageId"] = json!(id.as_str());
     let key = digest(&[
         session.as_str(),
@@ -237,7 +246,7 @@ fn revoked_events(
     timestamp_secs: u64,
 ) -> Vec<OutboxEvent> {
     let payload = json!({
-        "after": message_payload(from_me, chat, id, timestamp_secs, ""),
+        "after": message_payload(from_me, chat, id, timestamp_secs, "", None),
         "before": null,
         "revokedMessageId": id.as_str(),
     });
@@ -350,6 +359,7 @@ pub fn outbox_events(
             from_me,
             timestamp_secs,
             text,
+            media,
         } => message_events(
             session,
             me,
@@ -357,7 +367,7 @@ pub fn outbox_events(
             chat,
             *from_me,
             *timestamp_secs,
-            text.as_ref().map_or("", Redacted::expose),
+            (text.as_ref().map_or("", Redacted::expose), media.as_ref()),
         ),
         ProtocolEvent::Ack { id, chat, level } => ack_events(session, me, id, chat, *level, now),
         ProtocolEvent::Edited {

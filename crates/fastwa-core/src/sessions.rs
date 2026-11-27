@@ -7,10 +7,11 @@ use tokio::sync::Semaphore;
 
 use crate::domain::{SessionName, SessionStatus as S};
 use crate::events::{outbox_events, status_event};
+use crate::media::{SessionDownloads, resolve_media};
 use crate::pairing::QrSlots;
 use crate::port::{
-    Clock, Me, Outbox, OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionStore,
-    StoreError, UnixMillis,
+    Clock, Me, MediaIntake, Outbox, OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted,
+    SessionStore, StoreError, UnixMillis,
 };
 use crate::presence::PresenceBook;
 
@@ -110,6 +111,7 @@ pub struct Sessions {
     clock: Arc<dyn Clock>,
     jitter: Arc<dyn Jitter>,
     outbox: Option<Arc<dyn Outbox>>,
+    intake: Option<Arc<dyn MediaIntake>>,
     start_slots: Semaphore,
     qr_slots: QrSlots,
     presence: PresenceBook,
@@ -131,6 +133,7 @@ impl Sessions {
             clock,
             jitter,
             outbox: None,
+            intake: None,
             start_slots: Semaphore::new(concurrent_starts),
             qr_slots: QrSlots::default(),
             presence: PresenceBook::default(),
@@ -141,6 +144,12 @@ impl Sessions {
     #[must_use]
     pub fn with_outbox(mut self, outbox: Arc<dyn Outbox>) -> Self {
         self.outbox = Some(outbox);
+        self
+    }
+
+    #[must_use]
+    pub fn with_intake(mut self, intake: Arc<dyn MediaIntake>) -> Self {
+        self.intake = Some(intake);
         self
     }
 
@@ -203,6 +212,7 @@ impl Sessions {
                             if let ProtocolEvent::Presence { chat, state } = &other {
                                 self.presence.record(name, chat, *state);
                             }
+                            let other = self.with_files(name, other).await;
                             let now = self.clock.now_millis();
                             let me = self.state(name).me;
                             self.queue(name, outbox_events(name, &other, now, me.as_ref()), now)
@@ -218,6 +228,19 @@ impl Sessions {
                 .sleep(backoff(attempt, self.jitter.fraction()))
                 .await;
             attempt = attempt.saturating_add(1);
+        }
+    }
+
+    async fn with_files(&self, name: &SessionName, event: ProtocolEvent) -> ProtocolEvent {
+        match &self.intake {
+            Some(intake) => {
+                let downloads = SessionDownloads {
+                    protocol: &*self.protocol,
+                    session: name,
+                };
+                resolve_media(&**intake, name, &downloads, event).await
+            }
+            None => event,
         }
     }
 

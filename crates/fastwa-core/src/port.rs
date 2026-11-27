@@ -55,6 +55,28 @@ pub struct Me {
     pub push_name: Redacted,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct MediaRef {
+    pub kind: MediaKind,
+    pub mimetype: String,
+    pub file_name: Option<String>,
+    pub length: u64,
+    pub direct_path: String,
+    pub key: Vec<u8>,
+    pub file_sha256: Vec<u8>,
+    pub file_enc_sha256: Vec<u8>,
+    pub url: Option<String>,
+}
+
+impl fmt::Debug for MediaRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MediaRef")
+            .field("kind", &self.kind)
+            .field("length", &self.length)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtocolEvent {
     Qr(Redacted),
@@ -72,6 +94,7 @@ pub enum ProtocolEvent {
         from_me: bool,
         timestamp_secs: u64,
         text: Option<Redacted>,
+        media: Option<MediaRef>,
     },
     Ack {
         id: MessageId,
@@ -138,6 +161,13 @@ pub trait Protocol: Send + Sync {
         chat: &ChatId,
         id: &MessageId,
         media: &OutboundMedia,
+    ) -> Result<(), ProtocolError>;
+    async fn download_media(
+        &self,
+        session: &SessionName,
+        media: &MediaRef,
+        spool: &Arc<dyn Spool>,
+        file: SpoolId,
     ) -> Result<(), ProtocolError>;
     async fn mark_seen(
         &self,
@@ -365,6 +395,26 @@ pub trait Spool: Send + Sync {
     fn length(&self, id: SpoolId) -> Result<u64, SpoolError>;
     fn reader_from(&self, id: SpoolId, offset: u64) -> Result<Box<dyn Read + Send>, SpoolError>;
     fn remove(&self, id: SpoolId);
+}
+
+#[async_trait]
+pub trait MediaDownloader: Send + Sync {
+    async fn download(
+        &self,
+        media: &MediaRef,
+        spool: &Arc<dyn Spool>,
+        file: SpoolId,
+    ) -> Result<(), ProtocolError>;
+}
+
+#[async_trait]
+pub trait MediaIntake: Send + Sync {
+    async fn receive(
+        &self,
+        session: &SessionName,
+        media: MediaRef,
+        downloader: &dyn MediaDownloader,
+    ) -> MediaRef;
 }
 
 pub struct OutboundMedia {

@@ -1,0 +1,67 @@
+{
+  "event": {
+    "kind": "message",
+    "id": "3EB0000000000011",
+    "chat": "628000000001@c.us",
+    "from_me": false,
+    "timestamp": 1790000008,
+    "text": "Foto nota",
+    "media": {
+      "mimetype": "image/jpeg",
+      "filename": null
+    }
+  },
+  "reads": {
+    "/id": "string",
+    "/timestamp": "integer",
+    "/event": "string",
+    "/session": "string",
+    "/engine": "string",
+    "/metadata": "object",
+    "/payload/id": "string",
+    "/payload/from": "string?",
+    "/payload/to": "string?",
+    "/payload/fromMe": "boolean",
+    "/payload/body": "string",
+    "/payload/timestamp": "integer",
+    "/payload/hasMedia": "boolean",
+    "/me/id": "string",
+    "/me/pushName": "string",
+    "/payload/media/url": "string",
+    "/payload/media/mimetype": "string",
+    "/payload/media/filename": "string?"
+  },
+  "volatile": {
+    "/id": "evt_",
+    "/payload/media/url": "http://localhost:3000/api/files/"
+  },
+  "envelope": {
+    "engine": "FASTWA",
+    "event": "message",
+    "id": "evt_",
+    "metadata": {
+      "link.id": "l-1"
+    },
+    "payload": {
+      "body": "Foto nota",
+      "from": "628000000001@c.us",
+      "fromMe": false,
+      "hasMedia": true,
+      "id": "false_628000000001@c.us_3EB0000000000011",
+      "timestamp": 1790000008,
+      "to": null,
+      "media": {
+        "filename": null,
+        "mimetype": "image/jpeg",
+        "url": "http://localhost:3000/api/files/"
+      }
+    },
+    "sentAt": 1790000100000,
+    "session": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
+    "timestamp": 1790000008000,
+    "me": {
+      "id": "628000000001@c.us",
+      "pushName": "Toko Contoh"
+    }
+  }
+}

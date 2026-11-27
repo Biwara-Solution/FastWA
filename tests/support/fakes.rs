@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::media::MediaKind;
 use fastwa_core::port::{
-    Clock, ConvertError, Converter, Idempotency, Me, OutboundMedia, Outbox, OutboxEntry,
+    Clock, ConvertError, Converter, Idempotency, Me, MediaRef, OutboundMedia, Outbox, OutboxEntry,
     OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted, Reservation, ResourceStats,
     ResourceUsage, SendRecord, SendState, SessionRecord, SessionStore, Spool, SpoolError, SpoolId,
     StateOp, StatsError, StoreError, UnixMillis,
@@ -46,6 +46,9 @@ pub enum Call {
         session: SessionName,
         chat: ChatId,
         id: MessageId,
+    },
+    DownloadMedia {
+        session: SessionName,
     },
     MarkSeen {
         session: SessionName,
@@ -103,6 +106,7 @@ pub struct FakeProtocol {
     script: Vec<ProtocolEvent>,
     calls: Mutex<Vec<Call>>,
     media: Mutex<Vec<SentMedia>>,
+    served_media: Mutex<HashMap<String, Vec<u8>>>,
     known_numbers: Mutex<HashMap<String, ChatId>>,
     picture_url: Mutex<Option<String>>,
     lids: Mutex<HashMap<String, ChatId>>,
@@ -122,6 +126,7 @@ impl FakeProtocol {
             script,
             calls: Mutex::new(Vec::new()),
             media: Mutex::new(Vec::new()),
+            served_media: Mutex::new(HashMap::new()),
             known_numbers: Mutex::new(HashMap::new()),
             picture_url: Mutex::new(None),
             lids: Mutex::new(HashMap::new()),
@@ -171,6 +176,10 @@ impl FakeProtocol {
     #[must_use]
     pub fn calls(&self) -> Vec<Call> {
         locked(&self.calls).clone()
+    }
+
+    pub fn serve_media(&self, direct_path: &str, bytes: &[u8]) {
+        locked(&self.served_media).insert(direct_path.to_owned(), bytes.to_vec());
     }
 
     #[must_use]
@@ -279,6 +288,26 @@ impl Protocol for FakeProtocol {
             chat: chat.clone(),
             id: id.clone(),
         })
+    }
+
+    async fn download_media(
+        &self,
+        session: &SessionName,
+        media: &MediaRef,
+        spool: &Arc<dyn Spool>,
+        file: SpoolId,
+    ) -> Result<(), ProtocolError> {
+        self.record(Call::DownloadMedia {
+            session: session.clone(),
+        })?;
+        let bytes = locked(&self.served_media)
+            .get(&media.direct_path)
+            .cloned()
+            .ok_or_else(|| ProtocolError::Failed("the media did not verify".into()))?;
+        spool
+            .append(file, &bytes)
+            .and_then(|()| spool.finish(file).map(drop))
+            .map_err(|error| ProtocolError::Failed(error.to_string()))
     }
 
     async fn mark_seen(

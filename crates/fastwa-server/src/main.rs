@@ -8,8 +8,10 @@ use fastwa_core::capacity::Capacity;
 use fastwa_core::sessions::SystemJitter;
 use fastwa_server::clock::SystemClock;
 use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_from_hex};
+use fastwa_server::files::{self, Files};
 use fastwa_server::resources::{LinuxStats, refresh_or_keep};
 use fastwa_server::serve::{serve, terminate_signal};
+use fastwa_server::spool::FileSpool;
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_server::{AppState, logging, router, sandbox, sending, sessions};
 use fastwa_store::Store;
@@ -78,11 +80,22 @@ async fn run(config: Config) -> Result<(), StartError> {
     let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(
         config.data_dir.clone(),
     ))));
+    let spool = Arc::new(FileSpool::open(
+        &config.data_dir.join("spool"),
+        config.spool_quota_bytes,
+    ));
+    let files = Arc::new(Files::new(
+        spool.clone(),
+        clock.clone(),
+        config.files_lifetime,
+        config.base_url.clone(),
+    ));
     let inbound = Inbound {
         outbox: store.clone(),
         recent: store.clone(),
         clock: clock.clone(),
         capacity: capacity.clone(),
+        files: Some(files.clone()),
     };
     let protocol = Arc::new(WhatsappProtocol::new(store.clone()).with_inbound(inbound));
     let sender = Arc::new(WebhookSender::new(
@@ -91,7 +104,8 @@ async fn run(config: Config) -> Result<(), StartError> {
         Arc::new(SystemJitter),
     ));
     let delivery = tokio::spawn(sender.run());
-    let mut state = AppState::new(config, store, protocol, clock).await?;
+    let mut state =
+        AppState::with_files(config, store, protocol, clock, spool, files.clone()).await?;
     state.capacity = capacity.clone();
     if !state.store.is_sealed() {
         sessions::resume(&state).await;
@@ -100,6 +114,7 @@ async fn run(config: Config) -> Result<(), StartError> {
         tracing::warn!(%error, "pending sends were not settled");
     }
     tokio::spawn(sending::maintain(state.messages.clone()));
+    tokio::spawn(files::maintain(files));
     let watcher = tokio::spawn({
         let capacity = capacity.clone();
         async move {

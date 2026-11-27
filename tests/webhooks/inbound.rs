@@ -64,6 +64,7 @@ fn gate(store: &Arc<Store>, stats: &Arc<FakeStats>) -> Inbound {
         recent: store.clone(),
         clock: Arc::new(FakeClock::new(1_790_000_000_000)),
         capacity: Arc::new(Capacity::new(stats.clone())),
+        files: None,
     }
 }
 

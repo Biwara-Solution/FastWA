@@ -55,9 +55,8 @@
 - `fastwa-whatsapp` inbound: the hook writes the outbox batch and then the recent-ids rows in two
   commits. A failure between them returns an error, WhatsApp redelivers, and both writes are idempotent.
   A refusal on a nearly full disk reaches the library as an error and leaves no log line of ours.
-- `fastwa-core` events: envelopes carry no media. `hasMedia` is always false and `body` is
-  empty for a message with no text or caption; the media receive task adds `media`, `mimetype` and the
-  file URL. `from` or `to` is `null` on the linked account's side; WAHA fills it with the account's id.
+- `fastwa-core` events: `body` is empty for a message with no text or caption. `from` or `to` is `null`
+  on the linked account's side; WAHA fills it with the account's id.
   A phone-sent message always reads `source: "app"`. `message.edited` and `message.revoked` build their
   action `id` from the target message id, and `message.reaction` builds its `id` from a hash, because
   `ProtocolEvent` does not carry the id of the action message.
@@ -222,3 +221,18 @@
   conversion answers `500`.
 - Video conversion: audio is re-encoded to AAC at 128 kbit/s and video to H.264 at 1500 kbit/s, whatever the
   source. A video with no video stream, or an audio-only WebM sent as `voice`, is not converted.
+
+- `fastwa-whatsapp` inbound media: the download runs inside the library's durability hook, before the batch is
+  acknowledged and committed, so a slow 25 MB download delays the acknowledgement of every message in its
+  batch. A redelivered batch downloads again and leaves a file that expires unread. Move the download behind
+  the commit, and rewrite the queued event, if the soak test shows acknowledgement lag.
+- `fastwa-server` files: the token is bound to the session by an optional `session` query parameter on
+  `GET /api/files/{token}`: a different session is `404`. Wavely does not send it, so it sees every file with
+  the admin key. Tasks 2.10 and 2.11 must make a key limited to some sessions see only theirs.
+- `fastwa-server` files: tokens and their spool files live in memory and in the spool folder, so a restart
+  loses every file that had not been fetched yet; Wavely's retry loop asks again only through a new message.
+  A burst of inbound media counts against the 2 GiB spool quota for `WHATSAPP_FILES_LIFETIME` seconds, and a
+  full spool leaves `media` null.
+- `fastwa-whatsapp` inbound media: only image, video, audio and document messages are mapped. Stickers,
+  locations, contacts and polls carry no `media`, and a media message missing its path, key or hashes is
+  treated as having none.

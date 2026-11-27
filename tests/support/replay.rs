@@ -19,6 +19,7 @@ fn script() -> Vec<ProtocolEvent> {
             from_me: false,
             timestamp_secs: 1_700_000_000,
             text: Some(Redacted::new("hello".into())),
+            media: None,
         },
         ProtocolEvent::Disconnected {
             reason: "network".into(),

@@ -13,6 +13,7 @@ use tokio::task::JoinHandle;
 use crate::auth::AuthState;
 use crate::config::Config;
 use crate::convert::{FfmpegConverter, Launch};
+use crate::files::Files;
 use crate::media::MediaJobs;
 use crate::resources::LinuxStats;
 use crate::spool::FileSpool;
@@ -32,6 +33,7 @@ pub struct AppState {
     pub spool: Arc<FileSpool>,
     pub converter: Arc<dyn Converter>,
     pub media_jobs: Arc<MediaJobs>,
+    pub files: Arc<Files>,
 }
 
 impl AppState {
@@ -40,6 +42,27 @@ impl AppState {
         store: Arc<Store>,
         protocol: Arc<dyn Protocol>,
         clock: Arc<dyn Clock>,
+    ) -> Result<Self, fastwa_store::Error> {
+        let spool = Arc::new(FileSpool::open(
+            &config.data_dir.join("spool"),
+            config.spool_quota_bytes,
+        ));
+        let files = Arc::new(Files::new(
+            spool.clone(),
+            clock.clone(),
+            config.files_lifetime,
+            config.base_url.clone(),
+        ));
+        Self::with_files(config, store, protocol, clock, spool, files).await
+    }
+
+    pub async fn with_files(
+        config: Config,
+        store: Arc<Store>,
+        protocol: Arc<dyn Protocol>,
+        clock: Arc<dyn Clock>,
+        spool: Arc<FileSpool>,
+        files: Arc<Files>,
     ) -> Result<Self, fastwa_store::Error> {
         store.bootstrap_admin_key(&config.admin_key).await?;
         let auth = Arc::new(AuthState::new(config.rate_per_second, config.rate_burst));
@@ -61,15 +84,12 @@ impl AppState {
                 Arc::new(SystemJitter),
                 config.concurrent_starts,
             )
-            .with_outbox(store.clone()),
+            .with_outbox(store.clone())
+            .with_intake(files.clone()),
         );
         let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(
             config.data_dir.clone(),
         ))));
-        let spool = Arc::new(FileSpool::open(
-            &config.data_dir.join("spool"),
-            config.spool_quota_bytes,
-        ));
         let converter = Arc::new(FfmpegConverter::new(
             spool.clone(),
             Launch::Sandboxed {
@@ -90,6 +110,7 @@ impl AppState {
             spool,
             converter,
             media_jobs: Arc::new(MediaJobs::default()),
+            files,
         })
     }
 }

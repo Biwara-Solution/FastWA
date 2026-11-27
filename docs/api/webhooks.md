@@ -68,7 +68,18 @@ Message ids in payloads read `{fromMe}_{chat}_{id}`, as in WAHA. `from` or `to` 
 
 Only direct chats produce events. Group, channel, broadcast and status chats are dropped before anything is stored. Events the session's `events` list does not name are dropped when they come up for delivery, and so is every event of a session with no webhook. An empty `events` list means all eight.
 
-`hasMedia` is always false and media fields are not sent yet; see [open-work.md](../open-work.md).
+A `message` or `message.any` for a photo, video, voice note or document has `hasMedia` true. The worker downloads and decrypts the file before it queues the event. When that works, the payload carries `media`:
+
+```json
+"hasMedia": true,
+"media": {
+  "url": "http://worker-1:3000/api/files/6f1c0ab7d9e24c6e8b3a41f7c2d09e86",
+  "mimetype": "image/jpeg",
+  "filename": null
+}
+```
+
+`url` is `WAHA_BASE_URL`, `/api/files/` and a random 128-bit token; see [media.md](media.md). `filename` is the document's name and `null` for other kinds. When the download fails, the file does not match the hashes in the message, or the spool is full, `hasMedia` stays true and `media` is `null`: no URL is ever given for a file that was not verified. A message with no media has no `media` field. The caption is the `body`.
 
 ## What FastWA does with each answer
 

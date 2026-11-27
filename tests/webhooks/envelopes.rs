@@ -50,6 +50,7 @@ fn inbound_message() -> ProtocolEvent {
         from_me: false,
         timestamp_secs: 1_790_000_008,
         text: Some(text("Pesanan siap diambil jam 5")),
+        media: None,
     }
 }
 
@@ -74,6 +75,7 @@ fn a_message_sent_from_the_phone_becomes_message_any_only() {
         from_me: true,
         timestamp_secs: 1_790_000_009,
         text: Some(text("Terima kasih")),
+        media: None,
     };
 
     let events = outbox_events(&session(), &sent, NOW, None);
@@ -170,6 +172,7 @@ fn group_channel_and_broadcast_chats_produce_no_row() {
                 from_me: false,
                 timestamp_secs: 1_790_000_008,
                 text: Some(text("hello")),
+                media: None,
             },
             ProtocolEvent::Ack {
                 id: message_id("3EB0000000000003"),

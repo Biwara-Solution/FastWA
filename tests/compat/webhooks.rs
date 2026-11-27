@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
-use fastwa_core::port::{AckLevel, PresenceState, ProtocolEvent, Redacted};
+use fastwa_core::media::MediaKind;
+use fastwa_core::port::{AckLevel, MediaRef, PresenceState, ProtocolEvent, Redacted};
 use fastwa_core::sessions::Jitter;
 use fastwa_core::webhooks::sign;
 use fastwa_server::webhooks::WebhookSender;
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 use crate::fixtures::{Fixture, canonical, load, mask_volatile};
 
 const SESSION: &str = "wv_0a1b2c3d_99887766_AbCdEfGh-_1";
+const COMPAT_MEDIA_PATH: &str = "/v/t/compat";
 const LINK_SECRET: &str = "the-links-webhook-secret";
 const START_MILLIS: u64 = 1_790_000_100_000;
 const EVENTS: [&str; 8] = [
@@ -50,6 +52,17 @@ fn protocol_event(spec: &Value) -> ProtocolEvent {
             from_me,
             timestamp_secs,
             text: Some(Redacted::new(text(spec, "text").to_owned())),
+            media: spec.get("media").map(|media| MediaRef {
+                kind: MediaKind::Image,
+                mimetype: text(media, "mimetype").to_owned(),
+                file_name: media["filename"].as_str().map(str::to_owned),
+                length: 0,
+                direct_path: COMPAT_MEDIA_PATH.to_owned(),
+                key: Vec::new(),
+                file_sha256: Vec::new(),
+                file_enc_sha256: Vec::new(),
+                url: None,
+            }),
         },
         "ack" => ProtocolEvent::Ack {
             id: id(),
@@ -176,6 +189,8 @@ async fn replay(fixture: &Fixture) -> Option<String> {
     let json = &fixture.json;
     let sink = WebhookServer::start().await;
     let rig = linked_rig(&sink).await;
+    rig.protocol
+        .serve_media(COMPAT_MEDIA_PATH, b"\xFF\xD8\xFF compat picture");
     let sender = Arc::new(WebhookSender::new(
         rig.store.clone(),
         rig.clock.clone(),

@@ -8,6 +8,7 @@ pub mod config;
 pub mod contacts;
 pub mod convert;
 pub mod error;
+pub mod files;
 pub mod json;
 pub mod logging;
 pub mod media;
@@ -46,6 +47,7 @@ pub fn router(state: AppState) -> Router {
         .merge(pairing::routes())
         .merge(sending::routes())
         .merge(media::routes(state.config.max_media_bytes))
+        .merge(files::routes())
         .merge(messages::routes())
         .merge(contacts::routes())
         .merge(presence::routes())

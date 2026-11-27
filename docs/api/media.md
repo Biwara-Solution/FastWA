@@ -19,6 +19,20 @@ A send takes an optional `Idempotency-Key` header with the same rules as `POST /
 
 The file is written to the spool encrypted, in 64 KB chunks, under a key made for that one request and kept in memory. The spool file is deleted when the request ends, whether the send worked or not.
 
+## GET /api/files/{token}
+
+Reads a file that arrived in a message. The `media.url` of a `message` webhook points here; see [webhooks.md](webhooks.md).
+
+Request: `GET /api/files/6f1c0ab7d9e24c6e8b3a41f7c2d09e86`, with an optional `session` query parameter, for example `?session=alpha`.
+
+Response `200` is the file, decrypted as it is read, with `Content-Type` set to the type WhatsApp gave it, `Content-Length`, `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. The type comes from the sender and is not checked against the bytes; treat the file as untrusted.
+
+The worker downloads the file from WhatsApp when the message arrives and checks it as it streams: WhatsApp's HMAC over the encrypted bytes, then the SHA-256 of the decrypted bytes against the one in the message. A file that fails either check is deleted at once and gets no URL. A good file is kept encrypted in the spool for `WHATSAPP_FILES_LIFETIME` seconds (600 by default) and then deleted.
+
+| Status | When |
+| --- | --- |
+| `404` | The token does not exist or is malformed, the file's time is up, or `session` names a session other than the one that received the file. |
+
 ## POST /api/v2/send/media
 
 Sends one file, streamed. The body is `multipart/form-data` with exactly three parts, in this order, and nothing else:
