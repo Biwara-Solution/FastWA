@@ -12,6 +12,10 @@ pub enum Error {
     Tampered,
     #[error("encryption or the system random source failed")]
     CryptoFailed,
+    #[error("the writer thread could not start or has stopped")]
+    WriterStopped,
+    #[error("the batch commit failed and nothing in it was written")]
+    CommitFailed,
     #[error("sqlite failure: {0}")]
     Sqlite(#[from] rusqlite::Error),
 }

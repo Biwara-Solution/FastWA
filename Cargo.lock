@@ -197,6 +197,7 @@ dependencies = [
  "getrandom",
  "rusqlite",
  "thiserror",
+ "tokio",
  "zeroize",
 ]
 
@@ -208,6 +209,7 @@ dependencies = [
  "fastwa-core",
  "fastwa-store",
  "fastwa-whatsapp",
+ "rusqlite",
  "serde_json",
  "tempfile",
  "tokio",

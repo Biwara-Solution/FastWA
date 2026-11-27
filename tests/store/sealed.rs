@@ -12,14 +12,14 @@ fn db_path(dir: &tempfile::TempDir) -> PathBuf {
     dir.path().join("fastwa.db")
 }
 
-fn unsealed(path: &Path, key: u8) -> Store {
+async fn unsealed(path: &Path, key: u8) -> Store {
     let store = Store::open(path).unwrap();
-    store.unseal(&master(key)).unwrap();
+    store.unseal(master(key)).await.unwrap();
     store
 }
 
-#[test]
-fn a_new_store_is_sealed_and_every_secret_operation_fails() {
+#[tokio::test]
+async fn a_new_store_is_sealed_and_every_secret_operation_fails() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&db_path(&dir)).unwrap();
     assert!(store.is_sealed());
@@ -32,15 +32,15 @@ fn a_new_store_is_sealed_and_every_secret_operation_fails() {
         Err(Error::Sealed)
     ));
     assert!(matches!(
-        store.rotate_master_key(&master(2)),
+        store.rotate_master_key(master(2)).await,
         Err(Error::Sealed)
     ));
 }
 
-#[test]
-fn sealed_bytes_round_trip_and_hide_the_plaintext() {
+#[tokio::test]
+async fn sealed_bytes_round_trip_and_hide_the_plaintext() {
     let dir = tempfile::tempdir().unwrap();
-    let store = unsealed(&db_path(&dir), 1);
+    let store = unsealed(&db_path(&dir), 1).await;
     let sealed = store.seal_secret("sessions.hmac", "main", SECRET).unwrap();
     assert!(!sealed.windows(SECRET.len()).any(|w| w == SECRET));
     assert_eq!(
@@ -51,17 +51,17 @@ fn sealed_bytes_round_trip_and_hide_the_plaintext() {
     assert_ne!(sealed, again);
 }
 
-#[test]
-fn a_reopened_store_is_sealed_until_the_right_key_arrives() {
+#[tokio::test]
+async fn a_reopened_store_is_sealed_until_the_right_key_arrives() {
     let dir = tempfile::tempdir().unwrap();
     let path = db_path(&dir);
     let sealed = {
-        let store = unsealed(&path, 1);
+        let store = unsealed(&path, 1).await;
         store.seal_secret("sessions.hmac", "main", SECRET).unwrap()
     };
     let store = Store::open(&path).unwrap();
     assert!(matches!(
-        store.unseal(&master(9)),
+        store.unseal(master(9)).await,
         Err(Error::WrongMasterKey)
     ));
     assert!(store.is_sealed());
@@ -69,17 +69,17 @@ fn a_reopened_store_is_sealed_until_the_right_key_arrives() {
         store.open_secret("sessions.hmac", "main", &sealed),
         Err(Error::Sealed)
     ));
-    store.unseal(&master(1)).unwrap();
+    store.unseal(master(1)).await.unwrap();
     assert_eq!(
         &*store.open_secret("sessions.hmac", "main", &sealed).unwrap(),
         SECRET
     );
 }
 
-#[test]
-fn a_value_moved_to_another_row_or_column_fails_to_open() {
+#[tokio::test]
+async fn a_value_moved_to_another_row_or_column_fails_to_open() {
     let dir = tempfile::tempdir().unwrap();
-    let store = unsealed(&db_path(&dir), 1);
+    let store = unsealed(&db_path(&dir), 1).await;
     let sealed = store.seal_secret("sessions.hmac", "main", SECRET).unwrap();
     assert!(matches!(
         store.open_secret("sessions.hmac", "other", &sealed),
@@ -102,12 +102,12 @@ fn a_value_moved_to_another_row_or_column_fails_to_open() {
     ));
 }
 
-#[test]
-fn rotating_the_master_key_keeps_every_row_readable() {
+#[tokio::test]
+async fn rotating_the_master_key_keeps_every_row_readable() {
     let dir = tempfile::tempdir().unwrap();
     let path = db_path(&dir);
     let rows: Vec<(String, Vec<u8>)> = {
-        let store = unsealed(&path, 1);
+        let store = unsealed(&path, 1).await;
         let rows = (0..5)
             .map(|n| {
                 let id = format!("row{n}");
@@ -115,15 +115,15 @@ fn rotating_the_master_key_keeps_every_row_readable() {
                 (id, sealed)
             })
             .collect();
-        store.rotate_master_key(&master(2)).unwrap();
+        store.rotate_master_key(master(2)).await.unwrap();
         rows
     };
     let store = Store::open(&path).unwrap();
     assert!(matches!(
-        store.unseal(&master(1)),
+        store.unseal(master(1)).await,
         Err(Error::WrongMasterKey)
     ));
-    store.unseal(&master(2)).unwrap();
+    store.unseal(master(2)).await.unwrap();
     for (id, sealed) in rows {
         assert_eq!(
             &*store.open_secret("sessions.hmac", &id, &sealed).unwrap(),

@@ -10,6 +10,7 @@ fastwa-core = { path = "../crates/fastwa-core" }
 fastwa-store = { path = "../crates/fastwa-store" }
 fastwa-whatsapp = { path = "../crates/fastwa-whatsapp" }
 async-trait.workspace = true
+rusqlite.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync"] }

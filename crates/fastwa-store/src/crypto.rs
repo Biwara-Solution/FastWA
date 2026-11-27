@@ -71,9 +71,39 @@ fn column_context(column: &str, row_id: &str) -> Vec<u8> {
     format!("{column}\0{row_id}").into_bytes()
 }
 
+pub type DataKey = Zeroizing<[u8; KEY_LEN]>;
+
+pub fn load_or_create_data_key(conn: &Connection, master: &MasterKey) -> Result<DataKey, Error> {
+    let stored: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            [WRAPPED_KEY_ROW],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(wrapped) = stored {
+        let bytes = decrypt(master.0.as_slice(), WRAP_CONTEXT, &wrapped)
+            .map_err(|_| Error::WrongMasterKey)?;
+        let mut key = Zeroizing::new([0_u8; KEY_LEN]);
+        if bytes.len() != KEY_LEN {
+            return Err(Error::StoreCorrupt("data key has the wrong length".into()));
+        }
+        key.copy_from_slice(&bytes);
+        Ok(key)
+    } else {
+        let key = Zeroizing::new(random::<KEY_LEN>()?);
+        let wrapped = encrypt(master.0.as_slice(), WRAP_CONTEXT, key.as_slice())?;
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+            (WRAPPED_KEY_ROW, wrapped),
+        )?;
+        Ok(key)
+    }
+}
+
 #[derive(Default)]
 pub struct Keyring {
-    data_key: RwLock<Option<Zeroizing<[u8; KEY_LEN]>>>,
+    data_key: RwLock<Option<DataKey>>,
 }
 
 impl Keyring {
@@ -84,37 +114,11 @@ impl Keyring {
             .is_none()
     }
 
-    pub fn unseal(&self, conn: &Connection, master: &MasterKey) -> Result<(), Error> {
-        let stored: Option<Vec<u8>> = conn
-            .query_row(
-                "SELECT value FROM meta WHERE key = ?1",
-                [WRAPPED_KEY_ROW],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let data_key = if let Some(wrapped) = stored {
-            let bytes = decrypt(master.0.as_slice(), WRAP_CONTEXT, &wrapped)
-                .map_err(|_| Error::WrongMasterKey)?;
-            let mut key = Zeroizing::new([0_u8; KEY_LEN]);
-            if bytes.len() != KEY_LEN {
-                return Err(Error::StoreCorrupt("data key has the wrong length".into()));
-            }
-            key.copy_from_slice(&bytes);
-            key
-        } else {
-            let key = Zeroizing::new(random::<KEY_LEN>()?);
-            let wrapped = encrypt(master.0.as_slice(), WRAP_CONTEXT, key.as_slice())?;
-            conn.execute(
-                "INSERT INTO meta (key, value) VALUES (?1, ?2)",
-                (WRAPPED_KEY_ROW, wrapped),
-            )?;
-            key
-        };
+    pub fn install(&self, key: DataKey) {
         *self
             .data_key
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = Some(data_key);
-        Ok(())
+            .unwrap_or_else(PoisonError::into_inner) = Some(key);
     }
 
     pub fn rewrap(&self, conn: &Connection, new_master: &MasterKey) -> Result<(), Error> {
