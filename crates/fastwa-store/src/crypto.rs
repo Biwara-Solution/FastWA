@@ -15,7 +15,7 @@ const NONCE_LEN: usize = 12;
 const WRAPPED_KEY_ROW: &str = "wrapped_data_key";
 const WRAP_CONTEXT: &[u8] = b"fastwa.data_key";
 
-pub struct MasterKey(Zeroizing<[u8; KEY_LEN]>);
+pub struct MasterKey(pub(crate) Zeroizing<[u8; KEY_LEN]>);
 
 impl MasterKey {
     #[must_use]
@@ -36,7 +36,7 @@ pub fn random<const N: usize>() -> Result<[u8; N], Error> {
     Ok(bytes)
 }
 
-fn encrypt(key: &[u8], context: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+pub(crate) fn encrypt(key: &[u8], context: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| Error::CryptoFailed)?;
     let nonce_bytes = random::<NONCE_LEN>()?;
     let body = cipher
@@ -53,7 +53,11 @@ fn encrypt(key: &[u8], context: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Erro
     Ok(sealed)
 }
 
-fn decrypt(key: &[u8], context: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+pub(crate) fn decrypt(
+    key: &[u8],
+    context: &[u8],
+    sealed: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, Error> {
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| Error::CryptoFailed)?;
     let (nonce, body) = sealed.split_at_checked(NONCE_LEN).ok_or(Error::Tampered)?;
     let nonce = <&Nonce<Aes256Gcm>>::try_from(nonce).map_err(|_| Error::Tampered)?;

@@ -244,3 +244,9 @@
   replace an existing store instead of moving it aside.
 - `fastwa-store` audit: the `audit` table is written by the backup and session-move routes and has no
   reader and no retention. Add a listing route and a sweep with task 2.10.
+- `fastwa-store` moves: an export bundle and the opened `SessionBundle` hold keys in ordinary `String`s
+  and `Vec`s that are not zeroized when freed, and the whole bundle is built in memory, so a session
+  with a very large key table costs that much RAM twice. The export hold is a row in `meta`, so a
+  session whose hold outlives its move (the caller died between export and confirm) needs an operator
+  to call rollback or confirm. Pending webhook events of a confirmed session are dropped as delivered,
+  like those of a deleted session.

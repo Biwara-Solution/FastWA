@@ -7,6 +7,7 @@ mod crypto;
 mod db;
 mod error;
 mod keys;
+mod moves;
 mod outbox;
 mod recent;
 mod sends;
@@ -25,6 +26,7 @@ pub use crypto::MasterKey;
 pub use db::SCHEMA_VERSION;
 pub use error::Error;
 pub use keys::{ADMIN_SCOPE, ApiKeyInfo};
+pub use moves::SessionBundle;
 pub use outbox::PreparedCommit;
 pub use sessions::SessionNetwork;
 

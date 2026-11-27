@@ -102,6 +102,7 @@ Response `200`, empty body.
 
 | Status | When |
 | --- | --- |
+| `409` | An export of this session waits for a confirm or a rollback. |
 | `502` | WhatsApp refused the stop. The session stays. |
 
 ## POST /api/sessions/{name}/start
@@ -113,6 +114,7 @@ Response `201`: the session object, `STARTING` unless it has moved on already.
 | Status | When |
 | --- | --- |
 | `404` | No session has this name. |
+| `409` | An export of this session waits for a confirm or a rollback. |
 
 ## POST /api/sessions/{name}/stop
 
@@ -134,6 +136,7 @@ Response `201`: the session object, `STARTING`.
 | Status | When |
 | --- | --- |
 | `404` | No session has this name. |
+| `409` | An export of this session waits for a confirm or a rollback. The session is left stopped. |
 | `502` | WhatsApp refused the stop. |
 
 ## POST /api/sessions/{name}/logout
@@ -145,6 +148,7 @@ Response `201`: the session object.
 | Status | When |
 | --- | --- |
 | `404` | No session has this name. |
+| `409` | An export of this session waits for a confirm or a rollback. |
 | `502` | WhatsApp refused the stop or the logout. |
 
 ## GET /api/sessions/{name}/capping
@@ -160,6 +164,74 @@ Response `200`:
 | Status | When |
 | --- | --- |
 | `404` | No session has this name. |
+
+## Moving a session to another worker
+
+Moves one number between two FastWA workers without a new QR scan. Wavely runs the steps under its placement lock: export on the source, import on the target, start the target, repoint the link, then confirm on the source. The source never goes back online by itself while an export waits, so two workers never hold the same keys online. All four routes need the admin key and write an audit row.
+
+The bundle holds the session's config, webhook and proxy secrets and every Signal key. It is sealed with `transferKey`, 64 hex characters that the caller makes for this one move and passes to both calls. Keep the bundle and the key apart and discard both after the confirm. The two workers may use different master keys.
+
+### POST /api/v2/sessions/{name}/export
+
+Stops the session, marks it as exported and returns its sealed bundle. An exported session cannot be started, restarted, logged out or deleted, and it does not resume after a restart, until the export is confirmed or rolled back. Exporting again returns a fresh bundle.
+
+Request:
+
+```json
+{"transferKey": "<64 hex characters>"}
+```
+
+Response `200`:
+
+```json
+{"bundle": "<base64>"}
+```
+
+| Status | When |
+| --- | --- |
+| `404` | No session has this name. |
+| `422` | `transferKey` is not 64 hex characters, or another field is present. |
+| `502` | WhatsApp refused the stop. |
+
+### POST /api/v2/sessions/import
+
+Creates the session from a bundle on the target, with status `STOPPED`. It does not start it; call `POST /api/sessions/{name}/start` when the target should go online. The body may be up to 64 MiB, not `FASTWA_MAX_BODY_BYTES`.
+
+Request:
+
+```json
+{"bundle": "<base64>", "transferKey": "<64 hex characters>"}
+```
+
+Response `201`: the session object.
+
+| Status | When |
+| --- | --- |
+| `409` | A session with this name exists on the target. |
+| `422` | `transferKey` is not 64 hex characters, the bundle is not base64, was damaged or was sealed with another key, or its webhook host is not allowed by `FASTWA_WEBHOOK_ALLOW` on the target. Nothing is stored. |
+| `503` | The target is above its memory or disk limit, or is draining. |
+
+### POST /api/v2/sessions/{name}/export/confirm
+
+Call this after the target is online. Deletes the session and its keys from the source. It does not log the device out, because the target now holds the link.
+
+Response `200`: `{"name": "alpha"}`.
+
+| Status | When |
+| --- | --- |
+| `404` | No session has this name. |
+| `409` | No export waits for this session. |
+
+### POST /api/v2/sessions/{name}/export/rollback
+
+Call this when the move is abandoned. Lifts the hold and keeps the session and its keys on the source, stopped. Start it with `POST /api/sessions/{name}/start`. Delete the copy on the target first if it was imported.
+
+Response `200`: `{"name": "alpha"}`.
+
+| Status | When |
+| --- | --- |
+| `404` | No session has this name. |
+| `409` | No export waits for this session. |
 
 ## Where FastWA differs from WAHA
 

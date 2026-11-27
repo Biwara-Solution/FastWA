@@ -2,6 +2,7 @@
 
 mod event_mapping;
 mod lifecycle;
+mod r#move;
 mod names;
 mod protocol_contract;
 mod proxy;

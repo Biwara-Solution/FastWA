@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use crate::{Error, Store};
 
-const VALUE_COLUMN: &str = "signal_state.value";
+pub(crate) const VALUE_COLUMN: &str = "signal_state.value";
 
 pub(crate) enum SealedOp {
     Put {
@@ -24,7 +24,7 @@ pub(crate) enum SealedOp {
     },
 }
 
-fn row_id(session: &str, kind: &str, key: &str) -> String {
+pub(crate) fn row_id(session: &str, kind: &str, key: &str) -> String {
     format!("{session}\0{kind}\0{key}")
 }
 

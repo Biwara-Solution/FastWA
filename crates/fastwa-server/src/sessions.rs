@@ -186,7 +186,7 @@ fn view(state: &AppState, record: &SessionRecord, live: &SessionState) -> Value 
     shown
 }
 
-fn live_view(state: &AppState, record: &SessionRecord) -> Value {
+pub(crate) fn live_view(state: &AppState, record: &SessionRecord) -> Value {
     view(state, record, &state.sessions.state(&record.name))
 }
 
@@ -199,7 +199,17 @@ fn is_live(tasks: &Tasks, name: &SessionName) -> bool {
     tasks.get(name).is_some_and(|handle| !handle.is_finished())
 }
 
+pub(crate) fn ensure_not_held(state: &AppState, name: &SessionName) -> Result<(), ApiError> {
+    if state.store.is_session_held(name)? {
+        return Err(ApiError::Conflict(
+            "the session is exported; confirm or roll back the export first".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn launch(state: &AppState, tasks: &mut Tasks, name: &SessionName) -> Result<(), ApiError> {
+    ensure_not_held(state, name)?;
     if is_live(tasks, name) {
         return Ok(());
     }
@@ -215,7 +225,11 @@ async fn launch(state: &AppState, tasks: &mut Tasks, name: &SessionName) -> Resu
     Ok(())
 }
 
-async fn halt(state: &AppState, tasks: &mut Tasks, name: &SessionName) -> Result<bool, ApiError> {
+pub(crate) async fn halt(
+    state: &AppState,
+    tasks: &mut Tasks,
+    name: &SessionName,
+) -> Result<bool, ApiError> {
     let was_live = is_live(tasks, name);
     if let Some(handle) = tasks.remove(name) {
         handle.abort();
@@ -342,6 +356,7 @@ async fn remove(
         Err(ApiError::NotFound) => return Ok(StatusCode::OK),
         Err(error) => return Err(error),
     };
+    ensure_not_held(&state, &record.name)?;
     halt(&state, &mut tasks, &record.name).await?;
     if let Err(error) = state.protocol.logout(&record.name).await {
         tracing::warn!(%error, "logout during delete failed");
@@ -375,6 +390,7 @@ async fn restart(State(state): State<AppState>, Path(name): Path<String>) -> Rep
 async fn logout(State(state): State<AppState>, Path(name): Path<String>) -> Reply {
     let record = existing(&state, &name).await?;
     let mut tasks = state.running.lock().await;
+    ensure_not_held(&state, &record.name)?;
     let was_live = halt(&state, &mut tasks, &record.name).await?;
     state.protocol.logout(&record.name).await?;
     if was_live {

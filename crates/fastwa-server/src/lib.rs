@@ -15,6 +15,7 @@ pub mod logging;
 pub mod media;
 pub mod messages;
 pub mod multipart;
+pub mod moves;
 pub mod pairing;
 pub mod presence;
 pub mod resources;
@@ -45,6 +46,7 @@ pub fn router(state: AppState) -> Router {
         .merge(shell::routes())
         .merge(unseal::routes())
         .merge(backup::routes())
+        .merge(moves::routes())
         .merge(sessions::routes())
         .merge(pairing::routes())
         .merge(sending::routes())

@@ -6,8 +6,8 @@ use serde_json::Value;
 
 use crate::{Error, Store};
 
-const PROXY_COLUMN: &str = "sessions.proxy";
-const HMAC_COLUMN: &str = "sessions.webhook_hmac_key";
+pub(crate) const PROXY_COLUMN: &str = "sessions.proxy";
+pub(crate) const HMAC_COLUMN: &str = "sessions.webhook_hmac_key";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionNetwork {
@@ -19,7 +19,7 @@ pub struct SessionNetwork {
 type RecordColumns = (String, String, String);
 type NetworkColumns = (Option<Vec<u8>>, Option<String>, Option<Vec<u8>>);
 
-fn status_text(status: SessionStatus) -> Result<String, Error> {
+pub(crate) fn status_text(status: SessionStatus) -> Result<String, Error> {
     match serde_json::to_value(status)? {
         Value::String(text) => Ok(text),
         _ => Err(Error::StoreCorrupt("status is not text".into())),
