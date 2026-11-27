@@ -131,3 +131,41 @@ async fn rotating_the_master_key_keeps_every_row_readable() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_missing_wrapped_key_with_sealed_rows_is_corruption_and_mints_nothing() {
+    use fastwa_core::domain::SessionName;
+    use fastwa_core::port::{SignalState, StateOp};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = db_path(&dir);
+    {
+        let store = unsealed(&path, 1).await;
+        let name = SessionName::try_from("alpha").unwrap();
+        store
+            .apply(
+                &name,
+                vec![StateOp::Put {
+                    kind: "device",
+                    key: "main".into(),
+                    value: b"identity".to_vec(),
+                }],
+            )
+            .await
+            .unwrap();
+    }
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("DELETE FROM meta WHERE key = 'wrapped_data_key'", [])
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    assert!(matches!(
+        store.unseal(master(1)).await,
+        Err(Error::StoreCorrupt(_))
+    ));
+    assert!(store.is_sealed());
+
+    let empty = tempfile::tempdir().unwrap();
+    let fresh = Store::open(&db_path(&empty)).unwrap();
+    fresh.unseal(master(1)).await.unwrap();
+}

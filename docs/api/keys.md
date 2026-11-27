@@ -202,6 +202,7 @@ A successful call starts every stored session whose status is `WORKING`, the sam
 | --- | --- |
 | `403` | The master key does not open this store. The store stays as it was. |
 | `422` | `masterKey` is missing, is not 64 hex characters, or another field is present. |
+| `500` | The store holds sealed rows but no wrapped data key. The store stays as it was and no key is minted. |
 
 ## GET /api/v2/backup
 

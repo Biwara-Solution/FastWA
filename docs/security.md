@@ -22,6 +22,7 @@ A worker that starts without `FASTWA_MASTER_KEY` is sealed. It has no data key, 
 - `/ping` and `/healthz` answer `200`. `/readyz` answers `503`.
 - `POST /api/v2/unseal` with the admin key delivers the master key. Every other route with a valid key answers `503`. A request with no valid key still answers `401`.
 - A wrong master key answers `403` and leaves the worker sealed.
+- A store that holds sealed rows but no wrapped data key is corrupt. `POST /api/v2/unseal` answers `500` and mints no new key, so a damaged `meta` table cannot silently replace the key that the rows were sealed under. A store with no sealed rows mints its data key on the first unseal.
 
 ## Metrics
 
