@@ -91,7 +91,7 @@ Response `200`:
   "version": "2026.11.0",
   "engine": "FASTWA",
   "tier": "CORE",
-  "features": [],
+  "features": ["media.stream"],
   "worker": {"id": "worker-1"}
 }
 ```

@@ -15,7 +15,7 @@ use crate::resources::refresh_or_keep;
 use crate::state::AppState;
 
 pub const VERSION: &str = "2026.11.0";
-pub const FEATURES: &[&str] = &[];
+pub const FEATURES: &[&str] = &["media.stream"];
 
 pub fn routes() -> Router<AppState> {
     Router::new()

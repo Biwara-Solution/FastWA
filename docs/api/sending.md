@@ -2,6 +2,8 @@
 
 Send text, mark a chat as read, show typing, and look up what became of a send. The shapes follow WAHA's routes, as far as Wavely uses them. Every route needs `X-Api-Key`; see [keys.md](keys.md) for the errors every route can return.
 
+Media sends have their own page, [media.md](media.md).
+
 Every route here needs a session in status `WORKING`. A session that does not exist or is `STOPPED` answers `404`. A session in any other status answers `422`.
 
 ## Message ids

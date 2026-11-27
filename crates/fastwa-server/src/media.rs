@@ -2,20 +2,23 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use axum::extract::{Request, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::post;
 use axum::{Json, Router};
-use fastwa_core::domain::ChatId;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use fastwa_core::domain::{ChatId, SessionName};
 use fastwa_core::events::hex;
 use fastwa_core::media::{MediaKind, SpoolFiles, check_size, prepare};
-use fastwa_core::port::{OutboundMedia, Redacted, Spool};
+use fastwa_core::port::{OutboundMedia, Redacted, Spool, SpoolId};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::error::ApiError;
+use crate::json::ApiJson;
 use crate::multipart::{Parts, boundary_of};
 use crate::sending::{idempotency_key, sent_view, working_session};
 use crate::state::AppState;
@@ -27,6 +30,7 @@ const JSON_PART_BYTES: usize = 64 * 1024;
 const DIGEST_PART_BYTES: usize = 128;
 const FRAMING_BYTES: u64 = 64 * 1024;
 const FILE_NAME_BYTES: usize = 255;
+const BASE64_PIECE_CHARS: usize = 64 * 1024;
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
 
@@ -84,8 +88,30 @@ impl MediaJobs {
     }
 }
 
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/v2/send/media", post(send_streamed))
+pub fn routes(max_media_bytes: u64) -> Router<AppState> {
+    let legacy_body =
+        usize::try_from(max_media_bytes / 3 * 4 + FRAMING_BYTES).unwrap_or(usize::MAX);
+    let legacy = Router::new()
+        .route(
+            "/api/sendImage",
+            post(|state, headers, body| send_legacy(state, headers, body, MediaKind::Image)),
+        )
+        .route(
+            "/api/sendVideo",
+            post(|state, headers, body| send_legacy(state, headers, body, MediaKind::Video)),
+        )
+        .route(
+            "/api/sendVoice",
+            post(|state, headers, body| send_legacy(state, headers, body, MediaKind::Voice)),
+        )
+        .route(
+            "/api/sendFile",
+            post(|state, headers, body| send_legacy(state, headers, body, MediaKind::File)),
+        )
+        .layer(DefaultBodyLimit::max(legacy_body));
+    Router::new()
+        .route("/api/v2/send/media", post(send_streamed))
+        .merge(legacy)
 }
 
 #[derive(Deserialize)]
@@ -209,19 +235,49 @@ async fn send_streamed(
         ));
     }
 
+    let outgoing = Outgoing {
+        session,
+        chat: meta.chat_id,
+        kind: meta.kind,
+        mimetype: meta.mimetype,
+        file_name,
+        caption: meta.caption,
+        convert: meta.convert,
+        key,
+    };
+    deliver(&state, &files, file, outgoing).await
+}
+
+struct Outgoing {
+    session: SessionName,
+    chat: ChatId,
+    kind: MediaKind,
+    mimetype: Option<String>,
+    file_name: Option<String>,
+    caption: Option<String>,
+    convert: bool,
+    key: Option<String>,
+}
+
+async fn deliver(
+    state: &AppState,
+    _files: &SpoolFiles,
+    file: SpoolId,
+    outgoing: Outgoing,
+) -> Reply {
     let length = state.spool.finish(file)?;
     let prepared = prepare(
         &*state.spool,
-        meta.kind,
+        outgoing.kind,
         file,
-        meta.mimetype.as_deref(),
-        meta.convert,
+        outgoing.mimetype.as_deref(),
+        outgoing.convert,
     )?;
     let media = OutboundMedia {
-        kind: meta.kind,
+        kind: outgoing.kind,
         mimetype: prepared.mimetype,
-        file_name,
-        caption: meta
+        file_name: outgoing.file_name,
+        caption: outgoing
             .caption
             .filter(|text| !text.is_empty())
             .map(Redacted::new),
@@ -232,10 +288,80 @@ async fn send_streamed(
     };
     let sent = state
         .messages
-        .send_media(&session, &meta.chat_id, &media, key.as_deref())
+        .send_media(
+            &outgoing.session,
+            &outgoing.chat,
+            &media,
+            outgoing.key.as_deref(),
+        )
         .await?;
     Ok((
         StatusCode::CREATED,
-        Json(sent_view(&meta.chat_id, &sent, true)),
+        Json(sent_view(&outgoing.chat, &sent, true)),
     ))
+}
+
+#[derive(Deserialize)]
+struct LegacyFile {
+    mimetype: Option<String>,
+    filename: Option<String>,
+    data: Option<String>,
+    url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LegacyIn {
+    session: String,
+    chat_id: ChatId,
+    file: LegacyFile,
+    caption: Option<String>,
+    #[serde(default)]
+    convert: bool,
+}
+
+async fn send_legacy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<LegacyIn>,
+    kind: MediaKind,
+) -> Reply {
+    let key = idempotency_key(&headers)?;
+    let data = match (request.file.data, request.file.url) {
+        (Some(data), _) => data,
+        (None, Some(_)) => {
+            return Err(ApiError::Invalid(
+                "file.url is not fetched; send the bytes as base64 in file.data".into(),
+            ));
+        }
+        (None, None) => return Err(ApiError::Invalid("file.data is required".into())),
+    };
+    if !state.capacity.accepting() {
+        return Err(ApiError::AtCapacity);
+    }
+    let _admitted = state.media_jobs.admit().await?;
+    let session = working_session(&state, &request.session).await?;
+    let file_name = clean_file_name(request.file.filename)?;
+    let mut files = SpoolFiles::new(state.spool.clone());
+    let file = files.create()?;
+    let mut total = 0_u64;
+    for piece in data.as_bytes().chunks(BASE64_PIECE_CHARS) {
+        let bytes = STANDARD
+            .decode(piece)
+            .map_err(|_| ApiError::Invalid("file.data is not valid base64".into()))?;
+        total += bytes.len() as u64;
+        check_size(total, state.config.max_media_bytes).map_err(|_| ApiError::PayloadTooLarge)?;
+        state.spool.append(file, &bytes)?;
+    }
+    let outgoing = Outgoing {
+        session,
+        chat: request.chat_id,
+        kind,
+        mimetype: request.file.mimetype,
+        file_name,
+        caption: request.caption,
+        convert: request.convert,
+        key,
+    };
+    deliver(&state, &files, file, outgoing).await
 }

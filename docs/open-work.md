@@ -152,10 +152,9 @@
   characters, from the standard library's random hasher seeds. The library's own generator needs a live
   client and only hashes random bytes, so it adds nothing; swap it in if WhatsApp ever checks the shape.
 
-- `tests/compat`: Wavely's media fixtures are not replayed because the routes do not exist yet. Add
-  the `sendImage`, `sendVideo`, `sendVoice` and `sendFile` request bodies (base64 `file`, `convert` on
-  video, `audio/ogg; codecs=opus` on voice) with task 2.4, and `GET /api/files/{file}` plus the
-  `media` and `location` fields of `message` payloads with task 2.7.
+- `tests/compat`: the `location` field of `message` payloads is not replayed, and the fixtures for
+  `sendImage`, `sendVideo`, `sendVoice` and `sendFile` are written from WAHA's request shapes, not
+  captured from Wavely's adapter.
 - `tests/compat`: the answers only WAHA produces are not replayed: a `CAPPED` capping status, a send
   answer of `{"key": {"id": ...}}` or a serialized object id, and the transport cases of Wavely's
   client (timeouts, refused connections, redirects). FastWA never emits them, so the fixtures cover
@@ -186,3 +185,17 @@
 - Drills: `docker restart` sends `SIGTERM`, which writes `STOPPED`, so the restart drill starts the
   sessions itself. The resume-on-boot path is covered by the crash drill only. Decide whether shutdown
   should keep `WORKING` so a plain restart resumes sessions, as the resume entry above asks.
+- `fastwa-whatsapp` media: a voice note is sent without `seconds` or a waveform, and a video without `seconds`,
+  so WhatsApp shows `0:00` until the clip plays. Reading the Ogg page granule gives the length of an Opus
+  note; a video needs its container header read.
+- `fastwa-whatsapp` media: `send_media` has been exercised only through the fake `Protocol`, the staging
+  encryption (decrypts with the library's own routine) and the offset reads the upload resumes from. The
+  upload to WhatsApp's media host and the resume of a dropped chunk run inside `Client::upload_stream`,
+  which checks for a partial upload on files of 5 MiB or more; no test reaches it without a live session.
+- Media memory: the test that a 25 MB send adds under 8 MB of RSS belongs to the drills and has not run.
+  The v1 base64 routes hold the whole JSON body in memory, about 1.4 times the file, by design.
+- `fastwa-server` media: the spool writes run on the request's task, 64 KB at a time, and block a Tokio
+  worker for the length of each write. Move them to `spawn_blocking` if the soak test shows stalls.
+- `fastwa-server` multipart: a file that contains the boundary text, followed by anything other than a line
+  break or `--`, is refused with `400` instead of being read as data. Wavely draws random 60-character
+  boundaries, so it never collides.

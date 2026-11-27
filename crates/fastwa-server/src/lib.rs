@@ -42,7 +42,7 @@ pub fn router(state: AppState) -> Router {
         .merge(sessions::routes())
         .merge(pairing::routes())
         .merge(sending::routes())
-        .merge(media::routes())
+        .merge(media::routes(state.config.max_media_bytes))
         .merge(messages::routes())
         .merge(contacts::routes())
         .merge(presence::routes())

@@ -87,3 +87,42 @@ Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
 | `429` | 4 jobs are running and 64 are waiting. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the send, or the connection failed. |
 | `503` | The spool is full, or the worker is above its memory or disk limit. |
+
+## POST /api/sendImage, /api/sendVideo, /api/sendVoice and /api/sendFile
+
+Send one file from a base64 string, the way WAHA's routes do. Wavely uses these against workers that lack `media.stream`. The body is held in memory whole, up to about 1.4 times the file limit, so prefer `POST /api/v2/send/media` for anything large. The bytes are decoded into the same spool and checked the same way.
+
+Request:
+
+```json
+{
+  "session": "alpha",
+  "chatId": "628000000000@c.us",
+  "file": {"mimetype": "image/jpeg", "filename": "receipt.jpg", "data": "<base64>"},
+  "caption": "Your receipt",
+  "convert": false
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `file.data` | Required. Standard base64 of the file. |
+| `file.mimetype` | Used as for `mimetype` above. |
+| `file.filename` | Used by `/api/sendFile` only. |
+| `caption` | Optional. Ignored by `/api/sendVoice`. |
+| `convert` | Optional. Read by `/api/sendVideo`. |
+
+Other WAHA fields (`reply_to`, `mentions`, `asNote`) are accepted and ignored. `file.url` is refused: the worker never fetches an address it is given.
+
+Response `201` is the same as `POST /api/v2/send/media`.
+
+| Status | When |
+| --- | --- |
+| `400` | The body is not valid JSON, or `Idempotency-Key` is not valid. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `409` | The key is `pending` or `unknown`. |
+| `413` | The decoded file is above the limit. |
+| `422` | A field is missing or not valid, `file.data` is not base64, `file.url` is given, the file is empty, its type is not allowed for the route, it is a video that needs conversion, or the session is not `WORKING`. |
+| `429` | 4 jobs are running and 64 are waiting. `Retry-After` gives seconds. |
+| `502` | WhatsApp refused the send, or the connection failed. A failure while staging or uploading the file is recorded `failed` with code `0`, because nothing reached the recipient. |
+| `503` | The spool is full, or the worker is above its memory or disk limit. |

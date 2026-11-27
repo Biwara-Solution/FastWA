@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
+use fastwa_core::media::SpoolFiles;
 use fastwa_core::port::{
     Me, OutboundMedia, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionProxies,
     SignalState,
@@ -21,6 +22,7 @@ use crate::backend::SessionBackend;
 use crate::chat::{chat_id, jid};
 use crate::events::{ends_connection, identity, map_event};
 use crate::inbound::{Inbound, InboundHook};
+use crate::media::{SpoolSource, media_type, message_for, stage_encrypted};
 use crate::proxy::ProxyEndpoint;
 use crate::transport::{Dialer, PROXY_UNREACHABLE, SessionTransport, TcpDialer};
 
@@ -272,14 +274,38 @@ impl Protocol for WhatsappProtocol {
 
     async fn send_media(
         &self,
-        _session: &SessionName,
-        _chat: &ChatId,
-        _id: &MessageId,
-        _media: &OutboundMedia,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+        media: &OutboundMedia,
     ) -> Result<(), ProtocolError> {
-        Err(ProtocolError::Failed(
-            "media sends are not built yet".into(),
-        ))
+        let client = self.client(session)?;
+        let media_type = media_type(media.kind);
+        let mut staged = SpoolFiles::new(Arc::clone(&media.spool));
+        let staged_file = staged
+            .create()
+            .map_err(|_| ProtocolError::NotSent("could not stage the media".into()))?;
+        let (spool, plain) = (Arc::clone(&media.spool), media.file);
+        let info = tokio::task::spawn_blocking(move || {
+            stage_encrypted(&spool, plain, staged_file, media_type)
+        })
+        .await
+        .map_err(|_| ProtocolError::NotSent("could not stage the media".into()))??;
+        let source = SpoolSource::new(Arc::clone(&media.spool), staged_file)
+            .map_err(|_| ProtocolError::NotSent("could not stage the media".into()))?;
+        let uploaded = client
+            .upload_stream(source, info, media_type)
+            .await
+            .map_err(|_| ProtocolError::NotSent("could not upload the media".into()))?;
+        client
+            .send_message_with_options(
+                jid(chat),
+                message_for(media, uploaded),
+                SendOptions::default().with_message_id(id.as_str()),
+            )
+            .await
+            .map(drop)
+            .map_err(|error| failure(&error))
     }
 
     async fn mark_seen(

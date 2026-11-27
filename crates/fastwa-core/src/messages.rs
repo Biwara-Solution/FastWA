@@ -49,7 +49,7 @@ fn outcome_state(outcome: &Result<(), ProtocolError>) -> SendState {
     match outcome {
         Ok(()) => SendState::Sent,
         Err(ProtocolError::Refused { code }) => SendState::Failed { code: *code },
-        Err(ProtocolError::NotConnected) => SendState::Failed {
+        Err(ProtocolError::NotConnected | ProtocolError::NotSent(_)) => SendState::Failed {
             code: NOT_SENT_CODE,
         },
         Err(ProtocolError::Failed(_)) => SendState::Unknown,

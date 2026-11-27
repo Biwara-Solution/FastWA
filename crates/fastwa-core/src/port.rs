@@ -113,6 +113,8 @@ pub enum ProtocolError {
     Refused { code: u16 },
     #[error("protocol failure: {0}")]
     Failed(String),
+    #[error("the message was not sent: {0}")]
+    NotSent(String),
 }
 
 #[async_trait]
