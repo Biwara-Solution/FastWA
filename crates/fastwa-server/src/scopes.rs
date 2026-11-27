@@ -249,6 +249,8 @@ pub async fn authorize(
         .cloned()
         .into_iter()
         .chain(query.get("chatId").cloned())
+        .chain(query.get("phone").cloned())
+        .chain(query.get("contactId").cloned())
         .collect();
     let mut body = body;
     if rule.bound_to_session && !matches!(parts.method, Method::GET | Method::HEAD) {
