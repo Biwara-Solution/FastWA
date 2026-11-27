@@ -1,0 +1,24 @@
+{
+  "arrange": [
+    {
+      "op": "working_session",
+      "name": "wv_0a1b2c3d_99887766_AbCdEfGh-_1"
+    },
+    {
+      "op": "know_lid",
+      "lid": "123123123@lid",
+      "pn": "628000000001@c.us"
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/wv_0a1b2c3d_99887766_AbCdEfGh-_1/lids/123123123"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "lid": "123123123@lid",
+      "pn": "628000000001@c.us"
+    }
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "event": {
+    "kind": "revoked",
+    "id": "3EB0000000000001",
+    "chat": "628000000001@c.us",
+    "from_me": false,
+    "timestamp": 1790000030
+  },
+  "reads": {
+    "/id": "string",
+    "/timestamp": "integer",
+    "/event": "string",
+    "/session": "string",
+    "/engine": "string",
+    "/metadata": "object",
+    "/payload/after/id": "string",
+    "/payload/after/fromMe": "boolean",
+    "/payload/revokedMessageId": "string"
+  },
+  "volatile": {
+    "/id": "evt_"
+  },
+  "envelope": {
+    "engine": "FASTWA",
+    "event": "message.revoked",
+    "id": "evt_",
+    "metadata": {
+      "link.id": "l-1"
+    },
+    "payload": {
+      "after": {
+        "body": "",
+        "from": "628000000001@c.us",
+        "fromMe": false,
+        "hasMedia": false,
+        "id": "false_628000000001@c.us_3EB0000000000001",
+        "timestamp": 1790000030,
+        "to": null
+      },
+      "before": null,
+      "revokedMessageId": "3EB0000000000001"
+    },
+    "sentAt": 1790000100000,
+    "session": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
+    "timestamp": 1790000030000
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "event": {
+    "kind": "ack",
+    "id": "3EB0000000000002",
+    "chat": "628000000001@c.us",
+    "level": "read"
+  },
+  "reads": {
+    "/id": "string",
+    "/timestamp": "integer",
+    "/event": "string",
+    "/session": "string",
+    "/engine": "string",
+    "/metadata": "object",
+    "/payload/id": "string",
+    "/payload/from": "string?",
+    "/payload/ack": "integer",
+    "/payload/ackName": "string"
+  },
+  "volatile": {
+    "/id": "evt_"
+  },
+  "envelope": {
+    "engine": "FASTWA",
+    "event": "message.ack",
+    "id": "evt_",
+    "metadata": {
+      "link.id": "l-1"
+    },
+    "payload": {
+      "ack": 3,
+      "ackName": "READ",
+      "from": "628000000001@c.us",
+      "fromMe": true,
+      "id": "true_628000000001@c.us_3EB0000000000002",
+      "participant": null,
+      "to": null
+    },
+    "sentAt": 1790000100000,
+    "session": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
+    "timestamp": 1790000100000
+  }
+}

@@ -73,5 +73,9 @@ path = "presence/main.rs"
 name = "capacity"
 path = "capacity/main.rs"
 
+[[test]]
+name = "compat"
+path = "compat/main.rs"
+
 [lints.rust]
 unsafe_code = "forbid"

@@ -148,3 +148,18 @@
 - Message ids are generated in `fastwa-core::messages` in WhatsApp Web's shape, `3EB0` and 18 hex
   characters, from the standard library's random hasher seeds. The library's own generator needs a live
   client and only hashes random bytes, so it adds nothing; swap it in if WhatsApp ever checks the shape.
+
+- `tests/compat`: Wavely's media fixtures are not replayed because the routes do not exist yet. Add
+  the `sendImage`, `sendVideo`, `sendVoice` and `sendFile` request bodies (base64 `file`, `convert` on
+  video, `audio/ogg; codecs=opus` on voice) with task 2.4, and `GET /api/files/{file}` plus the
+  `media` and `location` fields of `message` payloads with task 2.7.
+- `fastwa-server` sessions and webhooks: WAHA reports `me` as `{"id": "<number>@c.us", "pushName": "..."}`
+  on a `WORKING` session and in the `session.status` envelope. Wavely reads it into `MeID` on the link
+  and the number (`internal/adapter/waha/sessions.go`, `webhook.go`); without it that field stays empty.
+  FastWA sends no `me` because `ProtocolEvent::Connected` carries no identity. Carry the paired JID and
+  push name on `Connected`, keep them with the session record, and add `me` to the session object and
+  the `session.status` envelope.
+- `tests/compat`: the answers only WAHA produces are not replayed: a `CAPPED` capping status, a send
+  answer of `{"key": {"id": ...}}` or a serialized object id, and the transport cases of Wavely's
+  client (timeouts, refused connections, redirects). FastWA never emits them, so the fixtures cover
+  what it does emit.

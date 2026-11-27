@@ -1,0 +1,28 @@
+{
+  "arrange": [
+    {
+      "op": "working_session",
+      "name": "wv_0a1b2c3d_99887766_AbCdEfGh-_1"
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/sessions/wv_0a1b2c3d_99887766_AbCdEfGh-_1"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "assignedWorker": null,
+      "config": {
+        "metadata": {},
+        "webhooks": []
+      },
+      "name": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
+      "presence": null,
+      "status": "WORKING",
+      "timestamps": {
+        "activity": null
+      }
+    }
+  }
+}
