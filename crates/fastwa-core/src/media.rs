@@ -1,6 +1,10 @@
 use std::fmt;
+use std::io::Read;
+use std::sync::Arc;
 
 use serde::Deserialize;
+
+use crate::port::{Spool, SpoolError, SpoolId};
 
 pub const SNIFF_BYTES: usize = 8192;
 
@@ -238,4 +242,74 @@ pub fn mime_for(kind: MediaKind, format: Format, declared: Option<&str>) -> Stri
 #[must_use]
 pub fn needs_conversion(kind: MediaKind, format: Format, forced: bool) -> bool {
     kind == MediaKind::Video && (forced || format != Format::Mp4)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PrepareError {
+    #[error(transparent)]
+    Media(#[from] MediaError),
+    #[error(transparent)]
+    Spool(#[from] SpoolError),
+    #[error("this video format needs conversion, which this worker does not do")]
+    NeedsConversion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prepared {
+    pub file: SpoolId,
+    pub mimetype: String,
+    pub format: Format,
+}
+
+pub fn prepare(
+    spool: &dyn Spool,
+    kind: MediaKind,
+    file: SpoolId,
+    declared_mime: Option<&str>,
+    convert: bool,
+) -> Result<Prepared, PrepareError> {
+    let mut head = Vec::new();
+    spool
+        .reader_from(file, 0)?
+        .take(SNIFF_BYTES as u64)
+        .read_to_end(&mut head)
+        .map_err(|error| SpoolError::Failed(error.to_string()))?;
+    let format = check(kind, &head)?;
+    if needs_conversion(kind, format, convert) {
+        return Err(PrepareError::NeedsConversion);
+    }
+    Ok(Prepared {
+        file,
+        mimetype: mime_for(kind, format, declared_mime),
+        format,
+    })
+}
+
+pub struct SpoolFiles {
+    spool: Arc<dyn Spool>,
+    ids: Vec<SpoolId>,
+}
+
+impl SpoolFiles {
+    #[must_use]
+    pub fn new(spool: Arc<dyn Spool>) -> Self {
+        Self {
+            spool,
+            ids: Vec::new(),
+        }
+    }
+
+    pub fn create(&mut self) -> Result<SpoolId, SpoolError> {
+        let id = self.spool.create()?;
+        self.ids.push(id);
+        Ok(id)
+    }
+}
+
+impl Drop for SpoolFiles {
+    fn drop(&mut self) {
+        for id in &self.ids {
+            self.spool.remove(*id);
+        }
+    }
 }

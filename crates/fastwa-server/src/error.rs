@@ -3,8 +3,9 @@ use std::time::Duration;
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use fastwa_core::media::{MediaError, PrepareError};
 use fastwa_core::messages::MessageError;
-use fastwa_core::port::{ProtocolError, StoreError};
+use fastwa_core::port::{ProtocolError, SpoolError, StoreError};
 use fastwa_core::sessions::SessionError;
 use serde_json::json;
 
@@ -24,6 +25,10 @@ pub enum ApiError {
     BadRequest(String),
     #[error("the request body is larger than the configured cap")]
     PayloadTooLarge,
+    #[error("the upload was too slow or stalled, and was cut")]
+    RequestTimeout,
+    #[error("the media spool is full; retry later")]
+    SpoolFull,
     #[error("{0}")]
     Invalid(String),
     #[error("not found")]
@@ -33,7 +38,7 @@ pub enum ApiError {
     #[error("protocol failed: {0}")]
     Protocol(#[from] ProtocolError),
     #[error(
-        "this worker takes no new sessions now: it is above its memory or disk limit, or it is shutting down"
+        "this worker takes no new sessions or media now: it is above its memory or disk limit, or it is shutting down"
     )]
     AtCapacity,
     #[error("internal error")]
@@ -46,10 +51,11 @@ impl ApiError {
         match self {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden | Self::WrongMasterKey => StatusCode::FORBIDDEN,
-            Self::Sealed | Self::AtCapacity => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Sealed | Self::AtCapacity | Self::SpoolFull => StatusCode::SERVICE_UNAVAILABLE,
             Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
             Self::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
@@ -89,6 +95,25 @@ impl From<SessionError> for ApiError {
         match error {
             SessionError::Store(error) => error.into(),
             SessionError::Protocol(error) => error.into(),
+        }
+    }
+}
+
+impl From<SpoolError> for ApiError {
+    fn from(error: SpoolError) -> Self {
+        match error {
+            SpoolError::Full => Self::SpoolFull,
+            other => Self::internal(&other),
+        }
+    }
+}
+
+impl From<PrepareError> for ApiError {
+    fn from(error: PrepareError) -> Self {
+        match error {
+            PrepareError::Media(MediaError::TooLarge { .. }) => Self::PayloadTooLarge,
+            PrepareError::Spool(error) => error.into(),
+            other => Self::Invalid(other.to_string()),
         }
     }
 }

@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use crate::domain::{ChatId, DomainError, MessageId, SessionName};
 use crate::port::{
-    Clock, Idempotency, MessageStore, Protocol, ProtocolError, ProtocolEvent, RecentMessage,
-    Redacted, Reservation, SendRecord, SendState, StoreError, UnixMillis,
+    Clock, Idempotency, MessageStore, OutboundMedia, Protocol, ProtocolError, ProtocolEvent,
+    RecentMessage, Redacted, Reservation, SendRecord, SendState, StoreError, UnixMillis,
 };
 
 pub const KEY_TTL_MILLIS: UnixMillis = 7 * 24 * 60 * 60 * 1000;
@@ -81,6 +81,11 @@ fn parse_request(request: &Redacted) -> Option<(SessionName, ChatId, &str)> {
     ))
 }
 
+enum Payload<'a> {
+    Text(&'a str),
+    Media(&'a OutboundMedia),
+}
+
 pub struct Messages {
     protocol: Arc<dyn Protocol>,
     ledger: Arc<dyn Idempotency>,
@@ -114,23 +119,59 @@ impl Messages {
         text: &str,
         key: Option<&str>,
     ) -> Result<Sent, MessageError> {
+        self.send(session, chat, &Payload::Text(text), key).await
+    }
+
+    pub async fn send_media(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        media: &OutboundMedia,
+        key: Option<&str>,
+    ) -> Result<Sent, MessageError> {
+        self.send(session, chat, &Payload::Media(media), key).await
+    }
+
+    async fn dispatch(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+        payload: &Payload<'_>,
+    ) -> Result<(), ProtocolError> {
+        match payload {
+            Payload::Text(text) => self.protocol.send_text(session, chat, id, text).await,
+            Payload::Media(media) => self.protocol.send_media(session, chat, id, media).await,
+        }
+    }
+
+    async fn send(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        payload: &Payload<'_>,
+        key: Option<&str>,
+    ) -> Result<Sent, MessageError> {
         let now = self.clock.now_millis();
         let bare = MessageId::try_from(new_bare_id())?;
         let id = MessageId::try_from(format!("true_{chat}_{bare}"))?;
         let Some(key) = key else {
-            self.protocol.send_text(session, chat, &bare, text).await?;
+            self.dispatch(session, chat, &bare, payload).await?;
             self.remember_sent(session, chat, bare, now).await;
             return Ok(Sent { id, at_millis: now });
         };
-        let request = self
-            .resend_pending
-            .then(|| Redacted::new(format!("{session}\n{chat}\n{text}")));
+        let request = match payload {
+            Payload::Text(text) if self.resend_pending => {
+                Some(Redacted::new(format!("{session}\n{chat}\n{text}")))
+            }
+            _ => None,
+        };
         if let Reservation::Existing(record) =
             self.ledger.begin(key, &id, request.as_ref(), now).await?
         {
             return replay(record);
         }
-        let outcome = self.protocol.send_text(session, chat, &bare, text).await;
+        let outcome = self.dispatch(session, chat, &bare, payload).await;
         self.ledger.finish(key, outcome_state(&outcome)).await?;
         outcome?;
         self.remember_sent(session, chat, bare, now).await;

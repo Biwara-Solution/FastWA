@@ -1,0 +1,89 @@
+# Media
+
+Send images, video, voice notes and documents, and read the files that arrive. Every route needs `X-Api-Key`; see [keys.md](keys.md) for the errors every route can return.
+
+Every send needs a session in status `WORKING`. A session that does not exist or is `STOPPED` answers `404`. A session in any other status answers `422`.
+
+A send takes an optional `Idempotency-Key` header with the same rules as `POST /api/sendText`; see [sending.md](sending.md).
+
+## Limits
+
+| Limit | Value | Setting |
+| --- | --- | --- |
+| Largest file | 25 MiB | `FASTWA_MAX_MEDIA_BYTES` |
+| Spool disk | 2 GiB | `FASTWA_SPOOL_QUOTA_BYTES` |
+| Media jobs at once | 4 running, 64 waiting | fixed |
+| Upload speed | at least 64 KB/s after the first 10 seconds | fixed |
+| Upload time | 5 minutes | fixed |
+| Part headers | 8 KB per part | fixed |
+
+The file is written to the spool encrypted, in 64 KB chunks, under a key made for that one request and kept in memory. The spool file is deleted when the request ends, whether the send worked or not.
+
+## POST /api/v2/send/media
+
+Sends one file, streamed. The body is `multipart/form-data` with exactly three parts, in this order, and nothing else:
+
+1. `json`: the request.
+2. `file`: the bytes, as sent. The part's own `Content-Type` and file name are ignored.
+3. `digest`: the SHA-256 of the file as 64 hex characters, computed by the caller while it streams.
+
+The `json` part:
+
+```json
+{
+  "session": "alpha",
+  "chatId": "628000000000@c.us",
+  "kind": "image",
+  "size": 183204,
+  "caption": "Your receipt",
+  "fileName": "receipt.jpg",
+  "mimetype": "image/jpeg",
+  "convert": false
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `session`, `chatId` | Required. |
+| `kind` | Required. `image`, `video`, `voice` or `file`. |
+| `size` | Required. The exact byte length of the file part. It is checked against the limit before the file is read. |
+| `caption` | Optional. Ignored for `voice`. |
+| `fileName` | Optional. Used for `file` only; any folder part is dropped. |
+| `mimetype` | Optional. Used only for `file` when the bytes are a zip, an Office 97 document or plain text, which the bytes alone cannot tell apart. In every other case the type is read from the bytes. |
+| `convert` | Optional, default `false`. Ask for a video to be converted to MP4. |
+
+Unknown fields are refused. The worker reads the first bytes of the file and refuses a type that is not allowed for the kind:
+
+| Kind | Allowed types |
+| --- | --- |
+| `image` | JPEG, PNG, WebP, GIF |
+| `video` | MP4, QuickTime, 3GP, WebM, AVI |
+| `voice` | Ogg, MP3, M4A, AAC, AMR, WAV |
+| `file` | every type above, PDF, zip, Office 97 documents, RTF, plain text without a script header |
+
+An Ogg `voice` goes out as `audio/ogg; codecs=opus`.
+
+Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
+
+```json
+{
+  "id": "true_628000000000@c.us_3EB0A1B2C3D4E5F60718",
+  "timestamp": 1795939200,
+  "fromMe": true,
+  "to": "628000000000@c.us",
+  "source": "api",
+  "hasMedia": true
+}
+```
+
+| Status | When |
+| --- | --- |
+| `400` | The request is not `multipart/form-data` with a boundary, a part is missing, out of order or extra, a part header is larger than 8 KB or is a nested multipart, the boundary text appears inside the file, the body ends inside a part, or `Idempotency-Key` is not valid. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `408` | The upload fell below 64 KB/s after 10 seconds, stalled for 10 seconds, or ran past 5 minutes. |
+| `409` | The key is `pending` or `unknown`. |
+| `413` | `size` is above the limit, `Content-Length` is far above the limit, the `json` part is larger than 64 KB, or the file part is longer than `size`. |
+| `422` | The `json` part does not fit the shape, the file is shorter than `size`, the digest does not match, the file is empty, its type is not allowed for the kind, it is a video that needs conversion, or the session is not `WORKING`. |
+| `429` | 4 jobs are running and 64 are waiting. `Retry-After` gives seconds. |
+| `502` | WhatsApp refused the send, or the connection failed. |
+| `503` | The spool is full, or the worker is above its memory or disk limit. |

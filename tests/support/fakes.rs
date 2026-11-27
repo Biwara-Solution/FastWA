@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
+use fastwa_core::media::MediaKind;
 use fastwa_core::port::{
-    Clock, ConvertError, Converter, Idempotency, Me, Outbox, OutboxEntry, OutboxEvent, Protocol,
-    ProtocolError, ProtocolEvent, Redacted, Reservation, ResourceStats, ResourceUsage, SendRecord,
-    SendState, SessionRecord, SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError,
-    StoreError, UnixMillis,
+    Clock, ConvertError, Converter, Idempotency, Me, OutboundMedia, Outbox, OutboxEntry,
+    OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted, Reservation, ResourceStats,
+    ResourceUsage, SendRecord, SendState, SessionRecord, SessionStore, Spool, SpoolError, SpoolId,
+    StateOp, StatsError, StoreError, UnixMillis,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -37,6 +38,11 @@ pub enum Call {
     Stop(SessionName),
     Logout(SessionName),
     SendText {
+        session: SessionName,
+        chat: ChatId,
+        id: MessageId,
+    },
+    SendMedia {
         session: SessionName,
         chat: ChatId,
         id: MessageId,
@@ -83,9 +89,19 @@ pub enum Call {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentMedia {
+    pub kind: MediaKind,
+    pub mimetype: String,
+    pub file_name: Option<String>,
+    pub caption: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
 pub struct FakeProtocol {
     script: Vec<ProtocolEvent>,
     calls: Mutex<Vec<Call>>,
+    media: Mutex<Vec<SentMedia>>,
     known_numbers: Mutex<HashMap<String, ChatId>>,
     picture_url: Mutex<Option<String>>,
     lids: Mutex<HashMap<String, ChatId>>,
@@ -104,6 +120,7 @@ impl FakeProtocol {
         Self {
             script,
             calls: Mutex::new(Vec::new()),
+            media: Mutex::new(Vec::new()),
             known_numbers: Mutex::new(HashMap::new()),
             picture_url: Mutex::new(None),
             lids: Mutex::new(HashMap::new()),
@@ -153,6 +170,11 @@ impl FakeProtocol {
     #[must_use]
     pub fn calls(&self) -> Vec<Call> {
         locked(&self.calls).clone()
+    }
+
+    #[must_use]
+    pub fn media(&self) -> Vec<SentMedia> {
+        locked(&self.media).clone()
     }
 
     pub fn know_number(&self, phone: &str, chat: ChatId) {
@@ -220,6 +242,37 @@ impl Protocol for FakeProtocol {
         _text: &str,
     ) -> Result<(), ProtocolError> {
         self.record(Call::SendText {
+            session: session.clone(),
+            chat: chat.clone(),
+            id: id.clone(),
+        })
+    }
+
+    async fn send_media(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+        media: &OutboundMedia,
+    ) -> Result<(), ProtocolError> {
+        let mut bytes = Vec::new();
+        media
+            .spool
+            .reader_from(media.file, 0)
+            .and_then(|mut reader| {
+                reader
+                    .read_to_end(&mut bytes)
+                    .map_err(|error| SpoolError::Failed(error.to_string()))
+            })
+            .map_err(|error| ProtocolError::Failed(error.to_string()))?;
+        locked(&self.media).push(SentMedia {
+            kind: media.kind,
+            mimetype: media.mimetype.clone(),
+            file_name: media.file_name.clone(),
+            caption: media.caption.as_ref().map(|text| text.expose().to_owned()),
+            bytes,
+        });
+        self.record(Call::SendMedia {
             session: session.clone(),
             chat: chat.clone(),
             id: id.clone(),

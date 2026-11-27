@@ -1,11 +1,13 @@
 use std::fmt;
 use std::io::Read;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 
 use crate::domain::{ChatId, MessageId, SessionName, SessionStatus};
+use crate::media::MediaKind;
 
 pub type UnixMillis = u64;
 
@@ -127,6 +129,13 @@ pub trait Protocol: Send + Sync {
         chat: &ChatId,
         id: &MessageId,
         text: &str,
+    ) -> Result<(), ProtocolError>;
+    async fn send_media(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+        media: &OutboundMedia,
     ) -> Result<(), ProtocolError>;
     async fn mark_seen(
         &self,
@@ -354,6 +363,17 @@ pub trait Spool: Send + Sync {
     fn length(&self, id: SpoolId) -> Result<u64, SpoolError>;
     fn reader_from(&self, id: SpoolId, offset: u64) -> Result<Box<dyn Read + Send>, SpoolError>;
     fn remove(&self, id: SpoolId);
+}
+
+pub struct OutboundMedia {
+    pub kind: MediaKind,
+    pub mimetype: String,
+    pub file_name: Option<String>,
+    pub caption: Option<Redacted>,
+    pub spool: Arc<dyn Spool>,
+    pub file: SpoolId,
+    pub length: u64,
+    pub thumbnail: Option<Vec<u8>>,
 }
 
 #[derive(Debug, thiserror::Error)]

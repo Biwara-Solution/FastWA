@@ -9,7 +9,9 @@ pub mod contacts;
 pub mod error;
 pub mod json;
 pub mod logging;
+pub mod media;
 pub mod messages;
+pub mod multipart;
 pub mod pairing;
 pub mod presence;
 pub mod resources;
@@ -40,6 +42,7 @@ pub fn router(state: AppState) -> Router {
         .merge(sessions::routes())
         .merge(pairing::routes())
         .merge(sending::routes())
+        .merge(media::routes())
         .merge(messages::routes())
         .merge(contacts::routes())
         .merge(presence::routes())

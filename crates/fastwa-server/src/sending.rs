@@ -65,7 +65,7 @@ pub async fn working_session(state: &AppState, raw: &str) -> Result<SessionName,
     }
 }
 
-fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
+pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
     let Some(value) = headers.get("Idempotency-Key") else {
         return Ok(None);
     };
@@ -85,14 +85,14 @@ fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
         })
 }
 
-fn sent_view(chat: &ChatId, sent: &Sent) -> Value {
+pub(crate) fn sent_view(chat: &ChatId, sent: &Sent, has_media: bool) -> Value {
     json!({
         "id": sent.id,
         "timestamp": sent.at_millis / 1000,
         "fromMe": true,
         "to": chat,
         "source": "api",
-        "hasMedia": false,
+        "hasMedia": has_media,
     })
 }
 
@@ -112,7 +112,7 @@ async fn send_text(
         .await?;
     Ok((
         StatusCode::CREATED,
-        Json(sent_view(&request.chat_id, &sent)),
+        Json(sent_view(&request.chat_id, &sent, false)),
     ))
 }
 

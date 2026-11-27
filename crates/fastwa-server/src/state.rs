@@ -12,7 +12,9 @@ use tokio::task::JoinHandle;
 
 use crate::auth::AuthState;
 use crate::config::Config;
+use crate::media::MediaJobs;
 use crate::resources::LinuxStats;
+use crate::spool::FileSpool;
 
 pub type RunningSessions = Mutex<HashMap<SessionName, JoinHandle<()>>>;
 
@@ -26,6 +28,8 @@ pub struct AppState {
     pub messages: Arc<Messages>,
     pub running: Arc<RunningSessions>,
     pub capacity: Arc<Capacity>,
+    pub spool: Arc<FileSpool>,
+    pub media_jobs: Arc<MediaJobs>,
 }
 
 impl AppState {
@@ -60,6 +64,10 @@ impl AppState {
         let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(
             config.data_dir.clone(),
         ))));
+        let spool = Arc::new(FileSpool::open(
+            &config.data_dir.join("spool"),
+            config.spool_quota_bytes,
+        ));
         Ok(Self {
             config: Arc::new(config),
             store,
@@ -69,6 +77,8 @@ impl AppState {
             messages,
             running: Arc::default(),
             capacity,
+            spool,
+            media_jobs: Arc::new(MediaJobs::default()),
         })
     }
 }

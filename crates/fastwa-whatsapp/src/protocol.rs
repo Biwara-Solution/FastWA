@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::port::{
-    Me, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionProxies, SignalState,
+    Me, OutboundMedia, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionProxies,
+    SignalState,
 };
 use tokio::sync::mpsc;
 use whatsapp_rust::http::UreqHttpClient;
@@ -267,6 +268,18 @@ impl Protocol for WhatsappProtocol {
             .await
             .map(drop)
             .map_err(|error| failure(&error))
+    }
+
+    async fn send_media(
+        &self,
+        _session: &SessionName,
+        _chat: &ChatId,
+        _id: &MessageId,
+        _media: &OutboundMedia,
+    ) -> Result<(), ProtocolError> {
+        Err(ProtocolError::Failed(
+            "media sends are not built yet".into(),
+        ))
     }
 
     async fn mark_seen(
