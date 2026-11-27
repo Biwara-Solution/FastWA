@@ -1,25 +1,52 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use fastwa_core::domain::SessionName;
+use fastwa_core::port::{Clock, Protocol, SessionStore};
+use fastwa_core::sessions::{Sessions, SystemJitter};
 use fastwa_store::Store;
+use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 
 use crate::auth::AuthState;
 use crate::config::Config;
+
+pub type RunningSessions = Mutex<HashMap<SessionName, JoinHandle<()>>>;
 
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
     pub store: Arc<Store>,
     pub auth: Arc<AuthState>,
+    pub protocol: Arc<dyn Protocol>,
+    pub sessions: Arc<Sessions>,
+    pub running: Arc<RunningSessions>,
 }
 
 impl AppState {
-    pub async fn new(config: Config, store: Arc<Store>) -> Result<Self, fastwa_store::Error> {
+    pub async fn new(
+        config: Config,
+        store: Arc<Store>,
+        protocol: Arc<dyn Protocol>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, fastwa_store::Error> {
         store.bootstrap_admin_key(&config.admin_key).await?;
         let auth = Arc::new(AuthState::new(config.rate_per_second, config.rate_burst));
+        let session_store: Arc<dyn SessionStore> = store.clone();
+        let sessions = Arc::new(Sessions::new(
+            protocol.clone(),
+            session_store,
+            clock,
+            Arc::new(SystemJitter),
+            config.concurrent_starts,
+        ));
         Ok(Self {
             config: Arc::new(config),
             store,
             auth,
+            protocol,
+            sessions,
+            running: Arc::default(),
         })
     }
 }

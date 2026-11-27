@@ -1,7 +1,9 @@
 use std::fs;
+use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
 use fastwa_server::AppState;
+use fastwa_tests::fakes::FakeClock;
 use fastwa_tests::rig::{ADMIN_KEY, MASTER_KEY_HEX, Rig, config, rig, rig_with};
 use serde_json::json;
 
@@ -90,6 +92,8 @@ async fn the_admin_key_comes_from_the_environment_and_never_lands_on_disk() {
     AppState::new(
         config(&[("WAHA_API_KEY", rotated.as_str())]),
         rig.store.clone(),
+        rig.protocol.clone(),
+        Arc::new(FakeClock::new(0)),
     )
     .await
     .unwrap();

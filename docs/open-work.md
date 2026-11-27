@@ -66,3 +66,18 @@
 - `fastwa-server` shutdown: `terminate_signal` is not driven by a test, since a test cannot send
   `SIGTERM` to itself without unsafe code. `serve` and its drain window are tested with a shutdown
   future. `/readyz` does not turn false while draining; task 1.22 adds that with the capacity marks.
+
+- `fastwa-server` binary: `main` wires `Unwired`, a placeholder `Protocol` whose `start` refuses and
+  whose `stop` and `logout` succeed. Replace it with the `fastwa-whatsapp` adapter when that crate
+  lands, then delete `unwired.rs`. Until then a started session loops in `FAILED` with backoff.
+- `fastwa-server` sessions: lifecycle routes share one lock, so a slow `Protocol::stop` or `logout`
+  holds up every other lifecycle call. Make it one lock per session name if a drill shows it.
+- `fastwa-server` sessions: `PUT` reads the stored record and writes it back through
+  `SessionStore::put`, so a status change between the read and the write can leave a stale status in
+  the database. The in-memory state, which the routes report, is not affected. A `set_config` on the
+  store closes the gap.
+- `fastwa-server` sessions: on start the worker does not resume stopped or running sessions from the
+  store, and a session's in-memory state starts at `STOPPED` after a restart. Task 1.26 owns resume.
+- `fastwa-server` sessions: `GET /api/sessions/{name}/capping` always reports `NONE` and no quota,
+  and the session object has no `me` until pairing lands. A deleted session keeps its entry in the
+  in-memory state map until restart.

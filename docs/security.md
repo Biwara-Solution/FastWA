@@ -24,6 +24,14 @@ A worker that starts without `FASTWA_MASTER_KEY` is sealed. It has no data key, 
 - JSON bodies stop at 1 MB. The body is refused with `413` before it is parsed.
 - JSON that nests deeper than 32 levels is refused with `400` before it is parsed.
 
+## Webhook destinations
+
+A session's webhook URL must match `FASTWA_WEBHOOK_ALLOW`, a list of hosts. A URL that does not match is refused with `422`, on create and on update, so a session cannot send events to a host the operator did not name. The refusal does not repeat the URL. See [configuration.md](configuration.md#webhook-allowlist) for the matching rules.
+
+A session name is checked against a fixed pattern before any lookup, so a name in a path cannot reach anything but a session.
+
+The HMAC key and the proxy credentials of a session are encrypted in the store and are never returned by a route.
+
 ## Logs
 
 Logs are JSON. A run of eight or more digits is replaced with `[redacted]` in every line, whatever put it there. Code never passes message text, captions, phone numbers, keys or tokens to the logger.

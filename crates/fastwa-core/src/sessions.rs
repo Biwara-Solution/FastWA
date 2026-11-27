@@ -135,6 +135,10 @@ impl Sessions {
         self.transition(name, Input::Stop).await
     }
 
+    pub async fn mark_starting(&self, name: &SessionName) -> Result<(), SessionError> {
+        self.transition(name, Input::Start).await
+    }
+
     pub async fn run(&self, name: &SessionName) -> Result<(), SessionError> {
         let mut attempt = 0u32;
         loop {

@@ -2,14 +2,17 @@
 #![allow(clippy::missing_errors_doc)]
 
 pub mod auth;
+pub mod clock;
 pub mod config;
 pub mod error;
 pub mod json;
 pub mod logging;
 pub mod serve;
+pub mod sessions;
 pub mod shell;
 pub mod state;
 pub mod unseal;
+pub mod unwired;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
@@ -26,6 +29,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .merge(shell::routes())
         .merge(unseal::routes())
+        .merge(sessions::routes())
         .fallback(unknown_route)
         .layer(from_fn_with_state(state.clone(), auth::require_key))
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes))

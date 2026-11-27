@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::fakes::{FakeClock, FakeProtocol};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
@@ -38,6 +39,8 @@ pub struct Reply {
 pub struct Rig {
     pub dir: TempDir,
     pub store: Arc<Store>,
+    pub protocol: Arc<FakeProtocol>,
+    pub state: AppState,
     pub router: Router,
 }
 
@@ -51,13 +54,21 @@ pub async fn rig_with(sealed: bool, overrides: &[(&str, &str)]) -> Rig {
     if !sealed {
         store.unseal(MasterKey::from_bytes([1; 32])).await.unwrap();
     }
-    let state = AppState::new(config(overrides), store.clone())
-        .await
-        .unwrap();
+    let protocol = Arc::new(FakeProtocol::new(Vec::new()));
+    let state = AppState::new(
+        config(overrides),
+        store.clone(),
+        protocol.clone(),
+        Arc::new(FakeClock::new(0)),
+    )
+    .await
+    .unwrap();
     Rig {
         dir,
         store,
-        router: router(state),
+        protocol,
+        router: router(state.clone()),
+        state,
     }
 }
 
@@ -90,22 +101,24 @@ impl Rig {
         }
     }
 
-    pub async fn get(&self, path: &str) -> (StatusCode, Value) {
+    pub async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> (StatusCode, Value) {
+        let bytes = body.map(|body| serde_json::to_vec(body).unwrap());
         let reply = self
-            .send(Method::GET, path, Some(ADMIN_KEY), Vec::new())
+            .send(method, path, Some(ADMIN_KEY), bytes.unwrap_or_default())
             .await;
         (reply.status, reply.body)
     }
 
-    pub async fn post_json(&self, path: &str, body: &Value) -> (StatusCode, Value) {
-        let reply = self
-            .send(
-                Method::POST,
-                path,
-                Some(ADMIN_KEY),
-                serde_json::to_vec(body).unwrap(),
-            )
-            .await;
-        (reply.status, reply.body)
+    pub async fn get(&self, path: &str) -> (StatusCode, Value) {
+        self.call(Method::GET, path, None).await
+    }
+
+    pub async fn post(&self, path: &str, body: &Value) -> (StatusCode, Value) {
+        self.call(Method::POST, path, Some(body)).await
     }
 }

@@ -577,6 +577,7 @@ version = "0.1.0"
 name = "fastwa-server"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
  "fastwa-core",
  "fastwa-store",

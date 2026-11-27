@@ -11,11 +11,21 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 | `FASTWA_BIND` | `0.0.0.0:3000` | Address and port to listen on. |
 | `FASTWA_DATA_DIR` | `/data` | Directory that holds `fastwa.db`. The only writable path in the container. |
 | `FASTWA_MASTER_KEY` | empty | 64 hex characters. When set, the store unseals at start. When empty, the worker starts sealed and `/readyz` answers `503` until the key arrives. |
+| `FASTWA_WEBHOOK_ALLOW` | empty | Comma-separated hosts that a session's webhook URL may point to. Empty refuses every webhook URL. See below. |
 | `FASTWA_MAX_BODY_BYTES` | `1048576` | Largest JSON request body. A bigger body gets `413`. |
 | `FASTWA_RATE_LIMIT_PER_SECOND` | `100` | Requests per second each API key may sustain. |
 | `FASTWA_RATE_LIMIT_BURST` | `200` | Requests a key may make at once before the limit bites. |
 | `FASTWA_CONCURRENT_STARTS` | `8` | WhatsApp handshakes allowed at the same time. |
 | `FASTWA_LOG_LEVEL` | `info` | One of `error`, `warn`, `info`, `debug`, `trace`. |
+
+## Webhook allowlist
+
+`FASTWA_WEBHOOK_ALLOW` is a comma-separated list of `host` or `host:port` entries, for example `channels:8080,hooks.internal`. A session whose webhook URL does not match is refused with `422`.
+
+- A URL passes when its scheme is `http` or `https`, it has no user info, and its host equals an entry, ignoring case.
+- An entry with a port matches only that port. A URL without a port counts as 80 for `http` and 443 for `https`.
+- An entry without a port matches every port on that host.
+- Entries are hosts, not URL prefixes, because a prefix such as `http://channels` also matches `http://channels.evil.com`.
 
 ## Ignored Wavely variables
 
@@ -27,4 +37,4 @@ Logs are JSON on standard output. A run of eight or more digits is replaced with
 
 ## Shutdown
 
-On `SIGTERM` or Ctrl-C the worker stops accepting connections and gives requests in flight 30 seconds to finish. That fits Wavely's 45-second grace period, with room left to close sessions.
+On `SIGTERM` or Ctrl-C the worker stops accepting connections and gives requests in flight 30 seconds to finish. It then stops every running session, waiting up to 10 seconds. The total fits Wavely's 45-second grace period.

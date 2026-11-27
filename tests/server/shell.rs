@@ -7,6 +7,7 @@ use fastwa_server::config::{Config, ConfigError, WebhookAllow};
 use fastwa_server::logging::{redact, subscriber};
 use fastwa_server::serve::serve;
 use fastwa_server::{AppState, router};
+use fastwa_tests::fakes::{FakeClock, FakeProtocol};
 use fastwa_tests::rig::{ADMIN_KEY, MASTER_KEY_HEX, config, rig};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -185,7 +186,15 @@ async fn started(
 ) {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(fastwa_store::Store::open(&dir.path().join("fastwa.db")).unwrap());
-    let app = router(AppState::new(config(&[]), store).await.unwrap());
+    let state = AppState::new(
+        config(&[]),
+        store,
+        Arc::new(FakeProtocol::new(Vec::new())),
+        Arc::new(FakeClock::new(0)),
+    )
+    .await
+    .unwrap();
+    let app = router(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel();

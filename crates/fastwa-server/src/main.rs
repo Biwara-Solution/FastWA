@@ -3,9 +3,11 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use fastwa_server::config::{CONNECTION_DRAIN, Config, master_key_from_hex};
+use fastwa_server::clock::SystemClock;
+use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_from_hex};
 use fastwa_server::serve::{serve, terminate_signal};
-use fastwa_server::{AppState, logging, router};
+use fastwa_server::unwired::Unwired;
+use fastwa_server::{AppState, logging, router, sessions};
 use fastwa_store::Store;
 use tokio::net::TcpListener;
 use tracing::level_filters::LevelFilter;
@@ -54,15 +56,21 @@ async fn run(config: Config) -> Result<(), StartError> {
         .await
         .map_err(StartError::Listener)?;
     tracing::info!("fastwa listening");
-    let state = AppState::new(config, store).await?;
-    serve(
+    let state = AppState::new(config, store, Arc::new(Unwired), Arc::new(SystemClock)).await?;
+    let served = serve(
         listener,
-        router(state),
+        router(state.clone()),
         terminate_signal(),
         CONNECTION_DRAIN,
     )
-    .await
-    .map_err(StartError::Listener)?;
+    .await;
+    if tokio::time::timeout(SESSION_CLOSE, sessions::stop_all(&state))
+        .await
+        .is_err()
+    {
+        tracing::warn!("sessions did not close inside the grace window");
+    }
+    served.map_err(StartError::Listener)?;
     tracing::info!("fastwa drained");
     Ok(())
 }
