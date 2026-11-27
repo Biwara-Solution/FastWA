@@ -132,6 +132,26 @@ async fn requests_reach(rig: &Rig, count: usize) -> Vec<Recorded> {
     );
 }
 
+async fn dead_letters_reach(rig: &Rig, count: i64) {
+    for _ in 0..200 {
+        if count_rows(rig.dir.path(), "dead_letters") >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("fewer than {count} events were dead lettered");
+}
+
+async fn outbox_drains(rig: &Rig) {
+    for _ in 0..200 {
+        if rig.store.due(u64::MAX, 10).await.unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the outbox still holds pending events");
+}
+
 async fn nothing_more_than(rig: &Rig, count: usize) {
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(rig.server.requests().len(), count);
@@ -272,6 +292,8 @@ async fn an_event_older_than_a_day_dead_letters_without_another_attempt() {
 
     rig.clock.advance(Duration::from_hours(25));
 
+    dead_letters_reach(&rig, 1).await;
+
     nothing_more_than(&rig, 1).await;
     assert_eq!(count_rows(rig.dir.path(), "dead_letters"), 1);
 }
@@ -310,9 +332,9 @@ async fn events_the_session_did_not_subscribe_to_are_dropped_not_sent() {
     register(&rig, "alpha", &["message.ack"]).await;
     queue(&rig, vec![event("alpha", 1, "evt_1")]).await;
 
-    nothing_more_than(&rig, 0).await;
+    outbox_drains(&rig).await;
 
-    assert_eq!(rig.store.due(u64::MAX, 10).await.unwrap().len(), 0);
+    assert_eq!(rig.server.requests().len(), 0);
 }
 
 #[tokio::test]
