@@ -22,6 +22,7 @@ use crate::json::ApiJson;
 use crate::multipart::{Parts, boundary_of};
 use crate::sending::{idempotency_key, sent_view, working_session};
 use crate::state::AppState;
+use crate::thumbnail::{ThumbnailError, jpeg_thumbnail};
 
 pub const RUNNING_JOBS: usize = 4;
 pub const QUEUED_JOBS: usize = 64;
@@ -277,6 +278,21 @@ async fn deliver(
     )
     .await?;
     let length = state.spool.length(prepared.file)?;
+    let thumbnail = if outgoing.kind == MediaKind::Image {
+        let (spool, image) = (state.spool.clone(), prepared.file);
+        match tokio::task::spawn_blocking(move || jpeg_thumbnail(&*spool, image))
+            .await
+            .map_err(|_| ApiError::Internal)?
+        {
+            Ok(jpeg) => Some(jpeg),
+            Err(error @ ThumbnailError::TooLarge { .. }) => {
+                return Err(ApiError::Invalid(error.to_string()));
+            }
+            Err(ThumbnailError::Unreadable) => None,
+        }
+    } else {
+        None
+    };
     let media = OutboundMedia {
         kind: outgoing.kind,
         mimetype: prepared.mimetype,
@@ -288,7 +304,7 @@ async fn deliver(
         spool: state.spool.clone() as Arc<dyn Spool>,
         file: prepared.file,
         length,
-        thumbnail: None,
+        thumbnail,
     };
     let sent = state
         .messages

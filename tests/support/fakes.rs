@@ -96,6 +96,7 @@ pub struct SentMedia {
     pub file_name: Option<String>,
     pub caption: Option<String>,
     pub bytes: Vec<u8>,
+    pub thumbnail: Option<Vec<u8>>,
 }
 
 pub struct FakeProtocol {
@@ -271,6 +272,7 @@ impl Protocol for FakeProtocol {
             file_name: media.file_name.clone(),
             caption: media.caption.as_ref().map(|text| text.expose().to_owned()),
             bytes,
+            thumbnail: media.thumbnail.clone(),
         });
         self.record(Call::SendMedia {
             session: session.clone(),

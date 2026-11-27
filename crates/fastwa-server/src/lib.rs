@@ -23,6 +23,7 @@ pub mod sessions;
 pub mod shell;
 pub mod spool;
 pub mod state;
+pub mod thumbnail;
 pub mod unseal;
 pub mod webhooks;
 

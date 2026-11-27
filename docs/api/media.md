@@ -63,6 +63,8 @@ Unknown fields are refused. The worker reads the first bytes of the file and ref
 
 An Ogg `voice` goes out as `audio/ogg; codecs=opus`.
 
+An `image` is sent with a JPEG thumbnail of at most 100 by 100 pixels, made in the worker. The size is read from the file header first, and an image above 40 megapixels (width times height) is refused without being decoded. An image the worker cannot decode is still sent, without a thumbnail. Other kinds get no thumbnail.
+
 A `video` that is not MP4, or that has `convert` set, is converted before it is sent: H.264 video, AAC audio, even width and height, and the index at the front of the file. The conversion runs in a sandbox, on a tmpfs, one at a time, and gives up after 120 seconds; see [../security.md](../security.md#media). The sent file is always `video/mp4`.
 
 Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
@@ -85,7 +87,7 @@ Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
 | `408` | The upload fell below 64 KB/s after 10 seconds, stalled for 10 seconds, or ran past 5 minutes. |
 | `409` | The key is `pending` or `unknown`. |
 | `413` | `size` is above the limit, `Content-Length` is far above the limit, the `json` part is larger than 64 KB, or the file part is longer than `size`. |
-| `422` | The `json` part does not fit the shape, the file is shorter than `size`, the digest does not match, the file is empty, its type is not allowed for the kind, a video cannot be converted (ffmpeg could not read it, or ran past its time or size limit), or the session is not `WORKING`. |
+| `422` | The `json` part does not fit the shape, the file is shorter than `size`, the digest does not match, the file is empty, its type is not allowed for the kind, a video cannot be converted (ffmpeg could not read it, or ran past its time or size limit), an image is above 40 megapixels, or the session is not `WORKING`. |
 | `429` | 4 jobs are running and 64 are waiting. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the send, or the connection failed. |
 | `503` | The spool is full, or the worker is above its memory or disk limit. |
@@ -124,7 +126,7 @@ Response `201` is the same as `POST /api/v2/send/media`.
 | `404` | The session does not exist or is `STOPPED`. |
 | `409` | The key is `pending` or `unknown`. |
 | `413` | The decoded file is above the limit. |
-| `422` | A field is missing or not valid, `file.data` is not base64, `file.url` is given, the file is empty, its type is not allowed for the route, a video cannot be converted, or the session is not `WORKING`. |
+| `422` | A field is missing or not valid, `file.data` is not base64, `file.url` is given, the file is empty, its type is not allowed for the route, a video cannot be converted, an image is above 40 megapixels, or the session is not `WORKING`. |
 | `429` | 4 jobs are running and 64 are waiting. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the send, or the connection failed. A failure while staging or uploading the file is recorded `failed` with code `0`, because nothing reached the recipient. |
 | `503` | The spool is full, or the worker is above its memory or disk limit. |

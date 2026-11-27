@@ -24,6 +24,7 @@ ureq.workspace = true
 sha2.workspace = true
 http-body-util.workspace = true
 futures-util.workspace = true
+image.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "test-util", "time"] }
 
 [lib]
