@@ -1,0 +1,241 @@
+use std::fmt;
+
+use serde::Deserialize;
+
+pub const SNIFF_BYTES: usize = 8192;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaKind {
+    Image,
+    Video,
+    Voice,
+    File,
+}
+
+impl fmt::Display for MediaKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Image => "image",
+            Self::Video => "video",
+            Self::Voice => "voice",
+            Self::File => "file",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Format {
+    Jpeg,
+    Png,
+    Gif,
+    Webp,
+    Mp4,
+    QuickTime,
+    ThreeGp,
+    Webm,
+    Avi,
+    Ogg,
+    Mp3,
+    M4a,
+    Aac,
+    Amr,
+    Wav,
+    Pdf,
+    Zip,
+    Ole,
+    Rtf,
+    Text,
+}
+
+impl Format {
+    #[must_use]
+    pub fn mime(self) -> &'static str {
+        match self {
+            Self::Jpeg => "image/jpeg",
+            Self::Png => "image/png",
+            Self::Gif => "image/gif",
+            Self::Webp => "image/webp",
+            Self::Mp4 => "video/mp4",
+            Self::QuickTime => "video/quicktime",
+            Self::ThreeGp => "video/3gpp",
+            Self::Webm => "video/webm",
+            Self::Avi => "video/x-msvideo",
+            Self::Ogg => "audio/ogg",
+            Self::Mp3 => "audio/mpeg",
+            Self::M4a => "audio/mp4",
+            Self::Aac => "audio/aac",
+            Self::Amr => "audio/amr",
+            Self::Wav => "audio/wav",
+            Self::Pdf => "application/pdf",
+            Self::Zip => "application/zip",
+            Self::Ole => "application/x-ole-storage",
+            Self::Rtf => "application/rtf",
+            Self::Text => "text/plain",
+        }
+    }
+
+    fn is_ambiguous(self) -> bool {
+        matches!(self, Self::Zip | Self::Ole | Self::Text)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MediaError {
+    #[error("this file type is not accepted as {0}")]
+    NotAllowed(MediaKind),
+    #[error("the file is empty")]
+    Empty,
+    #[error("the file is larger than the limit of {limit} bytes")]
+    TooLarge { limit: u64 },
+}
+
+const REFUSED_TEXT_STARTS: [&str; 6] = ["#!", "<?php", "<script", "<html", "<!doctype", "<svg"];
+
+fn is_plain_text(head: &[u8]) -> bool {
+    let text = match std::str::from_utf8(head) {
+        Ok(text) => text,
+        Err(error) if error.error_len().is_none() => {
+            std::str::from_utf8(&head[..error.valid_up_to()]).unwrap_or_default()
+        }
+        Err(_) => return false,
+    };
+    if text.is_empty()
+        || text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r' | '\u{c}'))
+    {
+        return false;
+    }
+    let start = text.trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
+    let lowered: String = start.chars().take(16).collect::<String>().to_lowercase();
+    !REFUSED_TEXT_STARTS
+        .iter()
+        .any(|refused| lowered.starts_with(refused))
+}
+
+fn ftyp_format(head: &[u8]) -> Option<Format> {
+    match head.get(8..12)? {
+        b"M4A " | b"M4B " => Some(Format::M4a),
+        b"qt  " => Some(Format::QuickTime),
+        [b'3', b'g', b'p' | b'2', _] => Some(Format::ThreeGp),
+        b"heic" | b"heix" | b"hevc" | b"mif1" | b"msf1" | b"avif" => None,
+        _ => Some(Format::Mp4),
+    }
+}
+
+fn riff_format(head: &[u8]) -> Option<Format> {
+    match head.get(8..12)? {
+        b"WEBP" => Some(Format::Webp),
+        b"AVI " => Some(Format::Avi),
+        b"WAVE" => Some(Format::Wav),
+        _ => None,
+    }
+}
+
+fn audio_frame_format(head: &[u8]) -> Option<Format> {
+    let (first, second) = (*head.first()?, *head.get(1)?);
+    if first != 0xFF || second & 0xE0 != 0xE0 {
+        return None;
+    }
+    if second & 0xF6 == 0xF0 {
+        Some(Format::Aac)
+    } else if second & 0x06 != 0 {
+        Some(Format::Mp3)
+    } else {
+        None
+    }
+}
+
+#[must_use]
+pub fn sniff(head: &[u8]) -> Option<Format> {
+    let signatures: [(&[u8], Format); 12] = [
+        (&[0xFF, 0xD8, 0xFF], Format::Jpeg),
+        (b"\x89PNG\r\n\x1a\n", Format::Png),
+        (b"GIF87a", Format::Gif),
+        (b"GIF89a", Format::Gif),
+        (&[0x1A, 0x45, 0xDF, 0xA3], Format::Webm),
+        (b"OggS", Format::Ogg),
+        (b"ID3", Format::Mp3),
+        (b"#!AMR", Format::Amr),
+        (b"%PDF-", Format::Pdf),
+        (b"PK\x03\x04", Format::Zip),
+        (
+            &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1],
+            Format::Ole,
+        ),
+        (b"{\\rtf", Format::Rtf),
+    ];
+    if let Some((_, format)) = signatures
+        .iter()
+        .find(|(signature, _)| head.starts_with(signature))
+    {
+        return Some(*format);
+    }
+    if head.starts_with(b"RIFF") {
+        return riff_format(head);
+    }
+    if head.get(4..8) == Some(b"ftyp") {
+        return ftyp_format(head);
+    }
+    audio_frame_format(head).or_else(|| is_plain_text(head).then_some(Format::Text))
+}
+
+#[must_use]
+pub fn allowed(kind: MediaKind, format: Format) -> bool {
+    match kind {
+        MediaKind::Image => matches!(
+            format,
+            Format::Jpeg | Format::Png | Format::Webp | Format::Gif
+        ),
+        MediaKind::Video => matches!(
+            format,
+            Format::Mp4 | Format::QuickTime | Format::ThreeGp | Format::Webm | Format::Avi
+        ),
+        MediaKind::Voice => matches!(
+            format,
+            Format::Ogg | Format::Mp3 | Format::M4a | Format::Aac | Format::Amr | Format::Wav
+        ),
+        MediaKind::File => true,
+    }
+}
+
+pub fn check(kind: MediaKind, head: &[u8]) -> Result<Format, MediaError> {
+    if head.is_empty() {
+        return Err(MediaError::Empty);
+    }
+    sniff(head)
+        .filter(|format| allowed(kind, *format))
+        .ok_or(MediaError::NotAllowed(kind))
+}
+
+pub fn check_size(length: u64, limit: u64) -> Result<(), MediaError> {
+    if length > limit {
+        return Err(MediaError::TooLarge { limit });
+    }
+    Ok(())
+}
+
+fn plausible_mime(text: &str) -> bool {
+    text.len() <= 100
+        && text.contains('/')
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() || byte == b' ')
+}
+
+#[must_use]
+pub fn mime_for(kind: MediaKind, format: Format, declared: Option<&str>) -> String {
+    if kind == MediaKind::Voice && format == Format::Ogg {
+        return "audio/ogg; codecs=opus".to_owned();
+    }
+    declared
+        .filter(|declared| format.is_ambiguous() && plausible_mime(declared))
+        .unwrap_or(format.mime())
+        .to_owned()
+}
+
+#[must_use]
+pub fn needs_conversion(kind: MediaKind, format: Format, forced: bool) -> bool {
+    kind == MediaKind::Video && (forced || format != Format::Mp4)
+}

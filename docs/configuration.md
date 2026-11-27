@@ -9,10 +9,14 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 | `WAHA_API_KEY` | none, required | The worker's admin API key. `WHATSAPP_API_KEY` is read when this is empty. It is hashed into the store at every start, so changing it rotates the key. |
 | `WAHA_WORKER_ID` | empty | Reported as `worker.id` by `GET /api/server/version`. |
 | `FASTWA_BIND` | `0.0.0.0:3000` | Address and port to listen on. |
-| `FASTWA_DATA_DIR` | `/data` | Directory that holds `fastwa.db`. The only writable path in the container. |
+| `FASTWA_DATA_DIR` | `/data` | Directory that holds `fastwa.db` and the `spool` folder. The only writable path in the container. |
 | `FASTWA_MASTER_KEY` | empty | 64 hex characters. When set, the store unseals at start. When empty, the worker starts sealed and `/readyz` answers `503` until the key arrives. |
 | `FASTWA_WEBHOOK_ALLOW` | empty | Comma-separated hosts that a session's webhook URL may point to. Empty refuses every webhook URL. See below. |
 | `FASTWA_MAX_BODY_BYTES` | `1048576` | Largest JSON request body. A bigger body gets `413`. |
+| `FASTWA_MAX_MEDIA_BYTES` | `26214400` | Largest media file, 25 MiB. A media send declaring more, or streaming more than it declared, gets `413`. |
+| `FASTWA_SPOOL_QUOTA_BYTES` | `2147483648` | Disk the encrypted media spool may use, 2 GiB. A send that would pass it gets `503`. |
+| `WHATSAPP_FILES_LIFETIME` | `600` | Seconds a received file stays available at `GET /api/files/{token}` before it is deleted. |
+| `WAHA_BASE_URL` | `http://localhost:3000` | Prefix of the `media.url` in a `message` webhook. Trailing slashes are dropped. |
 | `FASTWA_RATE_LIMIT_PER_SECOND` | `100` | Requests per second each API key may sustain. |
 | `FASTWA_RATE_LIMIT_BURST` | `200` | Requests a key may make at once before the limit bites. |
 | `FASTWA_CONCURRENT_STARTS` | `8` | WhatsApp handshakes allowed at the same time. |
@@ -30,7 +34,7 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 
 ## Ignored Wavely variables
 
-Wavely also sets `WAHA_API_KEY_EXCLUDE_PATH`, `WAHA_DASHBOARD_ENABLED`, `WHATSAPP_SWAGGER_ENABLED`, `WAHA_LOG_FORMAT`, `WHATSAPP_DEFAULT_ENGINE` and `TZ`. FastWA has no dashboard or Swagger, always logs JSON and always leaves only `/ping`, `/healthz` and `/readyz` open, so it ignores them. `WAHA_BASE_URL`, `WAHA_PUBLIC_URL` and `WHATSAPP_FILES_LIFETIME` are read when media arrives.
+Wavely also sets `WAHA_API_KEY_EXCLUDE_PATH`, `WAHA_DASHBOARD_ENABLED`, `WHATSAPP_SWAGGER_ENABLED`, `WAHA_LOG_FORMAT`, `WHATSAPP_DEFAULT_ENGINE` and `TZ`. FastWA has no dashboard or Swagger, always logs JSON and always leaves only `/ping`, `/healthz` and `/readyz` open, so it ignores them. `WAHA_PUBLIC_URL` is ignored; `WAHA_BASE_URL` builds the file links.
 
 ## Logs
 

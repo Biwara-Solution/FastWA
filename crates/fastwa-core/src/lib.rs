@@ -4,6 +4,7 @@
 pub mod capacity;
 pub mod domain;
 pub mod events;
+pub mod media;
 pub mod messages;
 pub mod pairing;
 pub mod port;

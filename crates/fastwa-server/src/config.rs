@@ -15,6 +15,10 @@ pub const SESSION_CLOSE: Duration = Duration::from_secs(10);
 const DEFAULT_BIND: &str = "0.0.0.0:3000";
 const DEFAULT_DATA_DIR: &str = "/data";
 const DEFAULT_MAX_BODY_BYTES: usize = 1_048_576;
+const DEFAULT_MAX_MEDIA_BYTES: u64 = 25 * 1024 * 1024;
+const DEFAULT_SPOOL_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const DEFAULT_FILES_LIFETIME_SECONDS: u64 = 600;
+const DEFAULT_BASE_URL: &str = "http://localhost:3000";
 const DEFAULT_RATE_PER_SECOND: u32 = 100;
 const DEFAULT_RATE_BURST: u32 = 200;
 const MASTER_KEY_BYTES: usize = 32;
@@ -100,6 +104,10 @@ pub struct Config {
     pub master_key: Option<Redacted>,
     pub webhook_allow: WebhookAllow,
     pub max_body_bytes: usize,
+    pub max_media_bytes: u64,
+    pub spool_quota_bytes: u64,
+    pub files_lifetime: Duration,
+    pub base_url: String,
     pub rate_per_second: u32,
     pub rate_burst: u32,
     pub concurrent_starts: usize,
@@ -179,6 +187,26 @@ impl Config {
                 "FASTWA_MAX_BODY_BYTES",
                 &DEFAULT_MAX_BODY_BYTES.to_string(),
             )?,
+            max_media_bytes: positive(
+                &lookup,
+                "FASTWA_MAX_MEDIA_BYTES",
+                &DEFAULT_MAX_MEDIA_BYTES.to_string(),
+            )?,
+            spool_quota_bytes: positive(
+                &lookup,
+                "FASTWA_SPOOL_QUOTA_BYTES",
+                &DEFAULT_SPOOL_QUOTA_BYTES.to_string(),
+            )?,
+            files_lifetime: Duration::from_secs(positive(
+                &lookup,
+                "WHATSAPP_FILES_LIFETIME",
+                &DEFAULT_FILES_LIFETIME_SECONDS.to_string(),
+            )?),
+            base_url: non_empty("WAHA_BASE_URL")
+                .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned())
+                .trim()
+                .trim_end_matches('/')
+                .to_owned(),
             rate_per_second: positive(
                 &lookup,
                 "FASTWA_RATE_LIMIT_PER_SECOND",
