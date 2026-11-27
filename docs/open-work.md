@@ -216,6 +216,11 @@
   `FASTWA_TEST_FFMPEG=<path to ffmpeg> cargo build -p fastwa-server && cargo test -p fastwa-tests --test media -- --ignored`.
   The first run, on x86-64 against `ffmpeg-n8.1.3-27-g8dca1586f4-linux64-lgpl-8.1`, passed. Add the step to CI
   once the workflow downloads the build.
+  To fetch the build again, take `FFMPEG_TAG`, `FFMPEG_BUILD` and the amd64 sha256 from the `ffmpeg` stage of the
+  `Dockerfile`, download
+  `https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/<FFMPEG_TAG>/ffmpeg-<FFMPEG_BUILD>-linux64-lgpl-8.1.tar.xz`,
+  check it with `sha256sum -c`, unpack it, and point `FASTWA_TEST_FFMPEG` at its `bin/ffmpeg`. The binary must run
+  inside the gate container, so unpack it where the container can read it.
 - Video conversion image: the ffmpeg stage builds for amd64 and arm64 and checks both sha256 sums, but the full
   image has not been built and run with a conversion. The seccomp list is written from an strace of one
   x86-64 conversion plus the syscalls glibc and ffmpeg's other code paths are known to use; the arm64 list is
