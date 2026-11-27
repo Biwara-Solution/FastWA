@@ -1,0 +1,290 @@
+use std::fmt;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use tokio::sync::mpsc;
+
+use crate::domain::{ChatId, MessageId, SessionName, SessionStatus};
+
+pub type UnixMillis = u64;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Redacted(String);
+
+impl Redacted {
+    #[must_use]
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Redacted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Redacted(..)")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AckLevel {
+    Server,
+    Device,
+    Read,
+    Played,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresenceState {
+    Offline,
+    Online,
+    Typing,
+    Recording,
+    Paused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProtocolEvent {
+    Qr(Redacted),
+    PairCode(Redacted),
+    Connected,
+    Disconnected {
+        reason: String,
+    },
+    LoggedOut {
+        reason: String,
+    },
+    Message {
+        id: MessageId,
+        chat: ChatId,
+        from_me: bool,
+        timestamp_secs: u64,
+        text: Option<Redacted>,
+    },
+    Ack {
+        id: MessageId,
+        chat: ChatId,
+        level: AckLevel,
+    },
+    Edited {
+        id: MessageId,
+        chat: ChatId,
+        text: Redacted,
+    },
+    Revoked {
+        id: MessageId,
+        chat: ChatId,
+    },
+    Reaction {
+        id: MessageId,
+        chat: ChatId,
+        emoji: String,
+    },
+    Presence {
+        chat: ChatId,
+        state: PresenceState,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProtocolError {
+    #[error("session is not connected")]
+    NotConnected,
+    #[error("WhatsApp refused the request with code {code}")]
+    Refused { code: u16 },
+    #[error("protocol failure: {0}")]
+    Failed(String),
+}
+
+#[async_trait]
+pub trait Protocol: Send + Sync {
+    async fn start(
+        &self,
+        session: &SessionName,
+    ) -> Result<mpsc::Receiver<ProtocolEvent>, ProtocolError>;
+    async fn stop(&self, session: &SessionName) -> Result<(), ProtocolError>;
+    async fn logout(&self, session: &SessionName) -> Result<(), ProtocolError>;
+    async fn send_text(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+        text: &str,
+    ) -> Result<(), ProtocolError>;
+    async fn mark_seen(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        ids: &[MessageId],
+    ) -> Result<(), ProtocolError>;
+    async fn set_typing(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        typing: bool,
+    ) -> Result<(), ProtocolError>;
+    async fn edit(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+        text: &str,
+    ) -> Result<(), ProtocolError>;
+    async fn delete(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+    ) -> Result<(), ProtocolError>;
+    async fn number_exists(
+        &self,
+        session: &SessionName,
+        phone: &str,
+    ) -> Result<Option<ChatId>, ProtocolError>;
+    async fn profile_picture_url(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+    ) -> Result<Option<String>, ProtocolError>;
+    async fn lookup_lid(
+        &self,
+        session: &SessionName,
+        id: &ChatId,
+    ) -> Result<Option<ChatId>, ProtocolError>;
+    async fn subscribe_presence(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+    ) -> Result<(), ProtocolError>;
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("store is sealed")]
+    Sealed,
+    #[error("store failure: {0}")]
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRecord {
+    pub name: SessionName,
+    pub status: SessionStatus,
+    pub config: String,
+}
+
+#[async_trait]
+pub trait SessionStore: Send + Sync {
+    async fn put(&self, record: &SessionRecord) -> Result<(), StoreError>;
+    async fn get(&self, name: &SessionName) -> Result<Option<SessionRecord>, StoreError>;
+    async fn list(&self) -> Result<Vec<SessionRecord>, StoreError>;
+    async fn set_status(&self, name: &SessionName, status: SessionStatus)
+    -> Result<(), StoreError>;
+    async fn delete(&self, name: &SessionName) -> Result<(), StoreError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxEvent {
+    pub session: SessionName,
+    pub chat: ChatId,
+    pub event: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxEntry {
+    pub id: u64,
+    pub event: OutboxEvent,
+    pub attempts: u32,
+    pub due_at: UnixMillis,
+}
+
+#[async_trait]
+pub trait Outbox: Send + Sync {
+    async fn enqueue(&self, event: OutboxEvent, now: UnixMillis) -> Result<u64, StoreError>;
+    async fn due(&self, now: UnixMillis, limit: usize) -> Result<Vec<OutboxEntry>, StoreError>;
+    async fn delivered(&self, id: u64) -> Result<(), StoreError>;
+    async fn retry_at(&self, id: u64, at: UnixMillis) -> Result<(), StoreError>;
+    async fn dead_letter(&self, id: u64) -> Result<(), StoreError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendState {
+    Pending,
+    Sent,
+    Failed { code: u16 },
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendRecord {
+    pub message_id: MessageId,
+    pub state: SendState,
+    pub created_at: UnixMillis,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reservation {
+    Fresh,
+    Existing(SendRecord),
+}
+
+#[async_trait]
+pub trait Idempotency: Send + Sync {
+    async fn begin(
+        &self,
+        key: &str,
+        message_id: &MessageId,
+        now: UnixMillis,
+    ) -> Result<Reservation, StoreError>;
+    async fn finish(&self, key: &str, state: SendState) -> Result<(), StoreError>;
+    async fn get(&self, key: &str) -> Result<Option<SendRecord>, StoreError>;
+    async fn pending(&self) -> Result<Vec<(String, SendRecord)>, StoreError>;
+    async fn sweep(&self, created_before: UnixMillis) -> Result<u64, StoreError>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SpoolId(pub u64);
+
+#[derive(Debug, thiserror::Error)]
+pub enum SpoolError {
+    #[error("spool quota is full")]
+    Full,
+    #[error("spool file not found")]
+    NotFound,
+    #[error("spool failure: {0}")]
+    Failed(String),
+}
+
+#[async_trait]
+pub trait Spool: Send + Sync {
+    async fn create(&self) -> Result<SpoolId, SpoolError>;
+    async fn append(&self, id: SpoolId, chunk: &[u8]) -> Result<(), SpoolError>;
+    async fn len(&self, id: SpoolId) -> Result<u64, SpoolError>;
+    async fn read_at(&self, id: SpoolId, offset: u64, max: usize) -> Result<Vec<u8>, SpoolError>;
+    async fn remove(&self, id: SpoolId) -> Result<(), SpoolError>;
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConvertError {
+    #[error("input is not a convertible video")]
+    Unsupported,
+    #[error("conversion exceeded its time or size limit")]
+    LimitExceeded,
+    #[error("conversion failure: {0}")]
+    Failed(String),
+}
+
+#[async_trait]
+pub trait Converter: Send + Sync {
+    async fn to_mp4(&self, input: SpoolId) -> Result<SpoolId, ConvertError>;
+}
+
+#[async_trait]
+pub trait Clock: Send + Sync {
+    fn now_millis(&self) -> UnixMillis;
+    async fn sleep(&self, duration: Duration);
+}

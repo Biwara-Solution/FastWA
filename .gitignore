@@ -6,3 +6,4 @@
 .env.*
 /spikes/**/data
 /spikes/target
+/.claude

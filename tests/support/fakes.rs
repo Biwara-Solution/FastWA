@@ -1,0 +1,547 @@
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
+use fastwa_core::port::{
+    Clock, ConvertError, Converter, Idempotency, Outbox, OutboxEntry, OutboxEvent, Protocol,
+    ProtocolError, ProtocolEvent, Reservation, SendRecord, SendState, SessionRecord, SessionStore,
+    Spool, SpoolError, SpoolId, StoreError, UnixMillis,
+};
+use tokio::sync::{mpsc, watch};
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Call {
+    Start(SessionName),
+    Stop(SessionName),
+    Logout(SessionName),
+    SendText {
+        session: SessionName,
+        chat: ChatId,
+        id: MessageId,
+    },
+    MarkSeen {
+        session: SessionName,
+        chat: ChatId,
+        ids: Vec<MessageId>,
+    },
+    SetTyping {
+        session: SessionName,
+        chat: ChatId,
+        typing: bool,
+    },
+    Edit {
+        session: SessionName,
+        chat: ChatId,
+        id: MessageId,
+    },
+    Delete {
+        session: SessionName,
+        chat: ChatId,
+        id: MessageId,
+    },
+    NumberExists {
+        session: SessionName,
+        phone: String,
+    },
+    ProfilePictureUrl {
+        session: SessionName,
+        chat: ChatId,
+    },
+    LookupLid {
+        session: SessionName,
+        id: ChatId,
+    },
+    SubscribePresence {
+        session: SessionName,
+        chat: ChatId,
+    },
+}
+
+pub struct FakeProtocol {
+    script: Vec<ProtocolEvent>,
+    calls: Mutex<Vec<Call>>,
+    known_numbers: Mutex<HashMap<String, ChatId>>,
+    picture_url: Mutex<Option<String>>,
+    lids: Mutex<HashMap<String, ChatId>>,
+    refuse_code: Mutex<Option<u16>>,
+}
+
+impl FakeProtocol {
+    #[must_use]
+    pub fn new(script: Vec<ProtocolEvent>) -> Self {
+        Self {
+            script,
+            calls: Mutex::new(Vec::new()),
+            known_numbers: Mutex::new(HashMap::new()),
+            picture_url: Mutex::new(None),
+            lids: Mutex::new(HashMap::new()),
+            refuse_code: Mutex::new(None),
+        }
+    }
+
+    #[must_use]
+    pub fn calls(&self) -> Vec<Call> {
+        locked(&self.calls).clone()
+    }
+
+    pub fn know_number(&self, phone: &str, chat: ChatId) {
+        locked(&self.known_numbers).insert(phone.to_owned(), chat);
+    }
+
+    pub fn set_picture_url(&self, url: &str) {
+        *locked(&self.picture_url) = Some(url.to_owned());
+    }
+
+    pub fn know_lid(&self, id: &ChatId, counterpart: ChatId) {
+        locked(&self.lids).insert(id.as_str().to_owned(), counterpart);
+    }
+
+    pub fn refuse_every_call_with(&self, code: u16) {
+        *locked(&self.refuse_code) = Some(code);
+    }
+
+    fn record(&self, call: Call) -> Result<(), ProtocolError> {
+        locked(&self.calls).push(call);
+        match *locked(&self.refuse_code) {
+            Some(code) => Err(ProtocolError::Refused { code }),
+            None => Ok(()),
+        }
+    }
+}
+
+#[async_trait]
+impl Protocol for FakeProtocol {
+    async fn start(
+        &self,
+        session: &SessionName,
+    ) -> Result<mpsc::Receiver<ProtocolEvent>, ProtocolError> {
+        self.record(Call::Start(session.clone()))?;
+        let (sender, receiver) = mpsc::channel(self.script.len().max(1));
+        for event in &self.script {
+            sender
+                .try_send(event.clone())
+                .map_err(|error| ProtocolError::Failed(error.to_string()))?;
+        }
+        Ok(receiver)
+    }
+
+    async fn stop(&self, session: &SessionName) -> Result<(), ProtocolError> {
+        self.record(Call::Stop(session.clone()))
+    }
+
+    async fn logout(&self, session: &SessionName) -> Result<(), ProtocolError> {
+        self.record(Call::Logout(session.clone()))
+    }
+
+    async fn send_text(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+        _text: &str,
+    ) -> Result<(), ProtocolError> {
+        self.record(Call::SendText {
+            session: session.clone(),
+            chat: chat.clone(),
+            id: id.clone(),
+        })
+    }
+
+    async fn mark_seen(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        ids: &[MessageId],
+    ) -> Result<(), ProtocolError> {
+        self.record(Call::MarkSeen {
+            session: session.clone(),
+            chat: chat.clone(),
+            ids: ids.to_vec(),
+        })
+    }
+
+    async fn set_typing(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        typing: bool,
+    ) -> Result<(), ProtocolError> {
+        self.record(Call::SetTyping {
+            session: session.clone(),
+            chat: chat.clone(),
+            typing,
+        })
+    }
+
+    async fn edit(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+        _text: &str,
+    ) -> Result<(), ProtocolError> {
+        self.record(Call::Edit {
+            session: session.clone(),
+            chat: chat.clone(),
+            id: id.clone(),
+        })
+    }
+
+    async fn delete(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+    ) -> Result<(), ProtocolError> {
+        self.record(Call::Delete {
+            session: session.clone(),
+            chat: chat.clone(),
+            id: id.clone(),
+        })
+    }
+
+    async fn number_exists(
+        &self,
+        session: &SessionName,
+        phone: &str,
+    ) -> Result<Option<ChatId>, ProtocolError> {
+        self.record(Call::NumberExists {
+            session: session.clone(),
+            phone: phone.to_owned(),
+        })?;
+        Ok(locked(&self.known_numbers).get(phone).cloned())
+    }
+
+    async fn profile_picture_url(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+    ) -> Result<Option<String>, ProtocolError> {
+        self.record(Call::ProfilePictureUrl {
+            session: session.clone(),
+            chat: chat.clone(),
+        })?;
+        Ok(locked(&self.picture_url).clone())
+    }
+
+    async fn lookup_lid(
+        &self,
+        session: &SessionName,
+        id: &ChatId,
+    ) -> Result<Option<ChatId>, ProtocolError> {
+        self.record(Call::LookupLid {
+            session: session.clone(),
+            id: id.clone(),
+        })?;
+        Ok(locked(&self.lids).get(id.as_str()).cloned())
+    }
+
+    async fn subscribe_presence(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+    ) -> Result<(), ProtocolError> {
+        self.record(Call::SubscribePresence {
+            session: session.clone(),
+            chat: chat.clone(),
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct FakeSessionStore {
+    records: Mutex<BTreeMap<String, SessionRecord>>,
+}
+
+#[async_trait]
+impl SessionStore for FakeSessionStore {
+    async fn put(&self, record: &SessionRecord) -> Result<(), StoreError> {
+        locked(&self.records).insert(record.name.as_str().to_owned(), record.clone());
+        Ok(())
+    }
+
+    async fn get(&self, name: &SessionName) -> Result<Option<SessionRecord>, StoreError> {
+        Ok(locked(&self.records).get(name.as_str()).cloned())
+    }
+
+    async fn list(&self) -> Result<Vec<SessionRecord>, StoreError> {
+        Ok(locked(&self.records).values().cloned().collect())
+    }
+
+    async fn set_status(
+        &self,
+        name: &SessionName,
+        status: SessionStatus,
+    ) -> Result<(), StoreError> {
+        match locked(&self.records).get_mut(name.as_str()) {
+            Some(record) => {
+                record.status = status;
+                Ok(())
+            }
+            None => Err(StoreError::Failed("no such session".into())),
+        }
+    }
+
+    async fn delete(&self, name: &SessionName) -> Result<(), StoreError> {
+        locked(&self.records).remove(name.as_str());
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct FakeOutbox {
+    entries: Mutex<Vec<OutboxEntry>>,
+    dead: Mutex<Vec<OutboxEntry>>,
+    next_id: AtomicU64,
+}
+
+impl FakeOutbox {
+    #[must_use]
+    pub fn dead_letters(&self) -> Vec<OutboxEntry> {
+        locked(&self.dead).clone()
+    }
+
+    #[must_use]
+    pub fn pending(&self) -> Vec<OutboxEntry> {
+        locked(&self.entries).clone()
+    }
+}
+
+#[async_trait]
+impl Outbox for FakeOutbox {
+    async fn enqueue(&self, event: OutboxEvent, now: UnixMillis) -> Result<u64, StoreError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        locked(&self.entries).push(OutboxEntry {
+            id,
+            event,
+            attempts: 0,
+            due_at: now,
+        });
+        Ok(id)
+    }
+
+    async fn due(&self, now: UnixMillis, limit: usize) -> Result<Vec<OutboxEntry>, StoreError> {
+        Ok(locked(&self.entries)
+            .iter()
+            .filter(|entry| entry.due_at <= now)
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+
+    async fn delivered(&self, id: u64) -> Result<(), StoreError> {
+        locked(&self.entries).retain(|entry| entry.id != id);
+        Ok(())
+    }
+
+    async fn retry_at(&self, id: u64, at: UnixMillis) -> Result<(), StoreError> {
+        if let Some(entry) = locked(&self.entries)
+            .iter_mut()
+            .find(|entry| entry.id == id)
+        {
+            entry.attempts += 1;
+            entry.due_at = at;
+        }
+        Ok(())
+    }
+
+    async fn dead_letter(&self, id: u64) -> Result<(), StoreError> {
+        let mut entries = locked(&self.entries);
+        if let Some(position) = entries.iter().position(|entry| entry.id == id) {
+            locked(&self.dead).push(entries.remove(position));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct FakeIdempotency {
+    records: Mutex<BTreeMap<String, SendRecord>>,
+}
+
+#[async_trait]
+impl Idempotency for FakeIdempotency {
+    async fn begin(
+        &self,
+        key: &str,
+        message_id: &MessageId,
+        now: UnixMillis,
+    ) -> Result<Reservation, StoreError> {
+        let mut records = locked(&self.records);
+        if let Some(existing) = records.get(key) {
+            return Ok(Reservation::Existing(existing.clone()));
+        }
+        records.insert(
+            key.to_owned(),
+            SendRecord {
+                message_id: message_id.clone(),
+                state: SendState::Pending,
+                created_at: now,
+            },
+        );
+        Ok(Reservation::Fresh)
+    }
+
+    async fn finish(&self, key: &str, state: SendState) -> Result<(), StoreError> {
+        match locked(&self.records).get_mut(key) {
+            Some(record) => {
+                record.state = state;
+                Ok(())
+            }
+            None => Err(StoreError::Failed("no such key".into())),
+        }
+    }
+
+    async fn get(&self, key: &str) -> Result<Option<SendRecord>, StoreError> {
+        Ok(locked(&self.records).get(key).cloned())
+    }
+
+    async fn pending(&self) -> Result<Vec<(String, SendRecord)>, StoreError> {
+        Ok(locked(&self.records)
+            .iter()
+            .filter(|(_, record)| record.state == SendState::Pending)
+            .map(|(key, record)| (key.clone(), record.clone()))
+            .collect())
+    }
+
+    async fn sweep(&self, created_before: UnixMillis) -> Result<u64, StoreError> {
+        let mut records = locked(&self.records);
+        let before = records.len();
+        records.retain(|_, record| record.created_at >= created_before);
+        Ok((before - records.len()) as u64)
+    }
+}
+
+#[derive(Default)]
+pub struct FakeSpool {
+    files: Mutex<HashMap<u64, Vec<u8>>>,
+    next_id: AtomicU64,
+}
+
+#[async_trait]
+impl Spool for FakeSpool {
+    async fn create(&self) -> Result<SpoolId, SpoolError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        locked(&self.files).insert(id, Vec::new());
+        Ok(SpoolId(id))
+    }
+
+    async fn append(&self, id: SpoolId, chunk: &[u8]) -> Result<(), SpoolError> {
+        locked(&self.files)
+            .get_mut(&id.0)
+            .map(|file| file.extend_from_slice(chunk))
+            .ok_or(SpoolError::NotFound)
+    }
+
+    async fn len(&self, id: SpoolId) -> Result<u64, SpoolError> {
+        locked(&self.files)
+            .get(&id.0)
+            .map(|file| file.len() as u64)
+            .ok_or(SpoolError::NotFound)
+    }
+
+    async fn read_at(&self, id: SpoolId, offset: u64, max: usize) -> Result<Vec<u8>, SpoolError> {
+        let files = locked(&self.files);
+        let file = files.get(&id.0).ok_or(SpoolError::NotFound)?;
+        let start = usize::try_from(offset).map_or(file.len(), |start| start.min(file.len()));
+        let end = start.saturating_add(max).min(file.len());
+        Ok(file[start..end].to_vec())
+    }
+
+    async fn remove(&self, id: SpoolId) -> Result<(), SpoolError> {
+        locked(&self.files)
+            .remove(&id.0)
+            .map(|_| ())
+            .ok_or(SpoolError::NotFound)
+    }
+}
+
+pub struct FakeConverter {
+    spool: Arc<FakeSpool>,
+}
+
+impl FakeConverter {
+    #[must_use]
+    pub fn new(spool: Arc<FakeSpool>) -> Self {
+        Self { spool }
+    }
+}
+
+#[async_trait]
+impl Converter for FakeConverter {
+    async fn to_mp4(&self, input: SpoolId) -> Result<SpoolId, ConvertError> {
+        let bytes = self
+            .spool
+            .read_at(input, 0, usize::MAX)
+            .await
+            .map_err(|_| ConvertError::Unsupported)?;
+        let output = self
+            .spool
+            .create()
+            .await
+            .map_err(|error| ConvertError::Failed(error.to_string()))?;
+        self.spool
+            .append(output, &bytes)
+            .await
+            .map_err(|error| ConvertError::Failed(error.to_string()))?;
+        Ok(output)
+    }
+}
+
+pub struct FakeClock {
+    now: watch::Sender<UnixMillis>,
+}
+
+impl FakeClock {
+    #[must_use]
+    pub fn new(start_millis: UnixMillis) -> Self {
+        Self {
+            now: watch::channel(start_millis).0,
+        }
+    }
+
+    pub fn advance(&self, duration: Duration) {
+        self.now
+            .send_modify(|now| *now = now.saturating_add(millis(duration)));
+    }
+}
+
+#[async_trait]
+impl Clock for FakeClock {
+    fn now_millis(&self) -> UnixMillis {
+        *self.now.borrow()
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        let deadline = self.now_millis().saturating_add(millis(duration));
+        let mut ticks = self.now.subscribe();
+        let _ = ticks.wait_for(|now| *now >= deadline).await;
+    }
+}
+
+#[derive(Default)]
+pub struct WebhookSink {
+    bodies: Mutex<Vec<String>>,
+}
+
+impl WebhookSink {
+    pub fn record(&self, body: &str) {
+        locked(&self.bodies).push(body.to_owned());
+    }
+
+    #[must_use]
+    pub fn bodies(&self) -> Vec<String> {
+        locked(&self.bodies).clone()
+    }
+}

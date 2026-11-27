@@ -9,7 +9,9 @@ publish.workspace = true
 fastwa-core = { path = "../crates/fastwa-core" }
 fastwa-store = { path = "../crates/fastwa-store" }
 fastwa-whatsapp = { path = "../crates/fastwa-whatsapp" }
+async-trait.workspace = true
 serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
 
 [lib]
 path = "lib.rs"

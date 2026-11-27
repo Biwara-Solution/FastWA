@@ -11,3 +11,5 @@ workspace = true
 [dependencies]
 serde.workspace = true
 thiserror.workspace = true
+async-trait.workspace = true
+tokio = { workspace = true, features = ["sync"] }
