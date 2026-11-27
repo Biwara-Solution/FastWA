@@ -179,3 +179,10 @@
 - Release: the workflow has been checked with actionlint and the image built, scanned and run
   locally; the workflow itself has not run on GitHub. Task 1.25's done-when needs a pushed tag and a
   pull from a Wavely host.
+
+- Drills: nothing has run against a live container. The crash drill uses the messages route as the
+  oracle for ids seen before a kill, which needs the inbound hook to record the person's own-chat
+  messages there. If it does not, read the ids from a receiver that answers `503` first instead.
+- Drills: `docker restart` sends `SIGTERM`, which writes `STOPPED`, so the restart drill starts the
+  sessions itself. The resume-on-boot path is covered by the crash drill only. Decide whether shutdown
+  should keep `WORKING` so a plain restart resumes sessions, as the resume entry above asks.
