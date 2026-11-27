@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -75,6 +75,9 @@ pub struct FakeProtocol {
     picture_url: Mutex<Option<String>>,
     lids: Mutex<HashMap<String, ChatId>>,
     refuse_code: Mutex<Option<u16>>,
+    start_gate: watch::Sender<bool>,
+    starts_in_flight: AtomicUsize,
+    peak_starts_in_flight: AtomicUsize,
 }
 
 impl FakeProtocol {
@@ -87,7 +90,28 @@ impl FakeProtocol {
             picture_url: Mutex::new(None),
             lids: Mutex::new(HashMap::new()),
             refuse_code: Mutex::new(None),
+            start_gate: watch::channel(true).0,
+            starts_in_flight: AtomicUsize::new(0),
+            peak_starts_in_flight: AtomicUsize::new(0),
         }
+    }
+
+    pub fn hold_starts(&self) {
+        self.start_gate.send_replace(false);
+    }
+
+    pub fn release_starts(&self) {
+        self.start_gate.send_replace(true);
+    }
+
+    #[must_use]
+    pub fn starts_in_flight(&self) -> usize {
+        self.starts_in_flight.load(Ordering::SeqCst)
+    }
+
+    #[must_use]
+    pub fn peak_starts_in_flight(&self) -> usize {
+        self.peak_starts_in_flight.load(Ordering::SeqCst)
     }
 
     #[must_use]
@@ -127,6 +151,11 @@ impl Protocol for FakeProtocol {
         session: &SessionName,
     ) -> Result<mpsc::Receiver<ProtocolEvent>, ProtocolError> {
         self.record(Call::Start(session.clone()))?;
+        let in_flight = self.starts_in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak_starts_in_flight
+            .fetch_max(in_flight, Ordering::SeqCst);
+        let _ = self.start_gate.subscribe().wait_for(|open| *open).await;
+        self.starts_in_flight.fetch_sub(1, Ordering::SeqCst);
         let (sender, receiver) = mpsc::channel(self.script.len().max(1));
         for event in &self.script {
             sender
@@ -262,6 +291,14 @@ impl Protocol for FakeProtocol {
 #[derive(Default)]
 pub struct FakeSessionStore {
     records: Mutex<BTreeMap<String, SessionRecord>>,
+    status_history: Mutex<Vec<SessionStatus>>,
+}
+
+impl FakeSessionStore {
+    #[must_use]
+    pub fn status_history(&self) -> Vec<SessionStatus> {
+        locked(&self.status_history).clone()
+    }
 }
 
 #[async_trait]
@@ -287,6 +324,7 @@ impl SessionStore for FakeSessionStore {
         match locked(&self.records).get_mut(name.as_str()) {
             Some(record) => {
                 record.status = status;
+                locked(&self.status_history).push(status);
                 Ok(())
             }
             None => Err(StoreError::Failed("no such session".into())),

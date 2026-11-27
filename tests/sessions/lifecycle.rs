@@ -1,0 +1,316 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use fastwa_core::domain::{SessionName, SessionStatus};
+use fastwa_core::port::{ProtocolEvent, Redacted, SessionRecord, SessionStore};
+use fastwa_core::sessions::{
+    BACKOFF_CAP, BACKOFF_FLOOR, DEFAULT_CONCURRENT_STARTS, Input, Jitter, SessionState, Sessions,
+    backoff, backoff_ceiling,
+};
+use fastwa_tests::fakes::{Call, FakeClock, FakeProtocol, FakeSessionStore};
+
+struct FixedJitter(f64);
+
+impl Jitter for FixedJitter {
+    fn fraction(&self) -> f64 {
+        self.0
+    }
+}
+
+struct Rig {
+    protocol: Arc<FakeProtocol>,
+    store: Arc<FakeSessionStore>,
+    clock: Arc<FakeClock>,
+    sessions: Arc<Sessions>,
+}
+
+fn rig(script: Vec<ProtocolEvent>, jitter: f64, limit: usize) -> Rig {
+    let protocol = Arc::new(FakeProtocol::new(script));
+    let store = Arc::new(FakeSessionStore::default());
+    let clock = Arc::new(FakeClock::new(0));
+    let sessions = Arc::new(Sessions::new(
+        protocol.clone(),
+        store.clone(),
+        clock.clone(),
+        Arc::new(FixedJitter(jitter)),
+        limit,
+    ));
+    Rig {
+        protocol,
+        store,
+        clock,
+        sessions,
+    }
+}
+
+fn name(value: &str) -> SessionName {
+    SessionName::try_from(value).unwrap()
+}
+
+async fn register(store: &FakeSessionStore, name: &SessionName) {
+    store
+        .put(&SessionRecord {
+            name: name.clone(),
+            status: SessionStatus::Stopped,
+            config: String::new(),
+        })
+        .await
+        .unwrap();
+}
+
+async fn settle() {
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+}
+
+fn starts(protocol: &FakeProtocol) -> usize {
+    protocol
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, Call::Start(_)))
+        .count()
+}
+
+fn state(status: SessionStatus, reason: Option<&str>) -> SessionState {
+    SessionState {
+        status,
+        reason: reason.map(str::to_owned),
+    }
+}
+
+#[test]
+fn every_transition_of_the_machine() {
+    use SessionStatus::{Failed, ScanQrCode, Starting, Stopped, Working};
+    let dropped = || Input::Dropped("lost".into());
+    let logged_out = || Input::LoggedOut("phone".into());
+    let table = [
+        (Stopped, Input::Start, Some(Starting)),
+        (Failed, Input::Start, Some(Starting)),
+        (Starting, Input::QrIssued, Some(ScanQrCode)),
+        (ScanQrCode, Input::QrIssued, Some(ScanQrCode)),
+        (Starting, Input::Connected, Some(Working)),
+        (ScanQrCode, Input::Connected, Some(Working)),
+        (Starting, dropped(), Some(Failed)),
+        (ScanQrCode, dropped(), Some(Failed)),
+        (Working, dropped(), Some(Failed)),
+        (Starting, logged_out(), Some(Failed)),
+        (ScanQrCode, logged_out(), Some(Failed)),
+        (Working, logged_out(), Some(Failed)),
+        (Starting, Input::Stop, Some(Stopped)),
+        (ScanQrCode, Input::Stop, Some(Stopped)),
+        (Working, Input::Stop, Some(Stopped)),
+        (Failed, Input::Stop, Some(Stopped)),
+        (Stopped, Input::Stop, None),
+        (Stopped, Input::QrIssued, None),
+        (Stopped, Input::Connected, None),
+        (Stopped, dropped(), None),
+        (Stopped, logged_out(), None),
+        (Starting, Input::Start, None),
+        (ScanQrCode, Input::Start, None),
+        (Working, Input::Start, None),
+        (Working, Input::QrIssued, None),
+        (Working, Input::Connected, None),
+        (Failed, Input::QrIssued, None),
+        (Failed, Input::Connected, None),
+        (Failed, dropped(), None),
+        (Failed, logged_out(), None),
+    ];
+    for (from, input, expected) in table {
+        let next = state(from, None).apply(&input).map(|next| next.status);
+        assert_eq!(next, expected, "{from:?} on {input:?}");
+    }
+}
+
+#[test]
+fn failed_keeps_its_reason_and_other_states_carry_none() {
+    let failed = state(SessionStatus::Working, None)
+        .apply(&Input::Dropped("link lost".into()))
+        .unwrap();
+    assert_eq!(failed, state(SessionStatus::Failed, Some("link lost")));
+    let restarted = failed.apply(&Input::Start).unwrap();
+    assert_eq!(restarted, state(SessionStatus::Starting, None));
+}
+
+#[tokio::test]
+async fn walks_starting_qr_working_failed_in_order() {
+    let rig = rig(
+        vec![
+            ProtocolEvent::Qr(Redacted::new("qr".into())),
+            ProtocolEvent::Connected,
+            ProtocolEvent::Disconnected {
+                reason: "network".into(),
+            },
+        ],
+        0.5,
+        DEFAULT_CONCURRENT_STARTS,
+    );
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = {
+        let sessions = rig.sessions.clone();
+        let session = session.clone();
+        tokio::spawn(async move { sessions.run(&session).await })
+    };
+    settle().await;
+    assert_eq!(
+        rig.store.status_history(),
+        [
+            SessionStatus::Starting,
+            SessionStatus::ScanQrCode,
+            SessionStatus::Working,
+            SessionStatus::Failed
+        ]
+    );
+    assert_eq!(
+        rig.sessions.state(&session),
+        state(SessionStatus::Failed, Some("network"))
+    );
+    runner.abort();
+}
+
+#[tokio::test]
+async fn stop_ends_in_stopped_and_tells_the_protocol() {
+    let rig = rig(vec![ProtocolEvent::Connected], 0.5, 8);
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = {
+        let sessions = rig.sessions.clone();
+        let session = session.clone();
+        tokio::spawn(async move { sessions.run(&session).await })
+    };
+    settle().await;
+    runner.abort();
+    rig.sessions.stop(&session).await.unwrap();
+    assert_eq!(
+        rig.sessions.state(&session),
+        state(SessionStatus::Stopped, None)
+    );
+    assert!(rig.protocol.calls().contains(&Call::Stop(session)));
+}
+
+#[tokio::test]
+async fn fifty_starts_never_run_more_than_the_limit() {
+    for limit in [DEFAULT_CONCURRENT_STARTS, 2] {
+        let rig = rig(vec![ProtocolEvent::Connected], 0.5, limit);
+        rig.protocol.hold_starts();
+        let mut runners = Vec::new();
+        for index in 0..50 {
+            let session = name(&format!("s{index}"));
+            register(&rig.store, &session).await;
+            let sessions = rig.sessions.clone();
+            runners.push(tokio::spawn(async move { sessions.run(&session).await }));
+        }
+        settle().await;
+        assert_eq!(rig.protocol.starts_in_flight(), limit);
+        assert_eq!(starts(&rig.protocol), limit);
+        rig.protocol.release_starts();
+        settle().await;
+        assert_eq!(starts(&rig.protocol), 50);
+        assert_eq!(rig.protocol.peak_starts_in_flight(), limit);
+        runners.iter().for_each(tokio::task::JoinHandle::abort);
+    }
+}
+
+#[test]
+fn backoff_stays_inside_its_bounds() {
+    assert_eq!(BACKOFF_FLOOR, Duration::from_secs(2));
+    assert_eq!(BACKOFF_CAP, Duration::from_secs(300));
+    assert_eq!(backoff_ceiling(0), Duration::from_secs(2));
+    assert_eq!(backoff_ceiling(1), Duration::from_secs(4));
+    assert_eq!(backoff_ceiling(7), Duration::from_secs(256));
+    assert_eq!(backoff_ceiling(8), BACKOFF_CAP);
+    assert_eq!(backoff_ceiling(u32::MAX), BACKOFF_CAP);
+    let mut previous = Duration::ZERO;
+    for attempt in (0..70).chain([u32::MAX]) {
+        let ceiling = backoff_ceiling(attempt);
+        assert!(ceiling >= previous && ceiling >= BACKOFF_FLOOR && ceiling <= BACKOFF_CAP);
+        previous = ceiling;
+        for fraction in [0.0, 0.25, 0.5, 0.999_999, 1.0, 7.0, -3.0, f64::NAN] {
+            assert!(
+                backoff(attempt, fraction) <= ceiling,
+                "attempt {attempt} fraction {fraction}"
+            );
+        }
+        assert_eq!(backoff(attempt, 0.0), Duration::ZERO);
+    }
+    assert_eq!(backoff(1, 0.5), Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn failed_starts_retry_with_growing_jittered_delay() {
+    let rig = rig(Vec::new(), 0.5, 8);
+    rig.protocol.refuse_every_call_with(500);
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = {
+        let sessions = rig.sessions.clone();
+        let session = session.clone();
+        tokio::spawn(async move { sessions.run(&session).await })
+    };
+    settle().await;
+    assert_eq!(starts(&rig.protocol), 1);
+    assert_eq!(rig.sessions.state(&session).status, SessionStatus::Failed);
+    for (wait_ms, expected_starts) in [(999, 1), (1, 2), (1_999, 2), (1, 3), (3_999, 3), (1, 4)] {
+        rig.clock.advance(Duration::from_millis(wait_ms));
+        settle().await;
+        assert_eq!(starts(&rig.protocol), expected_starts, "after {wait_ms} ms");
+    }
+    runner.abort();
+}
+
+#[tokio::test]
+async fn a_dropped_connection_reconnects_after_the_jittered_delay() {
+    let rig = rig(vec![ProtocolEvent::Connected], 0.5, 8);
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = {
+        let sessions = rig.sessions.clone();
+        let session = session.clone();
+        tokio::spawn(async move { sessions.run(&session).await })
+    };
+    settle().await;
+    assert_eq!(starts(&rig.protocol), 1);
+    rig.clock.advance(Duration::from_millis(999));
+    settle().await;
+    assert_eq!(starts(&rig.protocol), 1);
+    rig.clock.advance(Duration::from_millis(1));
+    settle().await;
+    assert_eq!(starts(&rig.protocol), 2);
+    runner.abort();
+}
+
+#[tokio::test]
+async fn a_logout_or_ban_ends_in_failed_with_its_reason_and_stops_reconnecting() {
+    for reason in ["logged out from the phone", "account banned"] {
+        let rig = rig(
+            vec![
+                ProtocolEvent::Connected,
+                ProtocolEvent::LoggedOut {
+                    reason: reason.into(),
+                },
+            ],
+            0.5,
+            8,
+        );
+        let session = name("alpha");
+        register(&rig.store, &session).await;
+        let sessions = rig.sessions.clone();
+        let runner = {
+            let session = session.clone();
+            tokio::spawn(async move { sessions.run(&session).await })
+        };
+        runner.await.unwrap().unwrap();
+        assert_eq!(
+            rig.sessions.state(&session),
+            state(SessionStatus::Failed, Some(reason))
+        );
+        rig.clock.advance(BACKOFF_CAP * 3);
+        settle().await;
+        assert_eq!(starts(&rig.protocol), 1);
+        assert_eq!(
+            rig.store.get(&session).await.unwrap().unwrap().status,
+            SessionStatus::Failed
+        );
+    }
+}

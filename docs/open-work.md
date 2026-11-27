@@ -11,3 +11,10 @@
   small pool or `spawn_blocking` if read concurrency shows up in the soak test.
 - `fastwa-store` keys: an empty session list on a key is stored as given. Task 2.10 decides whether
   empty means every session or none.
+
+- `fastwa-core::sessions::Sessions::run` reads protocol events for the lifecycle only. QR values,
+  pair codes and inbound messages are dropped inside the loop. Task 1.13 (pairing) and task 1.14
+  (outbox) must give `run` a sink for them before they can serve or store those events.
+- `Sessions::run` leaves cancellation to the caller: the server spawns it, aborts the task, then
+  calls `Sessions::stop`. A ban reaches the loop as `ProtocolEvent::LoggedOut`, so the adapter in
+  task 1.8 must map a ban to that event with its reason.

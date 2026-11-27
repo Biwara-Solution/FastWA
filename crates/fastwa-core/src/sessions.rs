@@ -1,0 +1,189 @@
+use std::collections::HashMap;
+use std::hash::{BuildHasher, Hasher, RandomState};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use tokio::sync::Semaphore;
+
+use crate::domain::{SessionName, SessionStatus as S};
+use crate::port::{Clock, Protocol, ProtocolError, ProtocolEvent, SessionStore, StoreError};
+
+pub const DEFAULT_CONCURRENT_STARTS: usize = 8;
+pub const BACKOFF_FLOOR: Duration = Duration::from_secs(2);
+pub const BACKOFF_CAP: Duration = Duration::from_secs(300);
+
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error("session store failed: {0}")]
+    Store(#[from] StoreError),
+    #[error("protocol failed: {0}")]
+    Protocol(#[from] ProtocolError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Input {
+    Start,
+    QrIssued,
+    Connected,
+    Dropped(String),
+    LoggedOut(String),
+    Stop,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionState {
+    pub status: S,
+    pub reason: Option<String>,
+}
+
+impl Default for SessionState {
+    fn default() -> Self {
+        Self {
+            status: S::Stopped,
+            reason: None,
+        }
+    }
+}
+
+impl SessionState {
+    #[must_use]
+    pub fn apply(&self, input: &Input) -> Option<Self> {
+        let status = match (self.status, input) {
+            (S::Stopped | S::Failed, Input::Start) => S::Starting,
+            (S::Starting | S::ScanQrCode, Input::QrIssued) => S::ScanQrCode,
+            (S::Starting | S::ScanQrCode, Input::Connected) => S::Working,
+            (S::Starting | S::ScanQrCode | S::Working, Input::Dropped(_) | Input::LoggedOut(_)) => {
+                S::Failed
+            }
+            (S::Starting | S::ScanQrCode | S::Working | S::Failed, Input::Stop) => S::Stopped,
+            _ => return None,
+        };
+        let reason = match input {
+            Input::Dropped(reason) | Input::LoggedOut(reason) => Some(reason.clone()),
+            _ => None,
+        };
+        Some(Self { status, reason })
+    }
+}
+
+pub trait Jitter: Send + Sync {
+    fn fraction(&self) -> f64;
+}
+
+pub struct SystemJitter;
+
+impl Jitter for SystemJitter {
+    fn fraction(&self) -> f64 {
+        let random = RandomState::new().build_hasher().finish() >> 32;
+        f64::from(u32::try_from(random).unwrap_or(0)) / 4_294_967_296.0
+    }
+}
+
+#[must_use]
+pub fn backoff_ceiling(attempt: u32) -> Duration {
+    let doublings = 1u32.checked_shl(attempt).unwrap_or(u32::MAX);
+    BACKOFF_FLOOR.saturating_mul(doublings).min(BACKOFF_CAP)
+}
+
+#[must_use]
+pub fn backoff(attempt: u32, fraction: f64) -> Duration {
+    let ceiling = backoff_ceiling(attempt);
+    Duration::try_from_secs_f64(ceiling.as_secs_f64() * fraction.clamp(0.0, 1.0))
+        .map_or(ceiling, |delay| delay.min(ceiling))
+}
+
+pub struct Sessions {
+    protocol: Arc<dyn Protocol>,
+    store: Arc<dyn SessionStore>,
+    clock: Arc<dyn Clock>,
+    jitter: Arc<dyn Jitter>,
+    start_slots: Semaphore,
+    states: Mutex<HashMap<SessionName, SessionState>>,
+}
+
+impl Sessions {
+    #[must_use]
+    pub fn new(
+        protocol: Arc<dyn Protocol>,
+        store: Arc<dyn SessionStore>,
+        clock: Arc<dyn Clock>,
+        jitter: Arc<dyn Jitter>,
+        concurrent_starts: usize,
+    ) -> Self {
+        Self {
+            protocol,
+            store,
+            clock,
+            jitter,
+            start_slots: Semaphore::new(concurrent_starts),
+            states: Mutex::new(HashMap::new()),
+        }
+    }
+
+    #[must_use]
+    pub fn state(&self, name: &SessionName) -> SessionState {
+        self.states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub async fn stop(&self, name: &SessionName) -> Result<(), SessionError> {
+        self.protocol.stop(name).await?;
+        self.transition(name, Input::Stop).await
+    }
+
+    pub async fn run(&self, name: &SessionName) -> Result<(), SessionError> {
+        let mut attempt = 0u32;
+        loop {
+            self.transition(name, Input::Start).await?;
+            let mut slot = self.start_slots.acquire().await.ok();
+            let reason = match self.protocol.start(name).await {
+                Err(error) => error.to_string(),
+                Ok(mut events) => loop {
+                    match events.recv().await {
+                        Some(ProtocolEvent::Qr(_) | ProtocolEvent::PairCode(_)) => {
+                            slot = None;
+                            self.transition(name, Input::QrIssued).await?;
+                        }
+                        Some(ProtocolEvent::Connected) => {
+                            slot = None;
+                            attempt = 0;
+                            self.transition(name, Input::Connected).await?;
+                        }
+                        Some(ProtocolEvent::LoggedOut { reason }) => {
+                            self.transition(name, Input::LoggedOut(reason)).await?;
+                            return Ok(());
+                        }
+                        Some(ProtocolEvent::Disconnected { reason }) => break reason,
+                        Some(_) => {}
+                        None => break "connection closed".to_owned(),
+                    }
+                },
+            };
+            drop(slot);
+            self.transition(name, Input::Dropped(reason)).await?;
+            self.clock
+                .sleep(backoff(attempt, self.jitter.fraction()))
+                .await;
+            attempt = attempt.saturating_add(1);
+        }
+    }
+
+    async fn transition(&self, name: &SessionName, input: Input) -> Result<(), SessionError> {
+        let updated = {
+            let mut states = self.states.lock().unwrap_or_else(PoisonError::into_inner);
+            let current = states.entry(name.clone()).or_default();
+            let Some(next) = current.apply(&input) else {
+                return Ok(());
+            };
+            let updated = next.status;
+            *current = next;
+            updated
+        };
+        self.store.set_status(name, updated).await?;
+        Ok(())
+    }
+}
