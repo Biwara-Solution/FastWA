@@ -14,7 +14,7 @@ use crate::state::AppState;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct UnsealRequest {
+pub struct UnsealRequest {
     master_key: Redacted,
 }
 

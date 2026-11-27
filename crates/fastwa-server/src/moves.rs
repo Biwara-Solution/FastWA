@@ -24,13 +24,13 @@ type Reply = Result<(StatusCode, Json<Value>), ApiError>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct ExportIn {
+pub struct ExportIn {
     transfer_key: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct ImportIn {
+pub struct ImportIn {
     bundle: String,
     transfer_key: String,
 }

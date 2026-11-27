@@ -29,7 +29,7 @@ struct QrQuery {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CodeIn {
+pub struct CodeIn {
     phone_number: String,
 }
 

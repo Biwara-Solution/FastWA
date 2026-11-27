@@ -22,7 +22,7 @@ type Reply = Result<(StatusCode, Json<Value>), ApiError>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct CreateIn {
+pub struct CreateIn {
     scopes: Vec<String>,
     #[serde(default)]
     sessions: Vec<SessionName>,
@@ -33,7 +33,7 @@ struct CreateIn {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct RotateIn {
+pub struct RotateIn {
     key: Option<String>,
     #[serde(default)]
     overlap_seconds: u64,

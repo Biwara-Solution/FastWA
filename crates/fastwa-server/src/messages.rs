@@ -20,7 +20,7 @@ const MAX_RECENT_LIMIT: usize = 100;
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
 
 #[derive(Deserialize)]
-struct EditIn {
+pub struct EditIn {
     text: String,
 }
 

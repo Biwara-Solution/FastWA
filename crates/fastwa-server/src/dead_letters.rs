@@ -23,7 +23,7 @@ struct ListQuery {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ReplayIn {
+pub struct ReplayIn {
     session: Option<SessionName>,
     ids: Option<Vec<u64>>,
 }

@@ -1,0 +1,1 @@
+{"name":"main","start":true,"config":{"metadata":{"k":"v"},"webhooks":[{"url":"http://channels:8080/hook","events":["message"],"hmac":{"key":"secret"},"retries":{"policy":"constant","delaySeconds":2,"attempts":5}}],"proxy":{"server":"http://proxy:3128"}}}

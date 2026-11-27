@@ -22,7 +22,7 @@ type Reply = Result<(StatusCode, Json<Value>), ApiError>;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TextIn {
+pub struct TextIn {
     session: String,
     chat_id: ChatId,
     text: String,
@@ -30,7 +30,7 @@ struct TextIn {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SeenIn {
+pub struct SeenIn {
     session: String,
     chat_id: ChatId,
     #[serde(default)]
@@ -39,7 +39,7 @@ struct SeenIn {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChatIn {
+pub struct ChatIn {
     session: String,
     chat_id: ChatId,
 }

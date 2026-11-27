@@ -78,7 +78,7 @@ struct ConfigIn {
 }
 
 #[derive(Deserialize)]
-struct CreateIn {
+pub struct CreateIn {
     name: SessionName,
     #[serde(default)]
     start: bool,
@@ -86,7 +86,7 @@ struct CreateIn {
 }
 
 #[derive(Deserialize)]
-struct UpdateIn {
+pub struct UpdateIn {
     config: Option<ConfigIn>,
 }
 

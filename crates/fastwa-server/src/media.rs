@@ -127,7 +127,7 @@ pub fn routes(max_media_bytes: u64) -> Router<AppState> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct StreamedIn {
+pub struct StreamedIn {
     session: String,
     chat_id: ChatId,
     kind: MediaKind,
@@ -343,7 +343,7 @@ struct LegacyFile {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct LegacyIn {
+pub struct LegacyIn {
     session: String,
     chat_id: ChatId,
     file: LegacyFile,
