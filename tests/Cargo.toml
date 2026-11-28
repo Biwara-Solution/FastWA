@@ -103,6 +103,10 @@ name = "audit"
 path = "audit/main.rs"
 
 [[test]]
+name = "request_id"
+path = "request_id/main.rs"
+
+[[test]]
 name = "mcp"
 path = "mcp/main.rs"
 

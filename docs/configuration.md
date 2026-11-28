@@ -47,6 +47,8 @@ Wavely also sets `WAHA_API_KEY_EXCLUDE_PATH`, `WAHA_DASHBOARD_ENABLED`, `WHATSAP
 
 Logs are JSON on standard output. A run of eight or more digits, a run of 32 or more hex characters, and digit groups split by single spaces or dashes that hold 10 or more digits in all are replaced with `[redacted]` before the line is written, so a phone number or a key cannot reach the log even by mistake. Message text, captions, keys and tokens are never passed to the logger.
 
+Every response carries an `X-Request-Id` header. FastWA echoes the id a caller sends when it is 1 to 64 characters of letters, digits, `-`, `_` and `.`, and makes a new 16-letter id otherwise. A log line written while a request runs carries the id as `request_id` in its `span` field. At `FASTWA_LOG_LEVEL=debug` each request also writes one line with the method, the route pattern, the status and the time taken; it never carries the path, the query or the body. `/metrics`, on its own port, sets no id.
+
 ## Shutdown
 
 On `SIGTERM` or Ctrl-C the worker stops accepting connections and gives requests in flight 30 seconds to finish. It then closes every running session, waiting up to 10 seconds. The total fits Wavely's 45-second grace period.

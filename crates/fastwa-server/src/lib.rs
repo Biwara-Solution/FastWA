@@ -23,6 +23,7 @@ pub mod moves;
 pub mod multipart;
 pub mod pairing;
 pub mod presence;
+pub mod request_id;
 pub mod resources;
 pub mod sandbox;
 pub mod scopes;
@@ -38,7 +39,7 @@ pub mod webhooks;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::middleware::from_fn_with_state;
+use axum::middleware::{from_fn, from_fn_with_state};
 
 pub use error::ApiError;
 pub use state::AppState;
@@ -67,5 +68,6 @@ pub fn router(state: AppState) -> Router {
         .fallback(unknown_route)
         .layer(from_fn_with_state(state.clone(), auth::require_key))
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes))
+        .layer(from_fn(request_id::request_id))
         .with_state(state)
 }
