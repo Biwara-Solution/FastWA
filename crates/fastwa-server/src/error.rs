@@ -87,7 +87,6 @@ impl From<fastwa_store::Error> for ApiError {
             fastwa_store::Error::Sealed => Self::Sealed,
             fastwa_store::Error::WrongMasterKey => Self::WrongMasterKey,
             fastwa_store::Error::NoSuchSession => Self::NotFound,
-            fastwa_store::Error::VerifyBusy => Self::RateLimited(Duration::from_secs(1)),
             fastwa_store::Error::SendCapReached { retry_after_secs } => {
                 Self::SendCapReached(Duration::from_secs(retry_after_secs))
             }

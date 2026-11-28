@@ -15,8 +15,6 @@ pub enum Error {
     Tampered,
     #[error("encryption, hashing or the system random source failed")]
     CryptoFailed,
-    #[error("too many key checks are running at once")]
-    VerifyBusy,
     #[error("the writer thread could not start or has stopped")]
     WriterStopped,
     #[error("the batch commit failed and nothing in it was written")]

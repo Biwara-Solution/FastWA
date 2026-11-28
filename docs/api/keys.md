@@ -10,11 +10,11 @@ Request header:
 X-Api-Key: <key>
 ```
 
-The worker key is the value of `WAHA_API_KEY`. It is hashed with Argon2id into the store at every start and compared in constant time. It is an admin key: it may call every route.
+The worker key is the value of `WAHA_API_KEY`. It is hashed with Argon2id into the store at every start. A request is compared in constant time against a keyed hash held in memory, so a check costs one HMAC. It is an admin key: it may call every route.
 
-A key that fails the check gets `401`. A peer address with 10 failed checks in 60 seconds gets `429` with `Retry-After` until the minute ends, even when it then sends a right key. A check of a worker key that finds 2 Argon2id hashes already running also gets `429` with `Retry-After: 1`.
+A key that fails the check gets `401`. A peer address with 10 failed checks in 60 seconds gets `429` with `Retry-After` until the minute ends, even when it then sends a right key.
 
-A key that checked out is remembered for 30 seconds, so a request does not pay for a check. The memory holds a SHA-256 digest of the key, not its text. Revoking or rotating a key through the routes below forgets it at once. A key is not remembered while a rotation overlap runs on it, so each request pays for the check until the overlap ends. A worker key changed by a restart starts from an empty memory.
+A key that checked out is remembered for 30 seconds, so a request does not pay for a check. The memory holds a SHA-256 digest of the key, not its text. Revoking or rotating a key through the routes below forgets it at once. A key is not remembered while a rotation overlap runs on it, so each request pays for the check, one HMAC, until the overlap ends. A worker key changed by a restart starts from an empty memory.
 
 ## Scoped keys
 

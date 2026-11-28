@@ -216,7 +216,7 @@ A FastWA worker is reachable only from `cmd/channels` on the private `wa-workers
 | Layer | Control |
 | --- | --- |
 | Network | no published port in production; `wa-workers` is an encrypted Swarm overlay; webhooks go only to the one URL set at session create, checked against an allowlist (`FASTWA_WEBHOOK_ALLOW`), so a session config cannot point the engine at another host |
-| Authentication | `X-Api-Key` compared in constant time against an Argon2id hash; the plain key exists only in Wavely, sealed under the platform key as today |
+| Authentication | `X-Api-Key` compared in constant time against a keyed hash held in memory, with an Argon2id hash of the worker key stored; the plain key exists only in Wavely, sealed under the platform key as today |
 | Authorization | the worker key is admin; v2 scoped keys carry scopes (`sessions:read`, `messages:send`, …) and a session list, stored hashed |
 | Keys at rest | Signal keys, outbox and message ids encrypted with AES-256-GCM under a data key; the data key is wrapped by `FASTWA_MASTER_KEY`, which Wavely generates per worker, seals like the API key and sends to the worker after it starts; the worker holds it in memory only |
 | Webhook integrity | HMAC-SHA512 over the body, per-session key from Wavely, plus `X-Webhook-Request-Id` and `X-Webhook-Timestamp` |

@@ -5,12 +5,12 @@ use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use fastwa_core::port::Redacted;
 use fastwa_server::auth::AuthState;
-use fastwa_store::{ApiKeyInfo, Error, Store};
+use fastwa_store::{ApiKeyInfo, Store};
 use fastwa_tests::rig::{ADMIN_KEY, Rig, rig};
 use tower::ServiceExt;
 
 #[tokio::test]
-async fn garbage_keys_share_a_small_argon2_budget_and_scoped_keys_use_none() {
+async fn no_key_check_runs_argon2_so_a_burst_is_never_refused_as_busy() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("fastwa.db")).unwrap();
     let admin = Redacted::new("a".repeat(64));
@@ -23,17 +23,13 @@ async fn garbage_keys_share_a_small_argon2_budget_and_scoped_keys_use_none() {
             .map(|token| async { store.verify_api_key(token).await }),
     )
     .await;
-    let busy = results
-        .iter()
-        .filter(|result| matches!(result, Err(Error::VerifyBusy)))
-        .count();
-    let refused = results
-        .iter()
-        .filter(|result| matches!(result, Ok(None)))
-        .count();
-    assert!(busy >= 16, "{busy} of 32 refused as busy");
-    assert!(refused >= 1);
-    assert_eq!(busy + refused, 32);
+    assert!(results.iter().all(|result| matches!(result, Ok(None))));
+
+    let right = futures_util::future::join_all(
+        (0..32).map(|_| async { store.verify_api_key(admin.expose()).await }),
+    )
+    .await;
+    assert!(right.iter().all(|result| matches!(result, Ok(Some(_)))));
 
     let lookalikes: Vec<String> = (0..64).map(|i| format!("fwk_{i:016x}.{i:064x}")).collect();
     let results = futures_util::future::join_all(

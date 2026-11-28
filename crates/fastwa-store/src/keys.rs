@@ -1,4 +1,5 @@
 use std::fmt::Write;
+use std::sync::{MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aes_gcm::KeyInit;
@@ -46,7 +47,13 @@ pub struct NewKey {
 }
 
 type InfoColumns = (String, String, String, Option<u32>, Option<i64>);
-type HashColumns = (Vec<u8>, Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>);
+type HashColumns = (Vec<u8>, Option<Vec<u8>>);
+
+#[derive(Default)]
+pub(crate) struct AdminDigests {
+    current: Option<[u8; HASH_BYTES]>,
+    previous: Option<[u8; HASH_BYTES]>,
+}
 
 pub(crate) fn now_secs() -> i64 {
     SystemTime::now()
@@ -166,6 +173,7 @@ impl Store {
     }
 
     pub async fn bootstrap_admin_key(&self, key: &Redacted) -> Result<(), Error> {
+        let digest = mac_hash(&self.key_mac_secret, key.expose())?;
         let salt = random::<SALT_BYTES>()?;
         let permit = self.argon2_permits.acquire().await;
         let hash = hash_off_thread(Zeroizing::new(key.expose().to_owned()), salt.to_vec()).await?;
@@ -183,33 +191,39 @@ impl Store {
             )?;
             Ok(())
         })
-        .await
+        .await?;
+        *self.admin_digests() = AdminDigests {
+            current: Some(digest),
+            previous: None,
+        };
+        Ok(())
+    }
+
+    fn admin_digests(&self) -> MutexGuard<'_, AdminDigests> {
+        self.admin_digests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub async fn verify_api_key(&self, token: &str) -> Result<Option<ApiKeyInfo>, Error> {
         let scoped = split_token(token);
         let (id, secret) = scoped.unwrap_or((ADMIN_ID, token));
-        let query = format!(
-            "SELECT salt, hash, previous_salt, previous_hash, {INFO_COLUMNS} \
-             FROM api_keys WHERE id = ?1"
-        );
+        let query =
+            format!("SELECT hash, previous_hash, {INFO_COLUMNS} FROM api_keys WHERE id = ?1");
         let key_id = id.to_owned();
         let row: Option<(HashColumns, InfoColumns)> = self
             .read(move |conn| {
                 Ok(conn
                     .query_row(&query, [key_id], |row| {
-                        Ok((
-                            (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?),
-                            info_columns(row, 4)?,
-                        ))
+                        Ok(((row.get(0)?, row.get(1)?), info_columns(row, 2)?))
                     })
                     .optional()?)
             })
             .await?;
         let found = row.is_some();
-        let ((salt, stored, previous_salt, previous_hash), columns) = row.unwrap_or_else(|| {
+        let ((stored, previous_hash), columns) = row.unwrap_or_else(|| {
             (
-                (vec![0; SALT_BYTES], vec![0; HASH_BYTES], None, None),
+                (vec![0; HASH_BYTES], None),
                 (String::new(), String::new(), String::new(), None, None),
             )
         });
@@ -217,27 +231,24 @@ impl Store {
         let live_previous = previous_hash
             .zip(columns.4)
             .filter(|(_, until)| *until > now)
-            .map(|(hash, _)| (previous_salt, hash));
-        let matches = if scoped.is_some() {
-            let computed = mac_hash(&self.key_mac_secret, secret)?;
-            let mut matches = bool::from(computed.as_slice().ct_eq(&stored));
-            if let (false, Some((_, previous))) = (matches, live_previous) {
-                matches = bool::from(computed.as_slice().ct_eq(&previous));
-            }
-            matches
+            .map(|(hash, _)| hash);
+        let computed = mac_hash(&self.key_mac_secret, secret)?;
+        let (current, previous) = if scoped.is_some() {
+            (Some(stored), live_previous)
         } else {
-            let _permit = self
-                .argon2_permits
-                .try_acquire()
-                .map_err(|_| Error::VerifyBusy)?;
-            let computed = hash_off_thread(Zeroizing::new(secret.to_owned()), salt).await?;
-            let mut matches = bool::from(computed.as_slice().ct_eq(&stored));
-            if let (false, Some((Some(salt), previous))) = (matches, live_previous) {
-                let computed = hash_off_thread(Zeroizing::new(secret.to_owned()), salt).await?;
-                matches = bool::from(computed.as_slice().ct_eq(&previous));
-            }
-            matches
+            let digests = self.admin_digests();
+            (
+                digests.current.map(Vec::from),
+                digests
+                    .previous
+                    .filter(|_| live_previous.is_some())
+                    .map(Vec::from),
+            )
         };
+        let is_match = |expected: Option<Vec<u8>>| {
+            expected.is_some_and(|hash| bool::from(computed.as_slice().ct_eq(&hash)))
+        };
+        let matches = is_match(current) | is_match(previous);
         if found && matches {
             Ok(Some(info_from(id.to_owned(), columns, now)?))
         } else {
@@ -285,14 +296,16 @@ impl Store {
             let token = Redacted::new(format!("{TOKEN_PREFIX}{id}.{}", secret.as_str()));
             (secret, token)
         };
-        let (salt, hash) = if id == ADMIN_ID {
+        let digest = mac_hash(&self.key_mac_secret, &secret)?;
+        let is_admin = id == ADMIN_ID;
+        let (salt, hash) = if is_admin {
             let salt = random::<SALT_BYTES>()?.to_vec();
             let permit = self.argon2_permits.acquire().await;
             let hash = hash_off_thread(secret, salt.clone()).await?;
             drop(permit);
             (salt, hash)
         } else {
-            (Vec::new(), mac_hash(&self.key_mac_secret, &secret)?)
+            (Vec::new(), digest)
         };
         let until = now_secs().saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX));
         let id = id.to_owned();
@@ -305,6 +318,10 @@ impl Store {
                 )? > 0)
             })
             .await?;
+        if changed && is_admin {
+            let mut digests = self.admin_digests();
+            digests.previous = digests.current.replace(digest);
+        }
         Ok(changed.then_some(token))
     }
 
