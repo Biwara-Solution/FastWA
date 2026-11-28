@@ -474,6 +474,7 @@ pub struct OutboundMedia {
     pub file: SpoolId,
     pub length: u64,
     pub thumbnail: Option<Vec<u8>>,
+    pub seconds: Option<u32>,
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -9,6 +9,7 @@ use axum::{Extension, Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fastwa_core::domain::{ChatId, SessionName};
+use fastwa_core::duration::duration_seconds;
 use fastwa_core::events::hex;
 use fastwa_core::media::{MediaKind, SpoolFiles, check_size, prepare};
 use fastwa_core::port::{OutboundMedia, Redacted, Spool, SpoolId};
@@ -316,6 +317,14 @@ async fn deliver(
     } else {
         None
     };
+    let seconds = if matches!(outgoing.kind, MediaKind::Voice | MediaKind::Video) {
+        let (spool, clip) = (state.spool.clone(), prepared.file);
+        tokio::task::spawn_blocking(move || duration_seconds(&*spool, clip))
+            .await
+            .map_err(|_| ApiError::Internal)?
+    } else {
+        None
+    };
     let media = OutboundMedia {
         kind: outgoing.kind,
         mimetype: prepared.mimetype,
@@ -328,6 +337,7 @@ async fn deliver(
         file: prepared.file,
         length,
         thumbnail,
+        seconds,
     };
     let sent = state
         .messages

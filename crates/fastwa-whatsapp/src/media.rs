@@ -92,6 +92,27 @@ impl UploadSource for SpoolSource {
 }
 
 #[must_use]
+pub fn video_options(media: &OutboundMedia) -> VideoOptions {
+    VideoOptions {
+        caption: media.caption.as_ref().map(|text| text.expose().to_owned()),
+        mimetype: Some(media.mimetype.clone()),
+        jpeg_thumbnail: media.thumbnail.clone(),
+        duration_seconds: media.seconds,
+        ..VideoOptions::default()
+    }
+}
+
+#[must_use]
+pub fn voice_options(media: &OutboundMedia) -> AudioOptions {
+    AudioOptions {
+        mimetype: Some(media.mimetype.clone()),
+        ptt: Some(true),
+        duration_seconds: media.seconds,
+        ..AudioOptions::default()
+    }
+}
+
+#[must_use]
 pub fn message_for(media: &OutboundMedia, upload: UploadResponse) -> wa::Message {
     let caption = media.caption.as_ref().map(|text| text.expose().to_owned());
     let mimetype = Some(media.mimetype.clone());
@@ -105,23 +126,8 @@ pub fn message_for(media: &OutboundMedia, upload: UploadResponse) -> wa::Message
                 context_info: None,
             },
         ),
-        MediaKind::Video => video_message(
-            upload,
-            VideoOptions {
-                caption,
-                mimetype,
-                jpeg_thumbnail: media.thumbnail.clone(),
-                ..VideoOptions::default()
-            },
-        ),
-        MediaKind::Voice => audio_message(
-            upload,
-            AudioOptions {
-                mimetype,
-                ptt: Some(true),
-                ..AudioOptions::default()
-            },
-        ),
+        MediaKind::Video => video_message(upload, video_options(media)),
+        MediaKind::Voice => audio_message(upload, voice_options(media)),
         MediaKind::File => document_message(
             upload,
             DocumentOptions {

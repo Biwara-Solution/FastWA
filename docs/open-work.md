@@ -181,9 +181,10 @@
 - Drills: nothing has run against a live container. The crash drill uses the messages route as the
   oracle for ids seen before a kill, which needs the inbound hook to record the person's own-chat
   messages there. If it does not, read the ids from a receiver that answers `503` first instead.
-- `fastwa-whatsapp` media: a voice note is sent without `seconds` or a waveform, and a video without `seconds`,
-  so WhatsApp shows `0:00` until the clip plays. Reading the Ogg page granule gives the length of an Opus
-  note; a video needs its container header read.
+- `fastwa-core::duration` media: a voice note is sent without a waveform, because computing one needs the decoded
+  samples and FastWA holds only the Opus stream; WhatsApp draws a flat bar until the note plays. `seconds` is
+  read only from Opus in Ogg, from MP4 and QuickTime `mvhd`, and from a WebM `Duration`; another container,
+  or a WebM that Chrome's recorder wrote without a `Duration`, is sent without `seconds`.
 - `fastwa-whatsapp` media: `send_media` has been exercised only through the fake `Protocol`, the staging
   encryption (decrypts with the library's own routine) and the offset reads the upload resumes from. The
   upload to WhatsApp's media host and the resume of a dropped chunk run inside `Client::upload_stream`,

@@ -83,6 +83,8 @@ Unknown fields are refused. The worker reads the first bytes of the file and ref
 
 An Ogg `voice` goes out as `audio/ogg; codecs=opus`.
 
+A `voice` and a `video` go out with their length in seconds, so WhatsApp shows it before the clip plays. The worker reads it from the container header and never decodes the file: from the last Ogg page of an Opus note, from the `mvhd` box of an MP4 or QuickTime file, or from the `Duration` element of a WebM. A file whose header has no length goes out without one. A voice note carries no waveform.
+
 An `image` is sent with a JPEG thumbnail of at most 100 by 100 pixels, made in the worker. The size is read from the file header first, and an image above 40 megapixels (width times height) is refused without being decoded. An image the worker cannot decode is still sent, without a thumbnail. Other kinds get no thumbnail.
 
 A `video` that is not MP4, or that has `convert` set, is converted before it is sent: H.264 video, AAC audio, even width and height, and the index at the front of the file. The conversion runs in a sandbox, on a tmpfs, one at a time, and gives up after 120 seconds; see [../security.md](../security.md#media). The sent file is always `video/mp4`.

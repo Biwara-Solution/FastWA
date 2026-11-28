@@ -3,6 +3,7 @@
 
 pub mod capacity;
 pub mod domain;
+pub mod duration;
 pub mod events;
 pub mod media;
 pub mod messages;

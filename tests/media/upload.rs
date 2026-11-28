@@ -469,6 +469,25 @@ async fn the_69th_concurrent_job_is_429() {
     }
 }
 
+#[tokio::test]
+async fn a_voice_note_and_a_video_are_sent_with_their_length() {
+    let rig = working_rig().await;
+    let note = crate::duration::opus_note(0, 48_000 * 4);
+    let clip = crate::duration::mp4_with(&crate::duration::mvhd_v0(1000, 12_400), false);
+
+    for (kind, file) in [("voice", &note), ("video", &clip)] {
+        let mut declared = meta(file);
+        declared["kind"] = json!(kind);
+        declared.as_object_mut().unwrap().remove("caption");
+        let (status, reply) = post_bytes(&rig, &upload(&declared, file, &sha256_hex(file))).await;
+        assert_eq!(status, StatusCode::CREATED, "{kind}: {reply}");
+    }
+
+    let sent = rig.protocol.media();
+    assert_eq!(sent[0].seconds, Some(4));
+    assert_eq!(sent[1].seconds, Some(12));
+}
+
 #[derive(Default)]
 struct NotingSpool {
     writers: Mutex<Vec<ThreadId>>,
