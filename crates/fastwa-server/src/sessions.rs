@@ -392,6 +392,7 @@ async fn remove(
         tracing::warn!(%error, "logout during delete failed");
     }
     state.store.delete(&record.name).await?;
+    state.sessions.forget(&record.name);
     Ok(StatusCode::OK)
 }
 

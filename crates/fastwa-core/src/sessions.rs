@@ -172,6 +172,15 @@ impl Sessions {
             .unwrap_or_default()
     }
 
+    pub fn forget(&self, name: &SessionName) {
+        self.states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
+        self.qr_slots.clear(name);
+        self.presence.forget(name);
+    }
+
     pub fn adopt(&self, name: &SessionName, state: SessionState) {
         self.states
             .lock()

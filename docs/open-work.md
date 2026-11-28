@@ -122,8 +122,7 @@
 - `fastwa-server` proxy: the update route accepts a proxy change while the session runs and applies it
   at the next start. A failed proxy lookup in the sealed store makes `Protocol::start` fail with
   `could not read the session proxy`, so the session retries with backoff instead of connecting.
-- `fastwa-server` sessions: `GET /api/sessions/{name}/capping` always reports `NONE` and no quota,
-  and a deleted session keeps its entry in the in-memory state map until restart.
+- `fastwa-server` sessions: `GET /api/sessions/{name}/capping` always reports `NONE` and no quota.
 - `fastwa-server` webhooks: a delivery waits for the whole HTTP call on a blocking thread, one per
   request in flight, so the 32-request cap is also a cap of 32 blocked threads. A timeout is 10 seconds
   for the whole request. `config.webhooks[0].retries` is accepted and stored but ignored: every session

@@ -447,3 +447,17 @@ async fn me_and_reason_follow_the_state_into_the_store() {
     rig.sessions.stop(&session).await.unwrap();
     assert_eq!(rig.store.identity(&session).await.unwrap(), (None, None));
 }
+
+#[tokio::test]
+async fn forget_drops_the_state_of_a_deleted_session() {
+    let rig = rig(vec![ProtocolEvent::Connected(Some(fixture_me()))], 0.5, 8);
+    rig.protocol.keep_events_open();
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = run_in_background(&rig, &session);
+    settle().await;
+    assert_eq!(rig.sessions.state(&session).status, SessionStatus::Working);
+    runner.abort();
+    rig.sessions.forget(&session);
+    assert_eq!(rig.sessions.state(&session), SessionState::default());
+}
