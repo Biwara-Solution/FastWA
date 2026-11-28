@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::domain::{ChatId, DomainError, MessageId, SessionName};
 use crate::port::{
     Clock, Idempotency, MessageStore, OutboundMedia, Protocol, ProtocolError, ProtocolEvent,
-    RecentMessage, Redacted, Reservation, SendRecord, SendState, StoreError, UnixMillis,
+    RecentMessage, Redacted, Reservation, SendKey, SendRecord, SendState, StoreError, UnixMillis,
 };
 
 pub const KEY_TTL_MILLIS: UnixMillis = 7 * 24 * 60 * 60 * 1000;
@@ -117,9 +117,11 @@ impl Messages {
         session: &SessionName,
         chat: &ChatId,
         text: &str,
+        key_id: &str,
         key: Option<&str>,
     ) -> Result<Sent, MessageError> {
-        self.send(session, chat, &Payload::Text(text), key).await
+        self.send(session, chat, &Payload::Text(text), key_id, key)
+            .await
     }
 
     pub async fn send_media(
@@ -127,9 +129,11 @@ impl Messages {
         session: &SessionName,
         chat: &ChatId,
         media: &OutboundMedia,
+        key_id: &str,
         key: Option<&str>,
     ) -> Result<Sent, MessageError> {
-        self.send(session, chat, &Payload::Media(media), key).await
+        self.send(session, chat, &Payload::Media(media), key_id, key)
+            .await
     }
 
     async fn dispatch(
@@ -150,12 +154,17 @@ impl Messages {
         session: &SessionName,
         chat: &ChatId,
         payload: &Payload<'_>,
+        key_id: &str,
         key: Option<&str>,
     ) -> Result<Sent, MessageError> {
         let now = self.clock.now_millis();
         let bare = MessageId::try_from(new_bare_id())?;
         let id = MessageId::try_from(format!("true_{chat}_{bare}"))?;
-        let Some(key) = key else {
+        let Some(key) = key.map(|key| SendKey {
+            key_id: key_id.to_owned(),
+            session: session.clone(),
+            key: key.to_owned(),
+        }) else {
             self.dispatch(session, chat, &bare, payload).await?;
             self.remember_sent(session, chat, bare, now).await;
             return Ok(Sent { id, at_millis: now });
@@ -167,12 +176,12 @@ impl Messages {
             _ => None,
         };
         if let Reservation::Existing(record) =
-            self.ledger.begin(key, &id, request.as_ref(), now).await?
+            self.ledger.begin(&key, &id, request.as_ref(), now).await?
         {
             return replay(record);
         }
         let outcome = self.dispatch(session, chat, &bare, payload).await;
-        self.ledger.finish(key, outcome_state(&outcome)).await?;
+        self.ledger.finish(&key, outcome_state(&outcome)).await?;
         outcome?;
         self.remember_sent(session, chat, bare, now).await;
         Ok(Sent { id, at_millis: now })
@@ -222,8 +231,8 @@ impl Messages {
         Ok(())
     }
 
-    pub async fn status(&self, key: &str) -> Result<Option<SendRecord>, StoreError> {
-        self.ledger.get(key).await
+    pub async fn status(&self, key_id: &str, key: &str) -> Result<Option<SendRecord>, StoreError> {
+        self.ledger.get(key_id, key).await
     }
 
     pub async fn recover(&self) -> Result<(), MessageError> {

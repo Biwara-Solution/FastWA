@@ -268,6 +268,7 @@ async fn send_streamed(
         file_name,
         caption: meta.caption,
         convert: meta.convert,
+        key_id: caller.id.clone(),
         key,
     };
     deliver(&state, &mut files, file, outgoing).await
@@ -281,6 +282,7 @@ struct Outgoing {
     file_name: Option<String>,
     caption: Option<String>,
     convert: bool,
+    key_id: String,
     key: Option<String>,
 }
 
@@ -345,6 +347,7 @@ async fn deliver(
             &outgoing.session,
             &outgoing.chat,
             &media,
+            &outgoing.key_id,
             outgoing.key.as_deref(),
         )
         .await?;
@@ -416,6 +419,7 @@ async fn send_legacy(
         file_name,
         caption: request.caption,
         convert: request.convert,
+        key_id: caller.id.clone(),
         key,
     };
     deliver(&state, &mut files, file, outgoing).await

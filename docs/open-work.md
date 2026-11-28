@@ -12,9 +12,6 @@
   task answers only to the admin key until it gets a row. The send cap counts `POST /api/sendText` and the
   media sends; add each new send route to it with its row. The media routes and `GET /api/files/{token}`
   check the session and recipient in their handlers, so a new route with a large or streamed body does the same.
-- `fastwa-server` scopes: `GET /api/v2/sends/{key}` is session-bound by the `session` query field only,
-  because the `sends` table keeps no session. Add a `session` column to the ledger if a key's claim must be
-  checked. The recipient check reads the chat from the message id.
 - `fastwa-server` scopes: the daily cap is counted per UTC day before the send, so a refused send uses
   one. The overlap of a rotation is counted in whole seconds, so it may end up to one second early.
 - `fastwa-server` rotation: rotating the worker key online lasts until the next start, which restores

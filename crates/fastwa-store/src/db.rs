@@ -4,7 +4,7 @@ use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 use crate::Error;
 
-const MIGRATIONS: [&str; 13] = [
+const MIGRATIONS: [&str; 14] = [
     include_str!("../migrations/0001_meta.sql"),
     include_str!("../migrations/0002_sessions_and_keys.sql"),
     include_str!("../migrations/0003_signal_state.sql"),
@@ -18,6 +18,7 @@ const MIGRATIONS: [&str; 13] = [
     include_str!("../migrations/0011_chat_hash.sql"),
     include_str!("../migrations/0012_inbound_files.sql"),
     include_str!("../migrations/0013_session_identity.sql"),
+    include_str!("../migrations/0014_sends_by_key.sql"),
 ];
 
 pub const SCHEMA_VERSION: usize = MIGRATIONS.len();

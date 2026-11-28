@@ -16,11 +16,13 @@ A message id in a response is WAHA's serialized form: `true_<chat>_<id>`, for ex
 
 `POST /api/sendText` takes an optional `Idempotency-Key` header of 1 to 256 visible ASCII characters. Wavely sends `<channel_outbound id>:<attempt fence>`.
 
+- The ledger keeps a key per API key and per session. The same `Idempotency-Key` sent with another API key, or for another session, is a different send.
 - The first request with a key writes the key as `pending` with the message id, sends, then records `sent` or `failed`.
-- The same key again sends nothing. It answers `201` with the same body when the first send succeeded, and with the same error when it was refused.
+- The same key again, from the same API key and for the same session, sends nothing. It answers `201` with the same body when the first send succeeded, and with the same error when it was refused.
 - A key still `pending` answers `409`. A key marked `unknown` also answers `409`; read it from the status route.
 - Keys are deleted 7 days after they were written.
 - Without the header a request is not recorded and is sent every time.
+- Migration 0014 emptied the ledger when it added the API key and session columns. A send that was `pending` then is no longer settled at start.
 
 A request that was in flight when the worker stopped leaves its key `pending`. At the next start the key becomes `unknown`, or is sent once more under the same id when `FASTWA_RESEND_PENDING` is `true`; see [configuration.md](../configuration.md).
 
@@ -95,7 +97,7 @@ Response `201`: `{}`.
 
 Reads the outcome of a send by its idempotency key. Wavely uses it to settle a send whose call timed out.
 
-Request: no body. A scoped key adds `?session=<name>` with a session it holds; the worker key does not need it.
+Request: no body. The lookup finds only sends made with the same API key. The worker reads the session from the ledger row, not from the request, and ignores a `session` query field.
 
 Response `200`:
 
@@ -116,5 +118,5 @@ Response `200`:
 
 | Status | When |
 | --- | --- |
-| `403` | A scoped key has no `messages:send` scope, or `session` is missing or not one of its sessions. |
-| `404` | No send has this key, or it is older than 7 days, or the send went to a chat outside the scoped key's recipients. |
+| `403` | A scoped key has no `messages:send` scope. |
+| `404` | The API key made no send with this key, or it is older than 7 days, or the send was for a session the API key no longer holds. |

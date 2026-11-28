@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::scopes::{holds_chat, is_admin};
+use crate::scopes::holds_session;
 use crate::state::AppState;
 
 const IDEMPOTENCY_KEY_MAX: usize = 256;
@@ -114,6 +114,7 @@ pub(crate) fn sent_view(chat: &ChatId, sent: &Sent, has_media: bool) -> Value {
 
 async fn send_text(
     State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
     headers: HeaderMap,
     ApiJson(request): ApiJson<TextIn>,
 ) -> Reply {
@@ -124,7 +125,13 @@ async fn send_text(
     let key = idempotency_key(&headers)?;
     let sent = state
         .messages
-        .send_text(&session, &request.chat_id, &request.text, key.as_deref())
+        .send_text(
+            &session,
+            &request.chat_id,
+            &request.text,
+            &caller.id,
+            key.as_deref(),
+        )
         .await?;
     Ok((
         StatusCode::CREATED,
@@ -165,16 +172,10 @@ async fn send_status(
 ) -> Reply {
     let record = state
         .messages
-        .status(&key)
+        .status(&caller.id, &key)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let chat = record
-        .message_id
-        .as_str()
-        .split('_')
-        .nth(1)
-        .unwrap_or_default();
-    if !is_admin(&caller) && !holds_chat(&caller, chat) {
+    if !holds_session(&caller, record.session.as_str()) {
         return Err(ApiError::NotFound);
     }
     let body = match record.state {

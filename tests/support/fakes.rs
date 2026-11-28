@@ -10,8 +10,8 @@ use fastwa_core::media::MediaKind;
 use fastwa_core::port::{
     Clock, ConvertError, Converter, FailureReason, Idempotency, Me, MediaRef, OutboundMedia,
     Outbox, OutboxEntry, OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted,
-    Reservation, ResourceStats, ResourceUsage, SendRecord, SendState, SessionRecord, SessionStore,
-    Spool, SpoolError, SpoolId, StateOp, StatsError, StoreError, UnixMillis,
+    Reservation, ResourceStats, ResourceUsage, SendKey, SendRecord, SendState, SessionRecord,
+    SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError, StoreError, UnixMillis,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -641,27 +641,32 @@ impl Outbox for FakeOutbox {
     }
 }
 
+fn fake_key(key: &SendKey) -> (String, String, String) {
+    (key.key_id.clone(), key.session.to_string(), key.key.clone())
+}
+
 #[derive(Default)]
 pub struct FakeIdempotency {
-    records: Mutex<BTreeMap<String, SendRecord>>,
+    records: Mutex<BTreeMap<(String, String, String), SendRecord>>,
 }
 
 #[async_trait]
 impl Idempotency for FakeIdempotency {
     async fn begin(
         &self,
-        key: &str,
+        key: &SendKey,
         message_id: &MessageId,
         request: Option<&Redacted>,
         now: UnixMillis,
     ) -> Result<Reservation, StoreError> {
         let mut records = locked(&self.records);
-        if let Some(existing) = records.get(key) {
+        if let Some(existing) = records.get(&fake_key(key)) {
             return Ok(Reservation::Existing(existing.clone()));
         }
         records.insert(
-            key.to_owned(),
+            fake_key(key),
             SendRecord {
+                session: key.session.clone(),
                 message_id: message_id.clone(),
                 state: SendState::Pending,
                 created_at: now,
@@ -671,8 +676,8 @@ impl Idempotency for FakeIdempotency {
         Ok(Reservation::Fresh)
     }
 
-    async fn finish(&self, key: &str, state: SendState) -> Result<(), StoreError> {
-        match locked(&self.records).get_mut(key) {
+    async fn finish(&self, key: &SendKey, state: SendState) -> Result<(), StoreError> {
+        match locked(&self.records).get_mut(&fake_key(key)) {
             Some(record) => {
                 record.state = state;
                 Ok(())
@@ -681,15 +686,27 @@ impl Idempotency for FakeIdempotency {
         }
     }
 
-    async fn get(&self, key: &str) -> Result<Option<SendRecord>, StoreError> {
-        Ok(locked(&self.records).get(key).cloned())
+    async fn get(&self, key_id: &str, key: &str) -> Result<Option<SendRecord>, StoreError> {
+        Ok(locked(&self.records)
+            .iter()
+            .find(|((id, _, name), _)| id == key_id && name == key)
+            .map(|(_, record)| record.clone()))
     }
 
-    async fn pending(&self) -> Result<Vec<(String, SendRecord)>, StoreError> {
+    async fn pending(&self) -> Result<Vec<(SendKey, SendRecord)>, StoreError> {
         Ok(locked(&self.records)
             .iter()
             .filter(|(_, record)| record.state == SendState::Pending)
-            .map(|(key, record)| (key.clone(), record.clone()))
+            .map(|((key_id, _, key), record)| {
+                (
+                    SendKey {
+                        key_id: key_id.clone(),
+                        session: record.session.clone(),
+                        key: key.clone(),
+                    },
+                    record.clone(),
+                )
+            })
             .collect())
     }
 

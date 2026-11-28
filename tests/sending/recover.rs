@@ -1,11 +1,21 @@
 use fastwa_core::domain::MessageId;
-use fastwa_core::port::{Idempotency, Redacted, SendState};
+use fastwa_core::domain::SessionName;
+use fastwa_core::port::{Idempotency, Redacted, SendKey, SendState};
 use fastwa_store::{MasterKey, Store};
 use fastwa_tests::fakes::Call;
 use fastwa_tests::rig::{MASTER_KEY_HEX, rig_on};
 use serde_json::json;
 
 const KEY: &str = "order-1:1";
+const KEY_ID: &str = "admin";
+
+fn send_key() -> SendKey {
+    SendKey {
+        key_id: KEY_ID.to_owned(),
+        session: SessionName::try_from("alpha").unwrap(),
+        key: KEY.to_owned(),
+    }
+}
 
 async fn dir_with_a_pending_send() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -13,7 +23,10 @@ async fn dir_with_a_pending_send() -> tempfile::TempDir {
     store.unseal(MasterKey::from_bytes([1; 32])).await.unwrap();
     let id = MessageId::try_from("true_628000000000@c.us_3EB0AAAAAAAAAAAAAAAAAA").unwrap();
     let request = Redacted::new("alpha\n628000000000@c.us\npesanan siap".to_owned());
-    store.begin(KEY, &id, Some(&request), 0).await.unwrap();
+    store
+        .begin(&send_key(), &id, Some(&request), 0)
+        .await
+        .unwrap();
     dir
 }
 
@@ -41,7 +54,7 @@ async fn a_worker_that_starts_sealed_resends_the_pending_send_after_unseal() {
     assert_eq!(status, 200);
     assert_eq!(sends(&rig), 1);
     assert_eq!(
-        rig.store.get(KEY).await.unwrap().unwrap().state,
+        rig.store.get(KEY_ID, KEY).await.unwrap().unwrap().state,
         SendState::Sent
     );
     let (again, _) = rig.post("/api/v2/unseal", &unseal).await;
@@ -58,7 +71,7 @@ async fn without_the_flag_unseal_resends_nothing() {
     assert_eq!(status, 200);
     assert_eq!(sends(&rig), 0);
     assert_eq!(
-        rig.store.get(KEY).await.unwrap().unwrap().state,
+        rig.store.get(KEY_ID, KEY).await.unwrap().unwrap().state,
         SendState::Pending
     );
 }

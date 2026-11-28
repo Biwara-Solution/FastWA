@@ -1,6 +1,6 @@
 use axum::http::{Method, StatusCode};
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
-use fastwa_core::port::{Idempotency, SendState};
+use fastwa_core::port::{Idempotency, SendKey, SendState};
 use fastwa_tests::fakes::Call;
 use fastwa_tests::rig::{Rig, rig, working_rig};
 use serde_json::{Value, json};
@@ -10,6 +10,14 @@ const TEXT: &str = "pesanan siap diambil";
 
 fn name(text: &str) -> SessionName {
     SessionName::try_from(text).unwrap()
+}
+
+fn admin_key(key: &str) -> SendKey {
+    SendKey {
+        key_id: "admin".to_owned(),
+        session: name("alpha"),
+        key: key.to_owned(),
+    }
 }
 
 fn chat() -> ChatId {
@@ -85,7 +93,10 @@ async fn a_send_without_a_key_goes_out_every_time() {
 async fn a_key_still_pending_answers_409() {
     let rig = working_rig().await;
     let id = MessageId::try_from("true_628000000000@c.us_3EB0AAAAAAAAAAAAAAAAAA").unwrap();
-    rig.store.begin("order-2:1", &id, None, 0).await.unwrap();
+    rig.store
+        .begin(&admin_key("order-2:1"), &id, None, 0)
+        .await
+        .unwrap();
     let (status, reply) = rig
         .post_with_header(
             "/api/sendText",
@@ -240,8 +251,9 @@ async fn the_status_lookup_reports_sent_failed_unknown_and_pending() {
         ("k-unknown", SendState::Unknown),
         ("k-pending", SendState::Pending),
     ] {
-        rig.store.begin(key, &id, None, 0).await.unwrap();
-        rig.store.finish(key, state).await.unwrap();
+        let key = admin_key(key);
+        rig.store.begin(&key, &id, None, 0).await.unwrap();
+        rig.store.finish(&key, state).await.unwrap();
     }
     let (_, failed) = status_of(&rig, "k-failed").await;
     assert_eq!(failed["status"], "failed");

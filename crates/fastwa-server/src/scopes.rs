@@ -111,7 +111,7 @@ const RULES: &[(&str, &str, Rule)] = &[
     ("POST", "/api/sendFile", handled("messages:send")),
     ("POST", "/api/v2/send/media", handled("messages:send")),
     ("GET", "/api/files/{token}", handled("messages:read")),
-    ("GET", "/api/v2/sends/{key}", bound("messages:send")),
+    ("GET", "/api/v2/sends/{key}", open("messages:send")),
     ("POST", "/api/sendSeen", bound("messages:send")),
     ("POST", "/api/startTyping", bound("messages:send")),
     ("POST", "/api/stopTyping", bound("messages:send")),

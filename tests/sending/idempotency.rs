@@ -4,12 +4,15 @@ use std::time::Duration;
 
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::messages::{MessageError, Messages, bare_id};
-use fastwa_core::port::{Idempotency, ProtocolError, Redacted, Reservation, SendRecord, SendState};
+use fastwa_core::port::{
+    Idempotency, ProtocolError, Redacted, Reservation, SendKey, SendRecord, SendState,
+};
 use fastwa_store::{MasterKey, Store};
 use fastwa_tests::fakes::{Call, FakeClock, FakeProtocol};
 
 const TEXT: &str = "pesanan 628000000000 sudah dikirim";
 const DAY: Duration = Duration::from_hours(24);
+const KEY_ID: &str = "worker-a";
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -62,6 +65,14 @@ fn session() -> SessionName {
     SessionName::try_from("alpha").unwrap()
 }
 
+fn send_key(key: &str) -> SendKey {
+    SendKey {
+        key_id: KEY_ID.to_owned(),
+        session: session(),
+        key: key.to_owned(),
+    }
+}
+
 fn chat() -> ChatId {
     ChatId::try_from("628000000000@c.us").unwrap()
 }
@@ -77,7 +88,7 @@ async fn leave_pending(fixture: &Fixture, key: &str, with_request: bool) -> Mess
     let request = Redacted::new(format!("alpha\n628000000000@c.us\n{TEXT}"));
     let reservation = fixture
         .store
-        .begin(key, &id, with_request.then_some(&request), 0)
+        .begin(&send_key(key), &id, with_request.then_some(&request), 0)
         .await
         .unwrap();
     assert_eq!(reservation, Reservation::Fresh);
@@ -85,7 +96,7 @@ async fn leave_pending(fixture: &Fixture, key: &str, with_request: bool) -> Mess
 }
 
 async fn record(fixture: &Fixture, key: &str) -> SendRecord {
-    fixture.store.get(key).await.unwrap().unwrap()
+    fixture.store.get(KEY_ID, key).await.unwrap().unwrap()
 }
 
 #[tokio::test]
@@ -93,11 +104,11 @@ async fn a_repeated_key_sends_once_and_returns_the_same_message() {
     let fixture = Fixture::new().await;
     let messages = fixture.messages(false);
     let first = messages
-        .send_text(&session(), &chat(), TEXT, Some("order-1:1"))
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-1:1"))
         .await
         .unwrap();
     let again = messages
-        .send_text(&session(), &chat(), TEXT, Some("order-1:1"))
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-1:1"))
         .await
         .unwrap();
     assert_eq!(first, again);
@@ -115,11 +126,11 @@ async fn different_keys_send_different_messages() {
     let fixture = Fixture::new().await;
     let messages = fixture.messages(false);
     let one = messages
-        .send_text(&session(), &chat(), TEXT, Some("order-1:1"))
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-1:1"))
         .await
         .unwrap();
     let two = messages
-        .send_text(&session(), &chat(), TEXT, Some("order-1:2"))
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-1:2"))
         .await
         .unwrap();
     assert_ne!(one.id, two.id);
@@ -131,7 +142,7 @@ async fn a_send_without_a_key_writes_no_row() {
     let fixture = Fixture::new().await;
     let messages = fixture.messages(false);
     messages
-        .send_text(&session(), &chat(), TEXT, None)
+        .send_text(&session(), &chat(), TEXT, KEY_ID, None)
         .await
         .unwrap();
     assert_eq!(fixture.sends().len(), 1);
@@ -145,7 +156,7 @@ async fn a_refusal_is_stored_and_returned_again_without_a_second_send() {
     let messages = fixture.messages(false);
     for _ in 0..2 {
         let error = messages
-            .send_text(&session(), &chat(), TEXT, Some("order-2:1"))
+            .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-2:1"))
             .await
             .unwrap_err();
         assert!(matches!(
@@ -166,7 +177,7 @@ async fn a_key_still_pending_is_refused_and_sends_nothing() {
     leave_pending(&fixture, "order-3:1", false).await;
     let error = fixture
         .messages(false)
-        .send_text(&session(), &chat(), TEXT, Some("order-3:1"))
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-3:1"))
         .await
         .unwrap_err();
     assert!(matches!(error, MessageError::Pending));
@@ -185,7 +196,7 @@ async fn a_crash_between_the_write_and_the_answer_ends_unknown_by_default() {
     );
     let error = fixture
         .messages(false)
-        .send_text(&session(), &chat(), TEXT, Some("order-4:1"))
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-4:1"))
         .await
         .unwrap_err();
     assert!(matches!(error, MessageError::Unknown));
@@ -227,7 +238,7 @@ async fn message_text_is_not_in_the_database_file() {
     let fixture = Fixture::new().await;
     fixture
         .messages(false)
-        .send_text(&session(), &chat(), TEXT, Some("order-7:1"))
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-7:1"))
         .await
         .unwrap();
     leave_pending(&fixture, "order-7:2", true).await;
@@ -241,21 +252,67 @@ async fn the_sweep_frees_keys_older_than_seven_days() {
     let fixture = Fixture::new().await;
     let messages = fixture.messages(false);
     messages
-        .send_text(&session(), &chat(), TEXT, Some("order-8:1"))
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-8:1"))
         .await
         .unwrap();
     fixture.clock.advance(DAY * 6);
     messages
-        .send_text(&session(), &chat(), TEXT, Some("order-8:2"))
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-8:2"))
         .await
         .unwrap();
     fixture.clock.advance(DAY * 2);
     assert_eq!(messages.sweep().await.unwrap(), 2);
-    assert!(fixture.store.get("order-8:1").await.unwrap().is_none());
-    assert!(fixture.store.get("order-8:2").await.unwrap().is_some());
+    assert!(
+        fixture
+            .store
+            .get(KEY_ID, "order-8:1")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        fixture
+            .store
+            .get(KEY_ID, "order-8:2")
+            .await
+            .unwrap()
+            .is_some()
+    );
     messages
-        .send_text(&session(), &chat(), TEXT, Some("order-8:1"))
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-8:1"))
         .await
         .unwrap();
     assert_eq!(fixture.sends().len(), 3);
+}
+
+#[tokio::test]
+async fn the_same_key_under_another_api_key_or_session_is_a_new_send() {
+    let fixture = Fixture::new().await;
+    let messages = fixture.messages(false);
+    let own = messages
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-9:1"))
+        .await
+        .unwrap();
+    let other_key = messages
+        .send_text(&session(), &chat(), TEXT, "worker-b", Some("order-9:1"))
+        .await
+        .unwrap();
+    let beta = SessionName::try_from("beta").unwrap();
+    let other_session = messages
+        .send_text(&beta, &chat(), TEXT, KEY_ID, Some("order-9:1"))
+        .await
+        .unwrap();
+    assert_ne!(own.id, other_key.id);
+    assert_ne!(own.id, other_session.id);
+    assert_eq!(fixture.sends().len(), 3);
+    let stored = fixture.store.get("worker-b", "order-9:1").await.unwrap();
+    assert_eq!(stored.unwrap().message_id, other_key.id);
+    assert!(
+        fixture
+            .store
+            .get("worker-c", "order-9:1")
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

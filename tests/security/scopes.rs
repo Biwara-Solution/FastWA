@@ -2,10 +2,12 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
-use fastwa_core::domain::MessageId;
-use fastwa_core::port::{Idempotency, SendState};
+use fastwa_core::domain::{MessageId, SessionName};
+use fastwa_core::port::{Idempotency, SendKey, SendState};
 use fastwa_server::scopes::SCOPES;
-use fastwa_tests::rig::{ADMIN_KEY, working_rig};
+use fastwa_store::NewKey;
+use fastwa_tests::fakes::Call;
+use fastwa_tests::rig::{ADMIN_KEY, Rig, working_rig};
 use serde_json::{Value, json};
 
 use crate::probe::{CHAT, METHODS, guarded_paths, key_for, open_rig, probe};
@@ -378,51 +380,111 @@ async fn a_webhook_key_rotation_needs_the_admin_key_and_a_session() {
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
 }
 
+struct Worker {
+    id: String,
+    token: String,
+}
+
+async fn worker(rig: &Rig, sessions: &[&str], recipients: &[&str]) -> Worker {
+    let (info, token) = rig
+        .store
+        .create_api_key(NewKey {
+            scopes: vec!["messages:send".to_owned()],
+            sessions: sessions
+                .iter()
+                .map(|name| SessionName::try_from(*name).unwrap())
+                .collect(),
+            recipients: recipients.iter().map(|entry| (*entry).to_owned()).collect(),
+            daily_send_cap: None,
+        })
+        .await
+        .unwrap();
+    Worker {
+        id: info.id,
+        token: token.expose().to_owned(),
+    }
+}
+
+async fn send_with_key(rig: &Rig, worker: &Worker, key: &str) -> Value {
+    let body = json!({"session": "alpha", "chatId": "628000000001@c.us", "text": "pesanan siap"});
+    let reply = rig
+        .send_with(
+            Method::POST,
+            "/api/sendText",
+            Some(&worker.token),
+            &[("Idempotency-Key", key)],
+            serde_json::to_vec(&body).unwrap(),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+    reply.body
+}
+
 #[tokio::test]
-async fn a_scoped_key_reads_a_send_only_for_its_session_and_recipients() {
+async fn the_same_idempotency_key_under_another_api_key_is_a_different_send() {
     let rig = working_rig().await;
+    let first = worker(&rig, &["alpha"], &["628000000001"]).await;
+    let second = worker(&rig, &["alpha"], &["628000000001"]).await;
+    let one = send_with_key(&rig, &first, "k-1").await;
+    let two = send_with_key(&rig, &second, "k-1").await;
+    assert_ne!(one["id"], two["id"]);
+    let sends = rig
+        .protocol
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, Call::SendText { .. }))
+        .count();
+    assert_eq!(sends, 2);
+    for (worker, sent) in [(&first, &one), (&second, &two)] {
+        let reply = rig
+            .send(
+                Method::GET,
+                "/api/v2/sends/k-1",
+                Some(&worker.token),
+                Vec::new(),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::OK);
+        assert_eq!(reply.body["id"], sent["id"]);
+    }
+}
+
+#[tokio::test]
+async fn a_key_reads_a_send_by_the_session_the_ledger_stored() {
+    let rig = working_rig().await;
+    let own = worker(&rig, &["alpha"], &["*"]).await;
     let id = MessageId::try_from("true_628000000001@c.us_3EB0AAAAAAAAAAAAAAAAAA").unwrap();
-    rig.store.begin("k-1", &id, None, 0).await.unwrap();
-    rig.store.finish("k-1", SendState::Sent).await.unwrap();
-    let own = key_for(
-        &rig,
-        &["messages:send"],
-        &["alpha"],
-        &["628000000001"],
-        None,
-    )
-    .await;
-    let other_chat = key_for(
-        &rig,
-        &["messages:send"],
-        &["alpha"],
-        &["628000000002"],
-        None,
-    )
-    .await;
-    let reader = key_for(&rig, &["messages:read"], &["alpha"], &["*"], None).await;
-    for (key, path, expected) in [
-        (&own, "/api/v2/sends/k-1?session=alpha", StatusCode::OK),
-        (&own, "/api/v2/sends/k-1", StatusCode::FORBIDDEN),
-        (
-            &own,
-            "/api/v2/sends/k-1?session=beta",
-            StatusCode::FORBIDDEN,
-        ),
-        (
-            &other_chat,
-            "/api/v2/sends/k-1?session=alpha",
-            StatusCode::NOT_FOUND,
-        ),
-        (
-            &reader,
-            "/api/v2/sends/k-1?session=alpha",
-            StatusCode::FORBIDDEN,
-        ),
+    for session in ["alpha", "beta"] {
+        let key = SendKey {
+            key_id: own.id.clone(),
+            session: SessionName::try_from(session).unwrap(),
+            key: format!("k-{session}"),
+        };
+        rig.store.begin(&key, &id, None, 0).await.unwrap();
+        rig.store.finish(&key, SendState::Sent).await.unwrap();
+    }
+    for (path, expected) in [
+        ("/api/v2/sends/k-alpha", StatusCode::OK),
+        ("/api/v2/sends/k-alpha?session=beta", StatusCode::OK),
+        ("/api/v2/sends/k-beta", StatusCode::NOT_FOUND),
+        ("/api/v2/sends/k-beta?session=alpha", StatusCode::NOT_FOUND),
+        ("/api/v2/sends/k-none", StatusCode::NOT_FOUND),
     ] {
-        let reply = rig.send(Method::GET, path, Some(key), Vec::new()).await;
+        let reply = rig
+            .send(Method::GET, path, Some(&own.token), Vec::new())
+            .await;
         assert_eq!(reply.status, expected, "{path}");
     }
+    let reader = key_for(&rig, &["messages:read"], &["alpha"], &["*"], None).await;
+    let refused = rig
+        .send(
+            Method::GET,
+            "/api/v2/sends/k-alpha",
+            Some(&reader),
+            Vec::new(),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

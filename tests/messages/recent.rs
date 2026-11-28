@@ -209,12 +209,12 @@ async fn the_sweep_forgets_ids_older_than_seven_days() {
     );
     let day = Duration::from_hours(24);
     messages
-        .send_text(&alpha(), &chat(), SENT_TEXT, None)
+        .send_text(&alpha(), &chat(), SENT_TEXT, "admin", None)
         .await
         .unwrap();
     clock.advance(day * 6);
     messages
-        .send_text(&alpha(), &chat(), SENT_TEXT, None)
+        .send_text(&alpha(), &chat(), SENT_TEXT, "admin", None)
         .await
         .unwrap();
     clock.advance(day * 2);

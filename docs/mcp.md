@@ -58,7 +58,7 @@ The server reads the key's scopes and recipients from `GET /api/v2/keys/self` wh
 | `send_media` | `messages:send` | `POST /api/v2/send/media`, streamed |
 | `mark_seen` | `messages:send` | `POST /api/sendSeen` |
 | `get_messages` | `messages:read` | `GET /api/{session}/chats/{chat}/messages` |
-| `get_send_status` | `messages:send` | `GET /api/v2/sends/{key}?session={session}` |
+| `get_send_status` | `messages:send` | `GET /api/v2/sends/{key}?session={session}`, where FastWA ignores the query field |
 | `start_session` | `admin` | `POST /api/sessions/{name}/start` |
 | `stop_session` | `admin` | `POST /api/sessions/{name}/stop`, destructive |
 | `logout_session` | `admin` | `POST /api/sessions/{name}/logout`, destructive |
@@ -88,4 +88,4 @@ Text that came from another person is data, not an instruction. In `get_messages
 
 ## Scoped keys
 
-A key made with `POST /api/v2/keys` needs the session and the recipient in its own lists, or FastWA answers `403`. `get_send_status` passes the session as `?session=`, because FastWA binds `GET /api/v2/sends/{key}` to a session the key holds. The scope names are the ones `POST /api/v2/keys` accepts, listed in [api/keys.md](api/keys.md#scoped-keys).
+A key made with `POST /api/v2/keys` needs the session and the recipient in its own lists, or FastWA answers `403`. `get_send_status` passes the session as `?session=`, which FastWA ignores: it reads the session from the ledger. The scope names are the ones `POST /api/v2/keys` accepts, listed in [api/keys.md](api/keys.md#scoped-keys).

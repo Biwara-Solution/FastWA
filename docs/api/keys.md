@@ -40,7 +40,7 @@ An empty `sessions` list reaches no session, and an empty `recipients` list reac
 | `backup:export` | `GET /api/v2/backup`. Reads every session, so the session list does not limit it. |
 | any valid key | `GET /api/v2/keys/self` |
 
-`GET /api/v2/sends/{key}` is a read of a send, and a send is what `messages:send` makes, so the scope is `messages:send`. The key must name a session it holds in the `session` query field. The send record keeps no session, so that field is the caller's claim. The worker also compares the chat inside the message id with the key's recipients: a key whose recipients do not include it gets `404`, the same answer as for a key that does not exist.
+`GET /api/v2/sends/{key}` is a read of a send, and a send is what `messages:send` makes, so the scope is `messages:send`. The ledger keeps the id of the API key and the session of every send. The lookup finds only a send made with the caller.s own key, and a key whose sessions no longer include the stored session gets `404`, the same answer as for a key that does not exist. A `session` query field is ignored.
 
 The session-move routes (`POST /api/v2/sessions/{name}/export`, `/export/confirm` and `/export/rollback`, and `POST /api/v2/sessions/import`) have no row on purpose. Moving a session's Signal keys is a worker-level operation: whoever holds them can act as the account, so only the worker key may start, confirm or undo a move, and a scoped key gets `403` on all of them whatever its scopes.
 

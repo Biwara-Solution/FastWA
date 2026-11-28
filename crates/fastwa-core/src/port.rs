@@ -380,7 +380,15 @@ pub enum SendState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendKey {
+    pub key_id: String,
+    pub session: SessionName,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendRecord {
+    pub session: SessionName,
     pub message_id: MessageId,
     pub state: SendState,
     pub created_at: UnixMillis,
@@ -397,14 +405,14 @@ pub enum Reservation {
 pub trait Idempotency: Send + Sync {
     async fn begin(
         &self,
-        key: &str,
+        key: &SendKey,
         message_id: &MessageId,
         request: Option<&Redacted>,
         now: UnixMillis,
     ) -> Result<Reservation, StoreError>;
-    async fn finish(&self, key: &str, state: SendState) -> Result<(), StoreError>;
-    async fn get(&self, key: &str) -> Result<Option<SendRecord>, StoreError>;
-    async fn pending(&self) -> Result<Vec<(String, SendRecord)>, StoreError>;
+    async fn finish(&self, key: &SendKey, state: SendState) -> Result<(), StoreError>;
+    async fn get(&self, key_id: &str, key: &str) -> Result<Option<SendRecord>, StoreError>;
+    async fn pending(&self) -> Result<Vec<(SendKey, SendRecord)>, StoreError>;
     async fn sweep(&self, created_before: UnixMillis) -> Result<u64, StoreError>;
 }
 
