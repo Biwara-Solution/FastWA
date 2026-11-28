@@ -70,7 +70,7 @@ One process holds every session on a single Tokio runtime; no session gets its o
 ### Session lifecycle
 
 1. `STOPPED`: the row and its keys exist on disk; nothing is in memory.
-2. `STARTING`: waits for a slot in the start limiter (8 handshakes at once by default), then opens the WebSocket.
+2. `STARTING`: waits for a slot in the start limiter (8 handshakes at once by default), then opens the WebSocket. If neither a QR code nor a connection arrives within 60 seconds (`FASTWA_START_DEADLINE_SECONDS`), the session goes to `FAILED` with reason `start_failed` and retries with backoff.
 3. `SCAN_QR_CODE`: not paired yet; QR or pair code is served until it expires.
 4. `WORKING`: connected; inbound events flow to the outbox.
 5. `FAILED`: the connection dropped; reconnects with jittered backoff from 2 s up to 5 min, through the same limiter.

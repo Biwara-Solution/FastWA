@@ -83,6 +83,7 @@ impl AppState {
                 Arc::new(SystemJitter),
                 config.concurrent_starts,
             )
+            .with_start_deadline(config.start_deadline)
             .with_outbox(store.clone())
             .with_intake(files.clone()),
         );

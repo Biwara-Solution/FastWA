@@ -4,8 +4,8 @@ use std::time::Duration;
 use fastwa_core::domain::{SessionName, SessionStatus};
 use fastwa_core::port::{FailureReason, ProtocolEvent, Redacted, SessionRecord, SessionStore};
 use fastwa_core::sessions::{
-    BACKOFF_CAP, BACKOFF_FLOOR, DEFAULT_CONCURRENT_STARTS, Input, Jitter, SessionState, Sessions,
-    backoff, backoff_ceiling,
+    BACKOFF_CAP, BACKOFF_FLOOR, DEFAULT_CONCURRENT_STARTS, DEFAULT_START_DEADLINE, Input, Jitter,
+    SessionState, Sessions, backoff, backoff_ceiling,
 };
 use fastwa_tests::fakes::{Call, FakeClock, FakeProtocol, FakeSessionStore, fixture_me};
 
@@ -25,16 +25,29 @@ struct Rig {
 }
 
 fn rig(script: Vec<ProtocolEvent>, jitter: f64, limit: usize) -> Rig {
+    rig_with_deadline(script, jitter, limit, None)
+}
+
+fn rig_with_deadline(
+    script: Vec<ProtocolEvent>,
+    jitter: f64,
+    limit: usize,
+    deadline: Option<Duration>,
+) -> Rig {
     let protocol = Arc::new(FakeProtocol::new(script));
     let store = Arc::new(FakeSessionStore::default());
     let clock = Arc::new(FakeClock::new(0));
-    let sessions = Arc::new(Sessions::new(
+    let mut sessions = Sessions::new(
         protocol.clone(),
         store.clone(),
         clock.clone(),
         Arc::new(FixedJitter(jitter)),
         limit,
-    ));
+    );
+    if let Some(deadline) = deadline {
+        sessions = sessions.with_start_deadline(deadline);
+    }
+    let sessions = Arc::new(sessions);
     Rig {
         protocol,
         store,
@@ -333,5 +346,74 @@ async fn a_logout_or_ban_ends_in_failed_with_its_reason_and_stops_reconnecting()
             rig.store.get(&session).await.unwrap().unwrap().status,
             SessionStatus::Failed
         );
+    }
+}
+
+fn run_in_background(rig: &Rig, session: &SessionName) -> tokio::task::JoinHandle<()> {
+    let sessions = rig.sessions.clone();
+    let session = session.clone();
+    tokio::spawn(async move {
+        let _ = sessions.run(&session).await;
+    })
+}
+
+#[tokio::test]
+async fn a_start_with_no_event_fails_at_the_default_deadline_and_retries_with_backoff() {
+    assert_eq!(DEFAULT_START_DEADLINE, Duration::from_secs(60));
+    let rig = rig(Vec::new(), 0.5, 8);
+    rig.protocol.keep_events_open();
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = run_in_background(&rig, &session);
+    settle().await;
+    rig.clock.advance(Duration::from_millis(59_999));
+    settle().await;
+    assert_eq!(rig.sessions.state(&session).status, SessionStatus::Starting);
+    rig.clock.advance(Duration::from_millis(1));
+    settle().await;
+    assert_eq!(
+        rig.sessions.state(&session),
+        state(SessionStatus::Failed, Some(FailureReason::StartFailed))
+    );
+    assert_eq!(starts(&rig.protocol), 1);
+    rig.clock.advance(Duration::from_millis(1_000));
+    settle().await;
+    assert_eq!(starts(&rig.protocol), 2);
+    assert_eq!(rig.sessions.state(&session).status, SessionStatus::Starting);
+    runner.abort();
+}
+
+#[tokio::test]
+async fn the_start_deadline_is_configurable() {
+    let rig = rig_with_deadline(Vec::new(), 0.5, 8, Some(Duration::from_secs(5)));
+    rig.protocol.keep_events_open();
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = run_in_background(&rig, &session);
+    settle().await;
+    rig.clock.advance(Duration::from_secs(5));
+    settle().await;
+    assert_eq!(rig.sessions.state(&session).status, SessionStatus::Failed);
+    runner.abort();
+}
+
+#[tokio::test]
+async fn a_qr_code_or_a_connection_ends_the_deadline() {
+    for event in [
+        ProtocolEvent::Qr(Redacted::new("qr".into())),
+        ProtocolEvent::Connected(None),
+    ] {
+        let rig = rig_with_deadline(vec![event], 0.5, 8, Some(Duration::from_secs(5)));
+        rig.protocol.keep_events_open();
+        let session = name("alpha");
+        register(&rig.store, &session).await;
+        let runner = run_in_background(&rig, &session);
+        settle().await;
+        let reached = rig.sessions.state(&session).status;
+        rig.clock.advance(Duration::from_secs(3_600));
+        settle().await;
+        assert_eq!(rig.sessions.state(&session).status, reached);
+        assert_eq!(starts(&rig.protocol), 1);
+        runner.abort();
     }
 }

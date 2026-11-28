@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::http::Uri;
 use fastwa_core::port::Redacted;
-use fastwa_core::sessions::DEFAULT_CONCURRENT_STARTS;
+use fastwa_core::sessions::{DEFAULT_CONCURRENT_STARTS, DEFAULT_START_DEADLINE};
 use fastwa_store::MasterKey;
 use tracing::level_filters::LevelFilter;
 use zeroize::Zeroizing;
@@ -148,6 +148,7 @@ pub struct Config {
     pub rate_per_second: u32,
     pub rate_burst: u32,
     pub concurrent_starts: usize,
+    pub start_deadline: Duration,
     pub resend_pending: bool,
     pub worker_id: Option<String>,
     pub log_level: LevelFilter,
@@ -267,6 +268,11 @@ impl Config {
                 "FASTWA_CONCURRENT_STARTS",
                 &DEFAULT_CONCURRENT_STARTS.to_string(),
             )?,
+            start_deadline: Duration::from_secs(positive(
+                &lookup,
+                "FASTWA_START_DEADLINE_SECONDS",
+                &DEFAULT_START_DEADLINE.as_secs().to_string(),
+            )?),
             resend_pending: parsed(&lookup, "FASTWA_RESEND_PENDING", "false")?,
             worker_id: non_empty("WAHA_WORKER_ID"),
             log_level: parsed(&lookup, "FASTWA_LOG_LEVEL", "info")?,

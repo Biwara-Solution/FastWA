@@ -16,6 +16,7 @@ use crate::port::{
 use crate::presence::PresenceBook;
 
 pub const DEFAULT_CONCURRENT_STARTS: usize = 8;
+pub const DEFAULT_START_DEADLINE: Duration = Duration::from_secs(60);
 pub const BACKOFF_FLOOR: Duration = Duration::from_secs(2);
 pub const BACKOFF_CAP: Duration = Duration::from_secs(300);
 
@@ -113,6 +114,7 @@ pub struct Sessions {
     outbox: Option<Arc<dyn Outbox>>,
     intake: Option<Arc<dyn MediaIntake>>,
     start_slots: Semaphore,
+    start_deadline: Duration,
     qr_slots: QrSlots,
     presence: PresenceBook,
     states: Mutex<HashMap<SessionName, SessionState>>,
@@ -135,6 +137,7 @@ impl Sessions {
             outbox: None,
             intake: None,
             start_slots: Semaphore::new(concurrent_starts),
+            start_deadline: DEFAULT_START_DEADLINE,
             qr_slots: QrSlots::default(),
             presence: PresenceBook::default(),
             states: Mutex::new(HashMap::new()),
@@ -144,6 +147,12 @@ impl Sessions {
     #[must_use]
     pub fn with_outbox(mut self, outbox: Arc<dyn Outbox>) -> Self {
         self.outbox = Some(outbox);
+        self
+    }
+
+    #[must_use]
+    pub fn with_start_deadline(mut self, deadline: Duration) -> Self {
+        self.start_deadline = deadline;
         self
     }
 
@@ -187,12 +196,19 @@ impl Sessions {
         loop {
             self.transition(name, Input::Start).await?;
             let mut slot = self.start_slots.acquire().await.ok();
+            let mut deadline = self.clock.sleep(self.start_deadline);
+            let mut waiting = true;
             let reason = match self.protocol.start(name).await {
                 Err(_) => FailureReason::StartFailed,
                 Ok(mut events) => loop {
-                    match events.recv().await {
+                    let event = tokio::select! {
+                        event = events.recv() => event,
+                        () = &mut deadline, if waiting => break FailureReason::StartFailed,
+                    };
+                    match event {
                         Some(event @ (ProtocolEvent::Qr(_) | ProtocolEvent::PairCode(_))) => {
                             slot = None;
+                            waiting = false;
                             if let ProtocolEvent::Qr(qr) = event {
                                 self.qr_slots.put(name, qr, self.clock.now_millis());
                             }
@@ -200,6 +216,7 @@ impl Sessions {
                         }
                         Some(ProtocolEvent::Connected(me)) => {
                             slot = None;
+                            waiting = false;
                             attempt = 0;
                             self.transition(name, Input::Connected(me)).await?;
                         }

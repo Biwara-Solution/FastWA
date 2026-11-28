@@ -38,7 +38,7 @@ Every route that returns a session returns this shape.
 | `proxy_unreachable` | The session's proxy refused or did not answer. The session retries through the proxy only. |
 | `connect_refused` | WhatsApp refused the connection with a code FastWA does not map to a ban or a logout. The session retries. |
 | `connection_lost` | The connection dropped or closed. The session retries. |
-| `start_failed` | The worker could not start the session, for example because it could not read the session's proxy. The session retries. |
+| `start_failed` | The worker could not start the session, for example because it could not read the session's proxy, or the session got no QR code and no connection within `FASTWA_START_DEADLINE_SECONDS` (60 by default). The session retries. |
 | `client_outdated` | WhatsApp says the client version is too old. The session retries. |
 | `stream_replaced` | The same account logged in somewhere else. The session retries. |
 | `pair_failed` | Linking the phone failed. The session retries. |

@@ -56,8 +56,10 @@
 - `fastwa-whatsapp` start: the library retries connect-stage failures (DNS, TLS, refused socket) inside
   its own run loop with its own backoff and raises no event, so `Sessions` shows `STARTING` until a
   connection or a protocol failure arrives. Proxy failures are the exception: `SessionTransport` raises
-  a disconnect with reason `proxy_unreachable`. Add a start deadline in `Sessions::run` or a
-  connect-failure hook upstream for the rest.
+  a disconnect with reason `proxy_unreachable`. For the rest, `Sessions::run` fails the session with
+  `start_failed` after `FASTWA_START_DEADLINE_SECONDS`, so a refused socket and a DNS failure share one
+  reason; `connect_refused` is kept for refusals WhatsApp sends. A connect-failure hook upstream would
+  tell them apart. The deadline covers the time after `Protocol::start` returns, not the call itself.
 - `fastwa-whatsapp` events: the library hands events to the adapter through a mailbox of 256 and drops
   an event when it is full. `main` installs the library's inbound durability hook, so inbound messages
   skip the mailbox and are written to the outbox before they are acknowledged.
