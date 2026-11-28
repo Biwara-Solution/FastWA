@@ -176,6 +176,18 @@ fn holds_chat(key: &ApiKeyInfo, chat: &str) -> bool {
         .any(|entry| entry == ALL_RECIPIENTS || entry == chat_local_part(chat))
 }
 
+#[must_use]
+pub fn holds_hashed_chat(state: &AppState, key: &ApiKeyInfo, chat_hash: &[u8]) -> bool {
+    is_admin(key)
+        || key.recipients.iter().any(|entry| {
+            entry == ALL_RECIPIENTS
+                || state
+                    .store
+                    .inbound_chat_hash(entry)
+                    .is_ok_and(|hash| hash == chat_hash)
+        })
+}
+
 async fn count_send(state: &AppState, key: &ApiKeyInfo) -> Result<(), ApiError> {
     if let Some(cap) = key.daily_send_cap {
         state.store.reserve_send(&key.id, cap).await?;

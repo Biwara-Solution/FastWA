@@ -39,7 +39,7 @@ An empty `sessions` list reaches no session, and an empty `recipients` list reac
 | `server:read` | `GET /api/server/version`, `GET /api/v2/server/load` |
 | `backup:export` | `GET /api/v2/backup`. Reads every session, so the session list does not limit it. |
 
-The media sends read the session and chat from a body that can be large, so they check the key after the body is parsed, in the handler. They answer `403` for the same reasons as the other routes. `GET /api/files/{token}` reads the session from the file: a key whose sessions do not include the one that received the file gets `404`, the same answer as for a token that does not exist.
+The media sends read the session and chat from a body that can be large, so they check the key after the body is parsed, in the handler. They answer `403` for the same reasons as the other routes. `GET /api/files/{token}` reads the session and the chat from the file: a key whose sessions do not include the one that received the file, or whose recipients do not include the chat it arrived in, gets `404`, the same answer as for a token that does not exist. The worker keeps only a keyed hash of the chat, and compares it with the hash of each recipient of the key.
 
 ### Daily send cap
 

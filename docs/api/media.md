@@ -6,7 +6,7 @@ Every send needs a session in status `WORKING`. A session that does not exist or
 
 A send takes an optional `Idempotency-Key` header with the same rules as `POST /api/sendText`; see [sending.md](sending.md).
 
-A key made through `/api/v2/keys` may send media only through its listed sessions and to its listed recipients, and each media send counts against its `dailySendCap`; a send outside them answers `403`, one over the cap `429`. The same key reads `GET /api/files/{token}` with the `messages:read` scope, only for files that arrived on its sessions. See [keys.md](keys.md#scoped-keys).
+A key made through `/api/v2/keys` may send media only through its listed sessions and to its listed recipients, and each media send counts against its `dailySendCap`; a send outside them answers `403`, one over the cap `429`. The same key reads `GET /api/files/{token}` with the `messages:read` scope, only for files that arrived on its sessions and in a chat of its recipients. See [keys.md](keys.md#scoped-keys).
 
 ## Limits
 
@@ -35,7 +35,7 @@ The worker stores each file's entry in its SQLite store: a keyed hash of the tok
 
 | Status | When |
 | --- | --- |
-| `404` | The token does not exist or is malformed, the file's time is up, or `session` names a session other than the one that received the file. A key limited to some sessions gets `404` for a file that arrived on another one. |
+| `404` | The token does not exist or is malformed, the file's time is up, or `session` names a session other than the one that received the file. A key limited to some sessions or recipients gets `404` for a file that arrived on another session or in another chat. |
 
 ## POST /api/v2/send/media
 

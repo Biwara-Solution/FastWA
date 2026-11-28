@@ -23,7 +23,7 @@ use tokio::sync::mpsc;
 
 use crate::config::Config;
 use crate::error::ApiError;
-use crate::scopes::holds_session;
+use crate::scopes::{holds_hashed_chat, holds_session};
 use crate::spool::FileSpool;
 use crate::state::AppState;
 
@@ -205,6 +205,7 @@ async fn serve(
         .files
         .open(&token, |entry| {
             holds_session(&caller, entry.session.as_str())
+                && holds_hashed_chat(&state, &caller, &entry.chat_hash)
                 && query
                     .session
                     .as_deref()

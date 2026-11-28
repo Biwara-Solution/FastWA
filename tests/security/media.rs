@@ -217,7 +217,14 @@ async fn a_scoped_key_reads_only_the_files_of_its_own_sessions() {
     let alpha_file = path_of(&file_arrives(&rig, "alpha", "3EB0000000000011").await);
     let beta_file = path_of(&file_arrives(&rig, "beta", "3EB0000000000012").await);
     assert_ne!(alpha_file, beta_file);
-    let key = key_for(&rig, &["messages:read"], &["alpha"], &[], None).await;
+    let key = key_for(
+        &rig,
+        &["messages:read"],
+        &["alpha"],
+        &["628000000001"],
+        None,
+    )
+    .await;
     let no_scope = key_for(&rig, &["messages:send"], &["alpha"], &["*"], None).await;
 
     let own = rig
@@ -237,4 +244,20 @@ async fn a_scoped_key_reads_only_the_files_of_its_own_sessions() {
         .send(Method::GET, &beta_file, Some(ADMIN_KEY), Vec::new())
         .await;
     assert_eq!(admin.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_scoped_key_reads_only_the_files_of_its_own_recipients() {
+    let rig = working_rig().await;
+    let file = path_of(&file_arrives(&rig, "alpha", "3EB0000000000013").await);
+    for (recipients, expected) in [
+        (vec![], StatusCode::NOT_FOUND),
+        (vec!["628000000002"], StatusCode::NOT_FOUND),
+        (vec!["628000000002", "628000000001"], StatusCode::OK),
+        (vec!["*"], StatusCode::OK),
+    ] {
+        let key = key_for(&rig, &["messages:read"], &["alpha"], &recipients, None).await;
+        let reply = rig.send(Method::GET, &file, Some(&key), Vec::new()).await;
+        assert_eq!(reply.status, expected, "{recipients:?}");
+    }
 }
