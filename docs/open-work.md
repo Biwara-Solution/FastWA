@@ -242,10 +242,9 @@
 - `fastwa-server` files: the token is bound to the session by an optional `session` query parameter on
   `GET /api/files/{token}`: a different session is `404`. Wavely does not send it, so it sees every file with
   the admin key. A key limited to some sessions sees only the files of those sessions.
-- `fastwa-server` files: tokens and their spool files live in memory and in the spool folder, so a restart
-  loses every file that had not been fetched yet; Wavely's retry loop asks again only through a new message.
-  A burst of inbound media counts against the 2 GiB spool quota for `WHATSAPP_FILES_LIFETIME` seconds, and a
-  full spool leaves `media` null.
+- `fastwa-server` files: a burst of inbound media counts against the 2 GiB spool quota for 24 hours plus
+  `WHATSAPP_FILES_LIFETIME` seconds, and a full spool leaves `media` null. Delivery does not shorten a
+  file's life. Shorten it to the delivery time plus the lifetime if the quota fills.
 - `fastwa-whatsapp` inbound media: only image, video, audio and document messages are mapped. Stickers,
   locations, contacts and polls carry no `media`, and a media message missing its path, key or hashes is
   treated as having none.
@@ -260,7 +259,7 @@
   and `Vec`s that are not zeroized when freed, and the whole bundle is built in memory, so a session
   with a very large key table costs that much RAM twice. The export hold is a row in `meta`, so a
   session whose hold outlives its move (the caller died between export and confirm) needs an operator
-  to call rollback or confirm. Pending webhook events of a confirmed session are dropped as delivered,
+  to call rollback with `confirmNotImported: true` or confirm. Pending webhook events of a confirmed session are dropped as delivered,
   like those of a deleted session.
 - `fastwa-server` metrics: `/metrics` is open on its own port with no key, so the port must stay on the
   private overlay. `fastwa_outbox_oldest_pending_seconds` runs one query over the pending rows on every
