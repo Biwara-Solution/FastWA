@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -118,7 +118,7 @@ pub struct WebhookSender {
     jitter: Arc<dyn Jitter>,
     agent: ureq::Agent,
     slots: Arc<Semaphore>,
-    in_flight: Mutex<HashSet<u64>>,
+    in_flight: Mutex<HashMap<u64, bool>>,
     buckets: Mutex<HashMap<SessionName, TokenBucket>>,
     wake: Notify,
     file_lifetime: Option<Duration>,
@@ -181,6 +181,7 @@ impl WebhookSender {
     pub async fn run(self: Arc<Self>) {
         let mut next_compaction = self.clock.now_millis();
         loop {
+            locked(&self.in_flight).retain(|_, finished| !*finished);
             let now = self.clock.now_millis();
             if now >= next_compaction {
                 let _ = self
@@ -212,7 +213,7 @@ impl WebhookSender {
             let mut index: HashMap<SessionName, usize> = HashMap::new();
             for entry in entries
                 .into_iter()
-                .filter(|entry| !in_flight.contains(&entry.id))
+                .filter(|entry| !in_flight.contains_key(&entry.id))
             {
                 let lane = *index.entry(entry.event.session.clone()).or_insert_with(|| {
                     lanes.push(Vec::new());
@@ -238,11 +239,11 @@ impl WebhookSender {
                     lane.truncate(round);
                     continue;
                 }
-                locked(&self.in_flight).insert(entry.id);
+                locked(&self.in_flight).insert(entry.id, false);
                 let sender = Arc::clone(self);
                 tokio::spawn(async move {
                     sender.deliver(&entry).await;
-                    locked(&sender.in_flight).remove(&entry.id);
+                    locked(&sender.in_flight).insert(entry.id, true);
                     drop(permit);
                     sender.wake();
                 });

@@ -340,6 +340,40 @@ async fn a_flooded_session_does_not_starve_another() {
     requests_reach(&rig, 21).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_event_that_finishes_while_a_poll_reads_is_not_sent_again() {
+    let rig = rig().await;
+    let sessions: Vec<String> = (0..20).map(|number| format!("s{number}")).collect();
+    for session in &sessions {
+        register(&rig, session, &[]).await;
+    }
+    let rounds = 100;
+    let total = rounds * sessions.len();
+    for round in 0..rounds {
+        futures_util::future::join_all(sessions.iter().map(|session| {
+            queue(
+                &rig,
+                vec![event(session, 1, &format!("evt_{session}_{round}"))],
+            )
+        }))
+        .await;
+        rig.clock.advance(Duration::from_secs(1));
+    }
+    for _ in 0..4800 {
+        if rig.store.due(u64::MAX, 10).await.unwrap().is_empty() {
+            break;
+        }
+        rig.clock.advance(Duration::from_secs(1));
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    nothing_more_than(&rig, total).await;
+
+    let mut delivered = ids(&rig.server.requests());
+    delivered.sort();
+    delivered.dedup();
+    assert_eq!(delivered.len(), total);
+}
+
 #[tokio::test]
 async fn events_the_session_did_not_subscribe_to_are_dropped_not_sent() {
     let rig = rig().await;
