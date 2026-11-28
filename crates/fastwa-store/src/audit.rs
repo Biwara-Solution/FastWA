@@ -18,19 +18,20 @@ fn signed(value: u64) -> i64 {
 }
 
 impl Store {
-    pub fn audit_rows(&self, limit: usize, before: Option<u64>) -> Result<Vec<AuditRow>, Error> {
-        let reader = self.reader();
-        let mut statement = reader.prepare(
-            "SELECT id, at, key_id, action, subject FROM audit WHERE id < ?1 \
-             ORDER BY id DESC LIMIT ?2",
-        )?;
-        let rows = statement
-            .query_map(
-                (
-                    before.map_or(i64::MAX, signed),
-                    i64::try_from(limit).unwrap_or(i64::MAX),
-                ),
-                |row| {
+    pub async fn audit_rows(
+        &self,
+        limit: usize,
+        before: Option<u64>,
+    ) -> Result<Vec<AuditRow>, Error> {
+        let before = before.map_or(i64::MAX, signed);
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        self.read(move |reader| {
+            let mut statement = reader.prepare(
+                "SELECT id, at, key_id, action, subject FROM audit WHERE id < ?1 \
+                 ORDER BY id DESC LIMIT ?2",
+            )?;
+            let rows = statement
+                .query_map((before, limit), |row| {
                     Ok(AuditRow {
                         id: unsigned(row.get(0)?),
                         at: unsigned(row.get(1)?),
@@ -38,10 +39,11 @@ impl Store {
                         action: row.get(3)?,
                         subject: row.get(4)?,
                     })
-                },
-            )?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(rows)
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(rows)
+        })
+        .await
     }
 
     pub async fn sweep_audit(&self, older_than_millis: u64) -> Result<u64, Error> {

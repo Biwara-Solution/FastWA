@@ -41,7 +41,8 @@ async fn list(
     }
     let rows: Vec<Value> = state
         .store
-        .audit_rows(limit, query.before)?
+        .audit_rows(limit, query.before)
+        .await?
         .into_iter()
         .map(|row| {
             json!({

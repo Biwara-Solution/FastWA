@@ -20,8 +20,11 @@
   one. The overlap of a rotation is counted in whole seconds, so it may end up to one second early.
 - `fastwa-server` rotation: rotating the worker key online lasts until the next start, which restores
   `WAHA_API_KEY`. Wavely must write the new value into the worker's environment before a restart.
-- `fastwa-store` reads: one read connection behind a mutex, used from async code. Replace it with a
-  small pool or `spawn_blocking` if read concurrency shows up in the soak test.
+- `fastwa-store` reads: four read-only connections in a pool, and every async read method runs on
+  `spawn_blocking`. Four reads stay synchronous because their callers are: `session_network` (used by
+  `SessionProxies::proxy`, a synchronous port, and by the webhook sender), `schema_version`,
+  `live_inbound_file_ids` (spool open at start) and `inbound_file_count`. Each takes a pooled
+  connection for one lookup. Move them behind `spawn_blocking` if a drill shows them on a hot path.
 
 - `fastwa-core::sessions::Sessions::run` keeps the latest QR value per session (`QrSlots`) and
   queues acks, presence and status changes on the outbox through `with_outbox`, with a plain commit:
@@ -133,8 +136,8 @@
   session settings as they are at delivery time. A session deleted while events wait drops them as
   delivered. Dead letters are listed and replayed through the v2 routes; the list takes
   only `limit` and `session`, so a worker with more than 1000 held needs a replay before the rest show.
-- `fastwa-server` webhooks: the outbox is read through the store's single read connection, so a large
-  `due` list contends with API reads. The list is capped at 32 rows per session.
+- `fastwa-server` webhooks: the outbox is read through the store's pool of four read connections, so a
+  large `due` list holds one of them while it runs. The list is capped at 32 rows per session.
 
 - `fastwa-store` recent messages: the chat column holds an HMAC-SHA256 of the chat id under the data
   key, so the route can still look rows up by chat. Message ids and timestamps stay in the clear, and

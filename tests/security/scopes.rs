@@ -260,7 +260,7 @@ async fn a_key_request_that_cannot_be_honoured_is_refused() {
         let (status, reply) = rig.post("/api/v2/keys", &body).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body} {reply}");
     }
-    assert_eq!(rig.store.list_api_keys().unwrap().len(), 1);
+    assert_eq!(rig.store.list_api_keys().await.unwrap().len(), 1);
 }
 
 #[tokio::test]

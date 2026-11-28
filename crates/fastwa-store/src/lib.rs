@@ -13,6 +13,7 @@ mod keys;
 mod metrics;
 mod moves;
 mod outbox;
+mod readers;
 mod recent;
 mod sends;
 mod sessions;
@@ -24,6 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
+use tokio::task::spawn_blocking;
 use zeroize::Zeroizing;
 
 pub use audit::AuditRow;
@@ -42,7 +44,7 @@ pub const SIGNAL_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct Store {
     path: PathBuf,
-    reader: Mutex<Connection>,
+    readers: Arc<readers::Readers>,
     writer: writer::Writer,
     keyring: Arc<crypto::Keyring>,
     key_mac_secret: Zeroizing<Vec<u8>>,
@@ -64,7 +66,7 @@ impl Store {
         let writer = writer::Writer::start(conn)?;
         Ok(Self {
             path: path.to_owned(),
-            reader: Mutex::new(db::open_reader(path)?),
+            readers: Arc::new(readers::Readers::open(path)?),
             writer,
             keyring: Arc::default(),
             key_mac_secret,
@@ -95,7 +97,18 @@ impl Store {
     }
 
     fn reader(&self) -> MutexGuard<'_, Connection> {
-        self.reader.lock().unwrap_or_else(PoisonError::into_inner)
+        self.readers.checkout()
+    }
+
+    pub(crate) async fn read<T, F>(&self, work: F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, Error> + Send + 'static,
+    {
+        let readers = Arc::clone(&self.readers);
+        spawn_blocking(move || work(&readers.checkout()))
+            .await
+            .map_err(|_| Error::WriterStopped)?
     }
 
     pub async fn write<T, F>(&self, work: F) -> Result<T, Error>

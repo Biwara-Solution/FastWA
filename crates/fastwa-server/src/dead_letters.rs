@@ -52,7 +52,8 @@ async fn list(
     }
     let letters: Vec<Value> = state
         .store
-        .dead_letters(session.as_ref(), limit)?
+        .dead_letters(session.as_ref(), limit)
+        .await?
         .into_iter()
         .map(|letter| {
             json!({

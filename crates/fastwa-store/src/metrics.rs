@@ -27,10 +27,12 @@ impl Store {
         })
     }
 
-    pub fn dead_letter_count(&self) -> Result<u64, Error> {
-        let rows: i64 =
-            self.reader()
-                .query_row("SELECT COUNT(*) FROM dead_letters", [], |row| row.get(0))?;
+    pub async fn dead_letter_count(&self) -> Result<u64, Error> {
+        let rows: i64 = self
+            .read(|conn| {
+                Ok(conn.query_row("SELECT COUNT(*) FROM dead_letters", [], |row| row.get(0))?)
+            })
+            .await?;
         Ok(unsigned(rows))
     }
 
@@ -39,12 +41,16 @@ impl Store {
         self.dead_letters_moved.load(Ordering::Relaxed)
     }
 
-    pub fn last_backup_at(&self) -> Result<Option<u64>, Error> {
-        let at: Option<i64> = self.reader().query_row(
-            "SELECT MAX(at) FROM audit WHERE action = ?1",
-            [BACKUP_ACTION],
-            |row| row.get(0),
-        )?;
+    pub async fn last_backup_at(&self) -> Result<Option<u64>, Error> {
+        let at: Option<i64> = self
+            .read(|conn| {
+                Ok(conn.query_row(
+                    "SELECT MAX(at) FROM audit WHERE action = ?1",
+                    [BACKUP_ACTION],
+                    |row| row.get(0),
+                )?)
+            })
+            .await?;
         Ok(at.map(unsigned))
     }
 }

@@ -3,7 +3,7 @@ use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
 use fastwa_core::port::{
     FailureReason, Me, Redacted, SessionProxies, SessionRecord, SessionStore, StoreError,
 };
-use rusqlite::{OptionalExtension, Row};
+use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Value, json};
 
 use crate::keys::now_secs;
@@ -23,13 +23,35 @@ pub struct SessionNetwork {
 }
 
 type RecordColumns = (String, String, String);
-type NetworkColumns = (
+pub(crate) type NetworkColumns = (
     Option<Vec<u8>>,
     Option<String>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<i64>,
 );
+
+pub(crate) fn network_columns(
+    conn: &Connection,
+    name: &str,
+) -> Result<Option<NetworkColumns>, Error> {
+    Ok(conn
+        .query_row(
+            "SELECT proxy, webhook_url, webhook_hmac_key, webhook_hmac_previous, \
+             webhook_hmac_previous_until FROM sessions WHERE name = ?1",
+            [name],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()?)
+}
 
 pub(crate) fn status_text(status: SessionStatus) -> Result<String, Error> {
     match serde_json::to_value(status)? {
@@ -106,23 +128,15 @@ impl Store {
     }
 
     pub fn session_network(&self, name: &SessionName) -> Result<Option<SessionNetwork>, Error> {
-        let row: Option<NetworkColumns> = self
-            .reader()
-            .query_row(
-                "SELECT proxy, webhook_url, webhook_hmac_key, webhook_hmac_previous, \
-                 webhook_hmac_previous_until FROM sessions WHERE name = ?1",
-                [name.as_str()],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
-                },
-            )
-            .optional()?;
+        let row = network_columns(&self.reader(), name.as_str())?;
+        self.network_from(name, row)
+    }
+
+    pub(crate) fn network_from(
+        &self,
+        name: &SessionName,
+        row: Option<NetworkColumns>,
+    ) -> Result<Option<SessionNetwork>, Error> {
         let Some((proxy, webhook_url, hmac_key, previous, previous_until)) = row else {
             return Ok(None);
         };
@@ -198,30 +212,32 @@ impl SessionStore for Store {
     }
 
     async fn get(&self, name: &SessionName) -> Result<Option<SessionRecord>, StoreError> {
+        let name = name.as_str().to_owned();
         let columns = self
-            .reader()
-            .query_row(
-                "SELECT name, config, status FROM sessions WHERE name = ?1",
-                [name.as_str()],
-                record_columns,
-            )
-            .optional()
-            .map_err(Error::from)?;
+            .read(move |conn| {
+                Ok(conn
+                    .query_row(
+                        "SELECT name, config, status FROM sessions WHERE name = ?1",
+                        [name],
+                        record_columns,
+                    )
+                    .optional()?)
+            })
+            .await?;
         Ok(columns.map(record_from).transpose()?)
     }
 
     async fn list(&self) -> Result<Vec<SessionRecord>, StoreError> {
-        let rows = {
-            let conn = self.reader();
-            let mut statement = conn
-                .prepare("SELECT name, config, status FROM sessions ORDER BY name")
-                .map_err(Error::from)?;
-            statement
-                .query_map([], record_columns)
-                .map_err(Error::from)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(Error::from)?
-        };
+        let rows = self
+            .read(|conn| {
+                let mut statement =
+                    conn.prepare("SELECT name, config, status FROM sessions ORDER BY name")?;
+                let rows = statement
+                    .query_map([], record_columns)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .await?;
         Ok(rows
             .into_iter()
             .map(record_from)
@@ -294,15 +310,18 @@ impl SessionStore for Store {
         &self,
         name: &SessionName,
     ) -> Result<(Option<Me>, Option<FailureReason>), StoreError> {
+        let owned = name.as_str().to_owned();
         let row: Option<(Option<Vec<u8>>, Option<Vec<u8>>)> = self
-            .reader()
-            .query_row(
-                "SELECT me, reason FROM sessions WHERE name = ?1",
-                [name.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(Error::from)?;
+            .read(move |conn| {
+                Ok(conn
+                    .query_row(
+                        "SELECT me, reason FROM sessions WHERE name = ?1",
+                        [owned],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?)
+            })
+            .await?;
         let Some((me, reason)) = row else {
             return Ok((None, None));
         };

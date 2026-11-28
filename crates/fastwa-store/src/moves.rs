@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::crypto::{MasterKey, decrypt, encrypt};
-use crate::sessions::{HMAC_COLUMN, PROXY_COLUMN, status_text};
+use crate::sessions::{HMAC_COLUMN, PROXY_COLUMN, network_columns, status_text};
 use crate::signal::{VALUE_COLUMN, row_id};
 use crate::{Error, Store};
 
@@ -47,34 +47,36 @@ fn hold_key(name: &SessionName) -> String {
 }
 
 impl Store {
-    pub fn export_session(
+    pub async fn export_session(
         &self,
         name: &SessionName,
         transfer_key: &MasterKey,
     ) -> Result<Vec<u8>, Error> {
-        let config: String = self
-            .reader()
-            .query_row(
-                "SELECT config FROM sessions WHERE name = ?1",
-                [name.as_str()],
-                |row| row.get(0),
-            )
-            .map_err(|error| match error {
-                rusqlite::Error::QueryReturnedNoRows => Error::NoSuchSession,
-                other => Error::Sqlite(other),
-            })?;
-        let network = self.session_network(name)?.unwrap_or_default();
-        let rows: Vec<(String, String, Vec<u8>)> = {
-            let reader = self.reader();
-            let mut statement = reader.prepare(
-                "SELECT kind, key, value FROM signal_state WHERE session = ?1 ORDER BY kind, key",
-            )?;
-            statement
-                .query_map([name.as_str()], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })?
-                .collect::<rusqlite::Result<_>>()?
-        };
+        let owned = name.as_str().to_owned();
+        let (config, network, rows) = self
+            .read(move |conn| {
+                let config: String = conn
+                    .query_row(
+                        "SELECT config FROM sessions WHERE name = ?1",
+                        [&owned],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| match error {
+                        rusqlite::Error::QueryReturnedNoRows => Error::NoSuchSession,
+                        other => Error::Sqlite(other),
+                    })?;
+                let network = network_columns(conn, &owned)?;
+                let mut statement = conn.prepare(
+                    "SELECT kind, key, value FROM signal_state WHERE session = ?1 \
+                     ORDER BY kind, key",
+                )?;
+                let rows: Vec<(String, String, Vec<u8>)> = statement
+                    .query_map([&owned], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok((config, network, rows))
+            })
+            .await?;
+        let network = self.network_from(name, network)?.unwrap_or_default();
         let signal = rows
             .into_iter()
             .map(|(kind, key, sealed)| {
@@ -174,12 +176,17 @@ impl Store {
         .await
     }
 
-    pub fn export_returned(&self, name: &SessionName) -> Result<bool, Error> {
-        let returned: i64 = self.reader().query_row(
-            "SELECT COUNT(*) FROM meta WHERE key = ?1 AND value = x'02'",
-            [hold_key(name)],
-            |row| row.get(0),
-        )?;
+    pub async fn export_returned(&self, name: &SessionName) -> Result<bool, Error> {
+        let key = hold_key(name);
+        let returned: i64 = self
+            .read(move |conn| {
+                Ok(conn.query_row(
+                    "SELECT COUNT(*) FROM meta WHERE key = ?1 AND value = x'02'",
+                    [key],
+                    |row| row.get(0),
+                )?)
+            })
+            .await?;
         Ok(returned > 0)
     }
 
@@ -189,12 +196,17 @@ impl Store {
             .await
     }
 
-    pub fn is_session_held(&self, name: &SessionName) -> Result<bool, Error> {
-        let held: i64 = self.reader().query_row(
-            "SELECT COUNT(*) FROM meta WHERE key = ?1",
-            [hold_key(name)],
-            |row| row.get(0),
-        )?;
+    pub async fn is_session_held(&self, name: &SessionName) -> Result<bool, Error> {
+        let key = hold_key(name);
+        let held: i64 = self
+            .read(move |conn| {
+                Ok(
+                    conn.query_row("SELECT COUNT(*) FROM meta WHERE key = ?1", [key], |row| {
+                        row.get(0)
+                    })?,
+                )
+            })
+            .await?;
         Ok(held > 0)
     }
 }

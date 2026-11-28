@@ -44,23 +44,22 @@ impl MessageStore for Store {
         limit: usize,
     ) -> Result<Vec<RecentMessage>, StoreError> {
         let chat_hash = self.keyed_hash(CHAT_LABEL, chat.as_str())?;
-        let rows: Vec<(String, bool, i64)> = {
-            let conn = self.reader();
-            let mut statement = conn
-                .prepare(
+        let session = session.as_str().to_owned();
+        let limit = seconds(limit as u64);
+        let rows: Vec<(String, bool, i64)> = self
+            .read(move |conn| {
+                let mut statement = conn.prepare(
                     "SELECT id, from_me, at FROM recent_messages \
                      WHERE session = ?1 AND chat = ?2 ORDER BY at DESC, id DESC LIMIT ?3",
-                )
-                .map_err(Error::from)?;
-            statement
-                .query_map(
-                    (session.as_str(), chat_hash, seconds(limit as u64)),
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .map_err(Error::from)?
-                .collect::<rusqlite::Result<_>>()
-                .map_err(Error::from)?
-        };
+                )?;
+                let rows = statement
+                    .query_map((session, chat_hash, limit), |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(rows)
+            })
+            .await?;
         rows.into_iter()
             .map(|(id, from_me, at)| {
                 Ok(RecentMessage {

@@ -121,7 +121,7 @@ async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError>
             age,
         );
     }
-    if let Ok(held) = app.store.dead_letter_count() {
+    if let Ok(held) = app.store.dead_letter_count().await {
         page.gauge(
             "fastwa_webhook_dead_letters",
             "Dead-lettered events not yet replayed.",
@@ -134,7 +134,7 @@ async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError>
         "Events moved to the dead-letter table since this process started.",
     );
     page.sample("fastwa_webhook_dead_total", app.store.dead_letters_moved());
-    if let Ok(last) = app.store.last_backup_at() {
+    if let Ok(last) = app.store.last_backup_at().await {
         page.gauge(
             "fastwa_last_backup_timestamp_seconds",
             "When a backup was last served, 0 when never.",

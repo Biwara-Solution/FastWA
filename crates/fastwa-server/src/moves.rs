@@ -58,7 +58,7 @@ fn transfer_key(text: &str) -> Result<MasterKey, ApiError> {
 
 async fn waiting_export(state: &AppState, raw: &str) -> Result<SessionName, ApiError> {
     let record = existing(state, raw).await?;
-    if state.store.is_session_held(&record.name)? {
+    if state.store.is_session_held(&record.name).await? {
         Ok(record.name)
     } else {
         Err(ApiError::Conflict(NO_EXPORT_WAITING.into()))
@@ -77,7 +77,7 @@ async fn export(
     let record = existing(&state, &name).await?;
     let mut tasks = state.running.lock(&record.name).await;
     halt(&state, &mut tasks, &record.name).await?;
-    let sealed = state.store.export_session(&record.name, &transfer)?;
+    let sealed = state.store.export_session(&record.name, &transfer).await?;
     state.store.hold_session(&record.name).await?;
     state
         .store
@@ -119,7 +119,7 @@ async fn rollback(
 ) -> Reply {
     let name = waiting_export(&state, &name).await?;
     let _tasks = state.running.lock(&name).await;
-    let returned = state.store.export_returned(&name)?;
+    let returned = state.store.export_returned(&name).await?;
     if returned && !request.confirm_not_imported {
         return Err(ApiError::Conflict(ROLLBACK_NEEDS_CONFIRMATION.into()));
     }

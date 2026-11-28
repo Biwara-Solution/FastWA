@@ -102,6 +102,7 @@ impl Files {
         let entry = self
             .store
             .inbound_file(token, self.clock.now_millis())
+            .await
             .ok()??;
         if !permits(&entry) {
             return None;

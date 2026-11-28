@@ -77,43 +77,53 @@ impl Store {
             .collect()
     }
 
-    fn read_state(
+    async fn read_state(
         &self,
         session: &str,
         kind: &str,
         key: &str,
     ) -> Result<Option<Zeroizing<Vec<u8>>>, Error> {
+        let (owned_session, owned_kind, owned_key) =
+            (session.to_owned(), kind.to_owned(), key.to_owned());
         let sealed: Option<Vec<u8>> = self
-            .reader()
-            .query_row(
-                "SELECT value FROM signal_state WHERE session = ?1 AND kind = ?2 AND key = ?3",
-                (session, kind, key),
-                |row| row.get(0),
-            )
-            .optional()?;
+            .read(move |conn| {
+                Ok(conn
+                    .query_row(
+                        "SELECT value FROM signal_state \
+                         WHERE session = ?1 AND kind = ?2 AND key = ?3",
+                        (owned_session, owned_kind, owned_key),
+                        |row| row.get(0),
+                    )
+                    .optional()?)
+            })
+            .await?;
         sealed
             .map(|bytes| self.open_secret(VALUE_COLUMN, &row_id(session, kind, key), &bytes))
             .transpose()
     }
 
-    fn read_states(
+    async fn read_states(
         &self,
         session: &str,
         kind: &str,
         prefix: &str,
     ) -> Result<Vec<(String, Vec<u8>)>, Error> {
-        let rows: Vec<(String, Vec<u8>)> = {
-            let reader = self.reader();
-            let mut statement = reader.prepare(
-                "SELECT key, value FROM signal_state WHERE session = ?1 AND kind = ?2 \
-                 AND substr(key, 1, length(?3)) = ?3 ORDER BY key",
-            )?;
-            statement
-                .query_map((session, kind, prefix), |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })?
-                .collect::<rusqlite::Result<_>>()?
-        };
+        let (owned_session, owned_kind, owned_prefix) =
+            (session.to_owned(), kind.to_owned(), prefix.to_owned());
+        let rows: Vec<(String, Vec<u8>)> = self
+            .read(move |reader| {
+                let mut statement = reader.prepare(
+                    "SELECT key, value FROM signal_state WHERE session = ?1 AND kind = ?2 \
+                     AND substr(key, 1, length(?3)) = ?3 ORDER BY key",
+                )?;
+                let rows = statement
+                    .query_map((owned_session, owned_kind, owned_prefix), |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(rows)
+            })
+            .await?;
         rows.into_iter()
             .map(|(key, sealed)| {
                 let plain =
@@ -153,7 +163,8 @@ impl SignalState for Store {
         }
         let generation = self.signal_generation();
         let found = self
-            .read_state(session.as_str(), kind, key)?
+            .read_state(session.as_str(), kind, key)
+            .await?
             .map(|plain| plain.to_vec());
         if let Some(value) = &found
             && generation == self.signal_generation()
@@ -169,7 +180,7 @@ impl SignalState for Store {
         kind: &'static str,
         prefix: &str,
     ) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
-        Ok(self.read_states(session.as_str(), kind, prefix)?)
+        Ok(self.read_states(session.as_str(), kind, prefix).await?)
     }
 
     async fn apply(&self, session: &SessionName, ops: Vec<StateOp>) -> Result<(), StoreError> {

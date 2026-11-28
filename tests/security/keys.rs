@@ -116,7 +116,7 @@ async fn a_created_key_verifies_with_its_scopes_and_sessions() {
         store.verify_api_key(token.expose()).await.unwrap(),
         Some(info.clone())
     );
-    assert_eq!(store.list_api_keys().unwrap(), vec![info]);
+    assert_eq!(store.list_api_keys().await.unwrap(), vec![info]);
 }
 
 #[tokio::test]
@@ -175,7 +175,7 @@ async fn a_key_is_never_readable_back() {
             .unwrap()
             .is_some()
     );
-    let listed = format!("{:?} {:?}", store.list_api_keys().unwrap(), info);
+    let listed = format!("{:?} {:?}", store.list_api_keys().await.unwrap(), info);
     assert!(!listed.contains(&secret));
     assert!(!format!("{token:?}").contains(&secret));
     drop(store);

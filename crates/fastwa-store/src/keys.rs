@@ -189,22 +189,23 @@ impl Store {
     pub async fn verify_api_key(&self, token: &str) -> Result<Option<ApiKeyInfo>, Error> {
         let scoped = split_token(token);
         let (id, secret) = scoped.unwrap_or((ADMIN_ID, token));
+        let query = format!(
+            "SELECT salt, hash, previous_salt, previous_hash, {INFO_COLUMNS} \
+             FROM api_keys WHERE id = ?1"
+        );
+        let key_id = id.to_owned();
         let row: Option<(HashColumns, InfoColumns)> = self
-            .reader()
-            .query_row(
-                &format!(
-                    "SELECT salt, hash, previous_salt, previous_hash, {INFO_COLUMNS} \
-                     FROM api_keys WHERE id = ?1"
-                ),
-                [id],
-                |row| {
-                    Ok((
-                        (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?),
-                        info_columns(row, 4)?,
-                    ))
-                },
-            )
-            .optional()?;
+            .read(move |conn| {
+                Ok(conn
+                    .query_row(&query, [key_id], |row| {
+                        Ok((
+                            (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?),
+                            info_columns(row, 4)?,
+                        ))
+                    })
+                    .optional()?)
+            })
+            .await?;
         let found = row.is_some();
         let ((salt, stored, previous_salt, previous_hash), columns) = row.unwrap_or_else(|| {
             (
@@ -244,16 +245,18 @@ impl Store {
         }
     }
 
-    pub fn list_api_keys(&self) -> Result<Vec<ApiKeyInfo>, Error> {
-        let rows = {
-            let conn = self.reader();
-            let mut statement = conn.prepare(&format!(
-                "SELECT id, {INFO_COLUMNS} FROM api_keys ORDER BY id"
-            ))?;
-            statement
-                .query_map([], |row| Ok((row.get(0)?, info_columns(row, 1)?)))?
-                .collect::<rusqlite::Result<Vec<(String, InfoColumns)>>>()?
-        };
+    pub async fn list_api_keys(&self) -> Result<Vec<ApiKeyInfo>, Error> {
+        let rows = self
+            .read(|conn| {
+                let mut statement = conn.prepare(&format!(
+                    "SELECT id, {INFO_COLUMNS} FROM api_keys ORDER BY id"
+                ))?;
+                let rows = statement
+                    .query_map([], |row| Ok((row.get(0)?, info_columns(row, 1)?)))?
+                    .collect::<rusqlite::Result<Vec<(String, InfoColumns)>>>()?;
+                Ok(rows)
+            })
+            .await?;
         let now = now_secs();
         rows.into_iter()
             .map(|(id, columns)| info_from(id, columns, now))

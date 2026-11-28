@@ -96,31 +96,30 @@ impl Idempotency for Store {
     }
 
     async fn get(&self, key: &str) -> Result<Option<SendRecord>, StoreError> {
-        let found = columns(&self.reader(), key)?;
+        let key = key.to_owned();
+        let found = self.read(move |conn| columns(conn, &key)).await?;
         Ok(found.map(|found| record_from(found, None)).transpose()?)
     }
 
     async fn pending(&self) -> Result<Vec<(String, SendRecord)>, StoreError> {
-        let rows: Vec<PendingRow> = {
-            let conn = self.reader();
-            let mut statement = conn
-                .prepare(
+        let rows: Vec<PendingRow> = self
+            .read(|conn| {
+                let mut statement = conn.prepare(
                     "SELECT key, message_id, state, code, created_at, request FROM sends \
                      WHERE state = 'pending' ORDER BY created_at",
-                )
-                .map_err(Error::from)?;
-            statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get(0)?,
-                        (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
-                        row.get(5)?,
-                    ))
-                })
-                .map_err(Error::from)?
-                .collect::<rusqlite::Result<_>>()
-                .map_err(Error::from)?
-        };
+                )?;
+                let rows = statement
+                    .query_map([], |row| {
+                        Ok((
+                            row.get(0)?,
+                            (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
+                            row.get(5)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(rows)
+            })
+            .await?;
         let mut pending = Vec::with_capacity(rows.len());
         for (key, found, sealed) in rows {
             let request = sealed

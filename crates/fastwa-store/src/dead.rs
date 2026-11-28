@@ -24,24 +24,21 @@ fn signed(value: u64) -> i64 {
 }
 
 impl Store {
-    pub fn dead_letters(
+    pub async fn dead_letters(
         &self,
         session: Option<&SessionName>,
         limit: usize,
     ) -> Result<Vec<DeadLetter>, Error> {
-        let rows: Vec<DeadColumns> = {
-            let reader = self.reader();
-            let mut statement = reader.prepare(
-                "SELECT seq, session, event, event_id, attempts, enqueued_at FROM dead_letters \
-                 WHERE ?1 IS NULL OR session = ?1 ORDER BY seq LIMIT ?2",
-            )?;
-            statement
-                .query_map(
-                    (
-                        session.map(SessionName::as_str),
-                        i64::try_from(limit).unwrap_or(i64::MAX),
-                    ),
-                    |row| {
+        let session = session.map(|name| name.as_str().to_owned());
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows: Vec<DeadColumns> = self
+            .read(move |reader| {
+                let mut statement = reader.prepare(
+                    "SELECT seq, session, event, event_id, attempts, enqueued_at FROM dead_letters \
+                     WHERE ?1 IS NULL OR session = ?1 ORDER BY seq LIMIT ?2",
+                )?;
+                let rows = statement
+                    .query_map((session, limit), |row| {
                         Ok((
                             row.get(0)?,
                             row.get(1)?,
@@ -50,10 +47,11 @@ impl Store {
                             row.get(4)?,
                             row.get(5)?,
                         ))
-                    },
-                )?
-                .collect::<rusqlite::Result<_>>()?
-        };
+                    })?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(rows)
+            })
+            .await?;
         rows.into_iter()
             .map(|(id, session, event, event_id, attempts, enqueued_at)| {
                 Ok(DeadLetter {

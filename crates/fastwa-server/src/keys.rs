@@ -111,7 +111,13 @@ async fn create(State(state): State<AppState>, ApiJson(request): ApiJson<CreateI
 }
 
 async fn list(State(state): State<AppState>) -> Reply {
-    let keys: Vec<Value> = state.store.list_api_keys()?.iter().map(view).collect();
+    let keys: Vec<Value> = state
+        .store
+        .list_api_keys()
+        .await?
+        .iter()
+        .map(view)
+        .collect();
     Ok((StatusCode::OK, Json(Value::Array(keys))))
 }
 

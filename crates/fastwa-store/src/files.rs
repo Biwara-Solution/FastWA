@@ -76,26 +76,29 @@ impl Store {
         .await
     }
 
-    pub fn inbound_file(&self, token: &str, now: u64) -> Result<Option<InboundFile>, Error> {
+    pub async fn inbound_file(&self, token: &str, now: u64) -> Result<Option<InboundFile>, Error> {
         let token_hash = self.keyed_hash(TOKEN_LABEL, token)?;
         let row: Option<FileColumns> = self
-            .reader()
-            .query_row(
-                "SELECT session, chat_hash, spool_id, sealed_key, mimetype, length \
-                 FROM inbound_files WHERE token_hash = ?1 AND expires_at > ?2",
-                (token_hash, signed(now)),
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                    ))
-                },
-            )
-            .optional()?;
+            .read(move |conn| {
+                Ok(conn
+                    .query_row(
+                        "SELECT session, chat_hash, spool_id, sealed_key, mimetype, length \
+                         FROM inbound_files WHERE token_hash = ?1 AND expires_at > ?2",
+                        (token_hash, signed(now)),
+                        |row| {
+                            Ok((
+                                row.get(0)?,
+                                row.get(1)?,
+                                row.get(2)?,
+                                row.get(3)?,
+                                row.get(4)?,
+                                row.get(5)?,
+                            ))
+                        },
+                    )
+                    .optional()?)
+            })
+            .await?;
         row.map(
             |(session, chat_hash, spool_id, sealed_key, mimetype, length)| {
                 let spool_id = unsigned(spool_id);
