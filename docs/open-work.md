@@ -302,3 +302,9 @@
   on x86-64 and arm64; a path that is missing shows as a failed conversion. The Landlock test in
   `tests/media/landlock.rs` enforced on the gate container's kernel (5.15, WSL2); it reports and passes where
   the kernel has no Landlock.
+
+- Canary findings, 2026-11-28: a graceful restart (`docker restart`) leaves every session `STOPPED`, so
+  a worker restarted by an operator comes back with no session running until something calls start;
+  only a kill resumes sessions by itself. Decide whether a graceful stop should keep `WORKING` in the
+  store. A sealed worker also stays down after any restart until the master key arrives, so the
+  canary needs the unseal call after every restart.

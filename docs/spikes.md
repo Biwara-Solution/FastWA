@@ -16,8 +16,8 @@ fails, the note says so and names the design's fallback.
 
 | Spike | Code reading | Offline check | Live result |
 | --- | --- | --- | --- |
-| S1 receipt after handler | pass: `InboundDurabilityHook` does exactly this | none | pending |
-| S2 history sync off | pass: `skip_history_sync()` acks without downloading | none | pending |
+| S1 receipt after handler | pass: `InboundDurabilityHook` does exactly this | none | pass on `fastwa1`, crash drill |
+| S2 history sync off | pass: `skip_history_sync()` acks without downloading | none | pass, 21 MB peak, 0 chunks |
 | S3 own storage backend | pass: five traits, 82 async methods, no SQLite needed | compiles | pending |
 | S4 streamed media | pass: `upload_stream` and `download_to_writer` exist | compiles | pending |
 | S5 proxy per session | fail for the bundled transport; fallback (custom transport) built | `s5 selftest` passes | pending |
@@ -138,7 +138,7 @@ What the design must absorb:
 The design's S1 row should name `InboundDurabilityHook` as the answer; its fallback (an outbox write from a
 store hook) is not needed unless the live run fails.
 
-**Live result: pending**
+**Live result: pass, 2026-11-28.** The `s1` spike lost its linked device before a message arrived, so the check ran on the real worker instead: `fastwa1` on node B, one session on the test number, webhook to a receiver on the same bridge network. Ten `docker kill -s KILL` rounds about 30 seconds apart while the phone sent messages to its own chat: 66 messages reached the webhook with 66 distinct message ids and no duplicate, and the outbox and dead letters were at 0 afterwards. After every kill the worker came back sealed, was unsealed over SSH and reported `WORKING` within 2 seconds. The phone did not count its messages, so "nothing lost" rests on the receiver count and an empty outbox, not on a sender tally.
 
 ## S2 history sync off
 
@@ -177,7 +177,7 @@ Cost of skipping, unverified: the same function also extracts the push name, `tc
 `nct_salt` from history. After `skip`, check that the push name is set and that a first send to a
 number never contacted before still works. The NCT salt also arrives through app state sync.
 
-**Live result: pending**
+**Live result: pass, 2026-11-28.** `s2 skip` on node B: peak RSS 21 MB (limit 30 MB) in the 300 seconds after the first connect, 0 history chunks, 0 bytes downloaded.
 
 ## S3 own storage backend
 
