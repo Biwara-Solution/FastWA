@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+use fastwa_mcp::config::{Config, ConfigError};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -228,7 +229,7 @@ async fn the_environment_can_only_narrow_what_the_key_allows() {
         &["sessions:read", "messages:send"],
         &[ALLOWED, "628000000002"],
         |config| {
-            config.scopes = Some(["messages:send".to_owned()].into());
+            config.scopes = ["messages:send".to_owned()].into();
             config.allowed_recipients = Some([ALLOWED.to_owned()].into());
         },
     )
@@ -247,7 +248,7 @@ async fn the_environment_can_only_narrow_what_the_key_allows() {
     assert!(rig.fake.seen().is_empty());
 
     let wider = Rig::with(&["messages:send"], &[], |config| {
-        config.scopes = Some(["sessions:read".to_owned(), "messages:send".to_owned()].into());
+        config.scopes = ["sessions:read".to_owned(), "messages:send".to_owned()].into();
         config.allowed_recipients = Some([ALLOWED.to_owned()].into());
     })
     .await;
@@ -496,5 +497,32 @@ async fn the_send_status_names_the_session_the_key_holds() {
     assert_eq!(
         rig.fake.seen()[0].path,
         "/api/v2/sends/order-1:1?session=alpha"
+    );
+}
+
+fn read_config(scopes: Option<&str>) -> Result<Config, ConfigError> {
+    Config::from_lookup(|name| match name {
+        "FASTWA_API_KEY" => Some(API_KEY.to_owned()),
+        "FASTWA_MCP_SCOPES" => scopes.map(str::to_owned),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_scopes_variable_is_required() {
+    assert!(matches!(
+        read_config(None),
+        Err(ConfigError::Missing("FASTWA_MCP_SCOPES"))
+    ));
+    assert!(matches!(
+        read_config(Some("")),
+        Err(ConfigError::Missing("FASTWA_MCP_SCOPES"))
+    ));
+    let scopes = read_config(Some("sessions:read, messages:send"))
+        .unwrap()
+        .scopes;
+    assert_eq!(
+        scopes,
+        ["sessions:read", "messages:send"].map(str::to_owned).into()
     );
 }

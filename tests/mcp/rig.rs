@@ -158,7 +158,7 @@ pub fn config(base_url: &str) -> Config {
     Config {
         base_url: base_url.to_owned(),
         api_key: API_KEY.to_owned(),
-        scopes: None,
+        scopes: ["admin".to_owned()].into(),
         allowed_recipients: None,
         media_dir: None,
         max_media_bytes: 1024,

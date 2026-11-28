@@ -356,11 +356,8 @@ impl Tools {
 
     fn allows(&self, identity: &Identity, def: &Def) -> bool {
         let by_key = identity.admin || identity.scopes.contains(def.scope);
-        let by_config = self
-            .config
-            .scopes
-            .as_ref()
-            .is_none_or(|scopes| scopes.contains("admin") || scopes.contains(def.scope));
+        let by_config =
+            self.config.scopes.contains("admin") || self.config.scopes.contains(def.scope);
         by_key && by_config
     }
 

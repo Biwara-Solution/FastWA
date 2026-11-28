@@ -11,6 +11,7 @@ The image's entrypoint is `fastwa`, so name the other binary:
 ```
 docker run --rm -i --entrypoint fastwa-mcp \
   -e FASTWA_URL=http://fastwa:3000 -e FASTWA_API_KEY=... \
+  -e FASTWA_MCP_SCOPES=sessions:read,messages:send \
   ghcr.io/biwara-solution/fastwa:0.1.0 stdio
 ```
 
@@ -23,7 +24,7 @@ docker run --rm -i --entrypoint fastwa-mcp \
 | --- | --- | --- |
 | `FASTWA_URL` | `http://127.0.0.1:3000` | The worker to call. |
 | `FASTWA_API_KEY` | none, required | The key sent as `X-Api-Key`. The HTTP transport also takes it as the bearer token. |
-| `FASTWA_MCP_SCOPES` | unset | Optional. Comma-separated scopes that narrow the key's own: a tool is listed only when the key and this list both allow it. `admin` allows every tool the key allows. |
+| `FASTWA_MCP_SCOPES` | none, required | Comma-separated scopes the agent may use. A tool is listed only when the key and this list both allow it, so the list can only narrow the key. `admin` allows every tool the key allows. The process refuses to start when it is unset, so an agent never gets every tool the key holds by leaving it out. |
 | `FASTWA_MCP_ALLOWED_RECIPIENTS` | unset | Optional. Comma-separated numbers or chat ids that narrow the key's recipients: a recipient must be on both lists. A suffix such as `@c.us` is ignored. Set it with the worker key to limit who the agent may message. |
 | `FASTWA_MCP_MEDIA_DIR` | unset | Directory that `send_media` may read files from. Unset turns file paths off; base64 `data` still works. |
 | `FASTWA_MCP_MAX_MEDIA_BYTES` | `5242880` | Largest file `send_media` reads or accepts. FastWA's own `FASTWA_MAX_MEDIA_BYTES` may refuse a smaller one first. |

@@ -15,7 +15,7 @@ pub enum ConfigError {
 pub struct Config {
     pub base_url: String,
     pub api_key: String,
-    pub scopes: Option<HashSet<String>>,
+    pub scopes: HashSet<String>,
     pub allowed_recipients: Option<HashSet<String>>,
     pub media_dir: Option<PathBuf>,
     pub max_media_bytes: u64,
@@ -38,7 +38,11 @@ pub fn recipient_key(chat: &str) -> &str {
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
-        let var = |name: &'static str| std::env::var(name).ok().filter(|value| !value.is_empty());
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let var = |name: &'static str| lookup(name).filter(|value| !value.is_empty());
         let number = |name: &'static str, default: u64| {
             var(name).map_or(Ok(default), |value| {
                 value.parse().map_err(|_| ConfigError::Invalid(name))
@@ -55,7 +59,10 @@ impl Config {
                 .trim_end_matches('/')
                 .to_owned(),
             api_key: var("FASTWA_API_KEY").ok_or(ConfigError::Missing("FASTWA_API_KEY"))?,
-            scopes: var("FASTWA_MCP_SCOPES").map(|value| list(&value).collect()),
+            scopes: list(
+                &var("FASTWA_MCP_SCOPES").ok_or(ConfigError::Missing("FASTWA_MCP_SCOPES"))?,
+            )
+            .collect(),
             allowed_recipients: var("FASTWA_MCP_ALLOWED_RECIPIENTS").map(|value| {
                 list(&value)
                     .map(|entry| recipient_key(&entry).to_owned())
