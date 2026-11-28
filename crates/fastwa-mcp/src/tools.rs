@@ -163,8 +163,8 @@ fn defs() -> Vec<Def> {
             "get_send_status",
             "messages:send",
             "Read the outcome of a send by its idempotency key",
-            json!({"key": string("The idempotency key of the send")}),
-            &["key"],
+            json!({"session": session(), "key": string("The idempotency key of the send")}),
+            &["session", "key"],
         ),
         by_session("start_session", "Start a session"),
         by_session("stop_session", "Stop a session and keep its keys"),
@@ -371,7 +371,11 @@ impl Tools {
                 let key = checked(args, "key", 1..=256, |b| {
                     b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-')
                 })?;
-                request("GET", format!("/api/v2/sends/{key}"), None)
+                request(
+                    "GET",
+                    format!("/api/v2/sends/{key}?session={}", session(args)?),
+                    None,
+                )
             }
             "start_session" | "stop_session" | "logout_session" => {
                 let action = name.trim_end_matches("_session");

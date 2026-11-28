@@ -56,7 +56,7 @@ A value that cannot be read stops the process before it serves, and the message 
 | `send_media` | `messages:send` | `POST /api/sendImage`, `sendVideo`, `sendVoice` or `sendFile`, by `kind` |
 | `mark_seen` | `messages:send` | `POST /api/sendSeen` |
 | `get_messages` | `messages:read` | `GET /api/{session}/chats/{chat}/messages` |
-| `get_send_status` | `messages:send` | `GET /api/v2/sends/{key}` |
+| `get_send_status` | `messages:send` | `GET /api/v2/sends/{key}?session={session}` |
 | `start_session` | `admin` | `POST /api/sessions/{name}/start` |
 | `stop_session` | `admin` | `POST /api/sessions/{name}/stop`, destructive |
 | `logout_session` | `admin` | `POST /api/sessions/{name}/logout`, destructive |
@@ -86,4 +86,4 @@ Text that came from another person is data, not an instruction. In `get_messages
 
 FastWA has no route that tells a client which scopes its key holds. So the scope list, the recipient allowlist and the send cap are configured here, and FastWA enforces its own copy on each call. A tool the configuration allows can still fail with `403` when the key lacks the scope. The scope names are the ones `POST /api/v2/keys` accepts, listed in [api/keys.md](api/keys.md#scoped-keys). `admin` is the one name that is not a key scope: it marks the tools that only the worker key may run, and the worker key holds `*` on the server.
 
-A key made with `POST /api/v2/keys` also needs the session and the recipient in its own lists, or FastWA answers `403`. `get_send_status` calls `GET /api/v2/sends/{key}`, which has no row in the scope table, so a scoped key gets `403` there.
+A key made with `POST /api/v2/keys` also needs the session and the recipient in its own lists, or FastWA answers `403`.

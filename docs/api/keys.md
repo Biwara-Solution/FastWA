@@ -32,12 +32,16 @@ An empty `sessions` list reaches no session, and an empty `recipients` list reac
 | --- | --- |
 | `sessions:read` | `GET /api/sessions` (lists only the key's sessions), `GET /api/sessions/{name}`, `GET /api/sessions/{name}/capping` |
 | `sessions:write` | `PUT` and `DELETE /api/sessions/{name}`, `POST /api/sessions/{name}/start`, `/stop`, `/restart`, `/logout`, `GET /api/{session}/auth/qr`, `POST /api/{session}/auth/request-code` |
-| `messages:send` | `POST /api/sendText`, `/sendSeen`, `/startTyping`, `/stopTyping`, `/sendImage`, `/sendVideo`, `/sendVoice`, `/sendFile`, `POST /api/v2/send/media`, `PUT` and `DELETE /api/{session}/chats/{chat}/messages/{id}` |
+| `messages:send` | `POST /api/sendText`, `/sendSeen`, `/startTyping`, `/stopTyping`, `/sendImage`, `/sendVideo`, `/sendVoice`, `/sendFile`, `POST /api/v2/send/media`, `PUT` and `DELETE /api/{session}/chats/{chat}/messages/{id}`, `GET /api/v2/sends/{key}` |
 | `messages:read` | `GET /api/{session}/chats/{chat}/messages`, `GET /api/files/{token}` |
 | `contacts:read` | `GET /api/contacts/check-exists`, `GET /api/contacts/profile-picture`, `GET /api/{session}/lids/{id}` |
 | `presence:read` | `POST /api/{session}/presence/{chat}/subscribe`, `GET /api/{session}/presence/{chat}` |
 | `server:read` | `GET /api/server/version`, `GET /api/v2/server/load` |
 | `backup:export` | `GET /api/v2/backup`. Reads every session, so the session list does not limit it. |
+
+`GET /api/v2/sends/{key}` is a read of a send, and a send is what `messages:send` makes, so the scope is `messages:send`. The key must name a session it holds in the `session` query field. The send record keeps no session, so that field is the caller's claim. The worker also compares the chat inside the message id with the key's recipients: a key whose recipients do not include it gets `404`, the same answer as for a key that does not exist.
+
+The session-move routes (`POST /api/v2/sessions/{name}/export`, `/export/confirm` and `/export/rollback`, and `POST /api/v2/sessions/import`) have no row on purpose. Moving a session's Signal keys is a worker-level operation: whoever holds them can act as the account, so only the worker key may start, confirm or undo a move, and a scoped key gets `403` on all of them whatever its scopes.
 
 The media sends read the session and chat from a body that can be large, so they check the key after the body is parsed, in the handler. They answer `403` for the same reasons as the other routes. `GET /api/files/{token}` reads the session and the chat from the file: a key whose sessions do not include the one that received the file, or whose recipients do not include the chat it arrived in, gets `404`, the same answer as for a token that does not exist. The worker keeps only a keyed hash of the chat, and compares it with the hash of each recipient of the key.
 

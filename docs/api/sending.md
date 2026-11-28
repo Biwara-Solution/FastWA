@@ -95,7 +95,7 @@ Response `201`: `{}`.
 
 Reads the outcome of a send by its idempotency key. Wavely uses it to settle a send whose call timed out.
 
-Request: no body.
+Request: no body. A scoped key adds `?session=<name>` with a session it holds; the worker key does not need it.
 
 Response `200`:
 
@@ -116,4 +116,5 @@ Response `200`:
 
 | Status | When |
 | --- | --- |
-| `404` | No send has this key, or it is older than 7 days. |
+| `403` | A scoped key has no `messages:send` scope, or `session` is missing or not one of its sessions. |
+| `404` | No send has this key, or it is older than 7 days, or the send went to a chat outside the scoped key's recipients. |

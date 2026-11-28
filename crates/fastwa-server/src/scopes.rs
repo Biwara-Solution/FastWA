@@ -109,6 +109,7 @@ const RULES: &[(&str, &str, Rule)] = &[
     ("POST", "/api/sendFile", handled("messages:send")),
     ("POST", "/api/v2/send/media", handled("messages:send")),
     ("GET", "/api/files/{token}", handled("messages:read")),
+    ("GET", "/api/v2/sends/{key}", bound("messages:send")),
     ("POST", "/api/sendSeen", bound("messages:send")),
     ("POST", "/api/startTyping", bound("messages:send")),
     ("POST", "/api/stopTyping", bound("messages:send")),
@@ -170,7 +171,8 @@ pub fn holds_session(key: &ApiKeyInfo, session: &str) -> bool {
             .any(|allowed| allowed.as_str() == session)
 }
 
-fn holds_chat(key: &ApiKeyInfo, chat: &str) -> bool {
+#[must_use]
+pub fn holds_chat(key: &ApiKeyInfo, chat: &str) -> bool {
     key.recipients
         .iter()
         .any(|entry| entry == ALL_RECIPIENTS || entry == chat_local_part(chat))

@@ -4,15 +4,17 @@ use std::time::Duration;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::messages::{Messages, Sent};
 use fastwa_core::port::{SendState, SessionStore};
+use fastwa_store::ApiKeyInfo;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
+use crate::scopes::{holds_chat, is_admin};
 use crate::state::AppState;
 
 const IDEMPOTENCY_KEY_MAX: usize = 256;
@@ -156,12 +158,25 @@ async fn stop_typing(State(state): State<AppState>, ApiJson(request): ApiJson<Ch
     typing(&state, request, false).await
 }
 
-async fn send_status(State(state): State<AppState>, Path(key): Path<String>) -> Reply {
+async fn send_status(
+    State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
+    Path(key): Path<String>,
+) -> Reply {
     let record = state
         .messages
         .status(&key)
         .await?
         .ok_or(ApiError::NotFound)?;
+    let chat = record
+        .message_id
+        .as_str()
+        .split('_')
+        .nth(1)
+        .unwrap_or_default();
+    if !is_admin(&caller) && !holds_chat(&caller, chat) {
+        return Err(ApiError::NotFound);
+    }
     let body = match record.state {
         SendState::Pending => json!({"status": "pending", "id": record.message_id}),
         SendState::Sent => json!({"status": "sent", "id": record.message_id}),

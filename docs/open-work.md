@@ -16,6 +16,9 @@
   task answers only to the admin key until it gets a row. The send cap counts `POST /api/sendText` and the
   media sends; add each new send route to it with its row. The media routes and `GET /api/files/{token}`
   check the session and recipient in their handlers, so a new route with a large or streamed body does the same.
+- `fastwa-server` scopes: `GET /api/v2/sends/{key}` is session-bound by the `session` query field only,
+  because the `sends` table keeps no session. Add a `session` column to the ledger if a key's claim must be
+  checked. The recipient check reads the chat from the message id.
 - `fastwa-server` scopes: the daily cap is counted per UTC day before the send, so a refused send uses
   one. The overlap of a rotation is counted in whole seconds, so it may end up to one second early.
 - `fastwa-server` rotation: rotating the worker key online lasts until the next start, which restores
@@ -258,8 +261,7 @@
 - `fastwa-mcp` scopes: the server has no route that reports a key's scopes, so `FASTWA_MCP_SCOPES`,
   `FASTWA_MCP_ALLOWED_RECIPIENTS` and `FASTWA_MCP_DAILY_SEND_CAP` are configured copies of what task 2.10
   stores on the key. Read them from the key through a v2 route once one exists. The scope names now
-  follow 2.10; `admin` stays an MCP-only name for the tools only the worker key may run. `get_send_status`
-  answers `403` to a scoped key until `GET /api/v2/sends/{key}` gets a row in the scope table.
+  follow 2.10; `admin` stays an MCP-only name for the tools only the worker key may run.
 - `fastwa-mcp` send cap: the count is in memory and resets when the process restarts, so a restart loop
   lifts the cap. FastWA's own per-key cap from 2.10 is the durable one.
 - `fastwa-mcp` media: `send_media` calls the v1 `sendImage`, `sendVideo`, `sendVoice` and `sendFile`

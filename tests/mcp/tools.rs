@@ -292,3 +292,23 @@ async fn every_tool_but_the_admin_ones_is_listed_for_the_server_scope_names() {
         assert!(!names.iter().any(|name| name == admin_only), "{admin_only}");
     }
 }
+
+#[tokio::test]
+async fn the_send_status_names_the_session_the_key_holds() {
+    let rig = Rig::new(&["messages:send"], &[ALLOWED]).await;
+    rig.fake.answer_next(
+        200,
+        json!({"status": "sent", "id": "true_628000000001@c.us_3EB0A1"}),
+    );
+    let reply = rig
+        .call(
+            "get_send_status",
+            json!({"session": "alpha", "key": "order-1:1"}),
+        )
+        .await;
+    assert_eq!(reply["result"]["isError"], false);
+    assert_eq!(
+        rig.fake.seen()[0].path,
+        "/api/v2/sends/order-1:1?session=alpha"
+    );
+}

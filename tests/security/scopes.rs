@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
+use fastwa_core::domain::MessageId;
+use fastwa_core::port::{Idempotency, SendState};
 use fastwa_server::scopes::SCOPES;
 use fastwa_tests::rig::{ADMIN_KEY, working_rig};
 use serde_json::{Value, json};
@@ -10,7 +12,7 @@ use crate::probe::{CHAT, METHODS, guarded_paths, key_for, open_rig, probe};
 
 const OVERLAP_SECONDS: u64 = 2;
 const AFTER_OVERLAP: Duration = Duration::from_millis(3100);
-const ADMIN_ONLY: [&str; 3] = ["/api/v2/unseal", "/api/v2/keys", "webhook-key"];
+const ADMIN_ONLY: [&str; 4] = ["/api/v2/unseal", "/api/v2/keys", "webhook-key", "/export"];
 
 #[tokio::test]
 async fn every_route_answers_to_at_most_one_scope_and_admin_routes_to_none() {
@@ -47,6 +49,7 @@ async fn every_route_answers_to_at_most_one_scope_and_admin_routes_to_none() {
         ("GET /api/{session}/chats/{chat}/messages", "messages:read"),
         ("GET /api/contacts/check-exists", "contacts:read"),
         ("GET /api/{session}/presence/{chat}", "presence:read"),
+        ("GET /api/v2/sends/{key}", "messages:send"),
     ] {
         assert_eq!(granted[route], vec![scope], "{route}");
     }
@@ -369,4 +372,51 @@ async fn a_webhook_key_rotation_needs_the_admin_key_and_a_session() {
         )
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_scoped_key_reads_a_send_only_for_its_session_and_recipients() {
+    let rig = working_rig().await;
+    let id = MessageId::try_from("true_628000000001@c.us_3EB0AAAAAAAAAAAAAAAAAA").unwrap();
+    rig.store.begin("k-1", &id, None, 0).await.unwrap();
+    rig.store.finish("k-1", SendState::Sent).await.unwrap();
+    let own = key_for(
+        &rig,
+        &["messages:send"],
+        &["alpha"],
+        &["628000000001"],
+        None,
+    )
+    .await;
+    let other_chat = key_for(
+        &rig,
+        &["messages:send"],
+        &["alpha"],
+        &["628000000002"],
+        None,
+    )
+    .await;
+    let reader = key_for(&rig, &["messages:read"], &["alpha"], &["*"], None).await;
+    for (key, path, expected) in [
+        (&own, "/api/v2/sends/k-1?session=alpha", StatusCode::OK),
+        (&own, "/api/v2/sends/k-1", StatusCode::FORBIDDEN),
+        (
+            &own,
+            "/api/v2/sends/k-1?session=beta",
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            &other_chat,
+            "/api/v2/sends/k-1?session=alpha",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            &reader,
+            "/api/v2/sends/k-1?session=alpha",
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let reply = rig.send(Method::GET, path, Some(key), Vec::new()).await;
+        assert_eq!(reply.status, expected, "{path}");
+    }
 }
