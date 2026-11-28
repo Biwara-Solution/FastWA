@@ -44,6 +44,7 @@ COPY --from=builder /src/target/release/fastwa /src/target/release/fastwa-mcp /u
 COPY LICENSE THIRD_PARTY.md /usr/share/doc/fastwa/
 USER 10001:10001
 ENV FASTWA_DATA_DIR=/data
+ENV MALLOC_ARENA_MAX=2
 VOLUME /data
 EXPOSE 3000 9090
 HEALTHCHECK CMD ["fastwa","healthcheck"]
