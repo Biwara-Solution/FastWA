@@ -18,7 +18,7 @@ Each runbook starts from an alert or a metric in [Metrics and alerts](#metrics-a
 
 The snapshot holds the same encrypted columns as the live store: Signal keys, outbox bodies, HMAC keys and proxy credentials are sealed under the data key, and the data key is wrapped by `FASTWA_MASTER_KEY`. Anything that holds a snapshot and the master key holds every session's keys, so store snapshots where only the backup job can read them. Names, webhook URLs and session config are not sealed.
 
-The snapshot is staged as `fastwa.db.snapshot-<hex>` next to the database, streamed, and deleted as soon as it is open. A crash mid-request can leave one behind; delete any such file.
+The snapshot is staged as `fastwa.db.snapshot-<hex>` next to the database, streamed, and deleted as soon as it is open. A crash mid-request can leave one behind; the worker deletes any such file when it starts.
 
 ## Restore from a backup
 
@@ -29,9 +29,9 @@ docker run --rm -v <volume>:/data -v <snapshot dir>:/in:ro \
 
 `fastwa restore <file>` reads the same environment as the worker, because it takes the data directory from `FASTWA_DATA_DIR`. It does three things in order:
 
-1. Refuses to run when `fastwa.db` already exists in the data directory. Move or delete the old store first, together with its `-wal` and `-shm` files.
-2. Checks the snapshot: it must pass `PRAGMA integrity_check`, carry a FastWA schema version, and not be newer than the version this build supports.
-3. Copies it to a staging file and renames that to `fastwa.db`, so a failed restore leaves no half-written store.
+1. Checks the snapshot: it must pass `PRAGMA integrity_check`, carry a FastWA schema version, and not be newer than the version this build supports.
+2. Copies it to a staging file, so a failed restore leaves no half-written store and keeps the old one.
+3. Moves an existing `fastwa.db` aside as `fastwa.db.before-restore-<unix seconds>`, with its `-wal` and `-shm` files, logs where it went, and renames the staging file to `fastwa.db`. Delete the old copy once the restored worker is healthy.
 
 Then start the worker with the master key that sealed the snapshot. A different master key fails at unseal with `403` and changes nothing. Sessions that were `WORKING` at snapshot time resume on their own. A message that arrived after the snapshot and no longer decrypts is recovered through WhatsApp's retry receipts.
 
@@ -121,7 +121,7 @@ The worker reacts in two steps. At 85% of the volume it stops taking new session
 Signs: `FastwaDiskHigh` fires above 85%. `GET /api/v2/server/load` shows `disk.usedPercent`, `accepting` false and, from 95%, `acknowledging` false. The worker re-reads its usage every 5 seconds, so it recovers on its own once space is free.
 
 1. See what uses the volume with `docker exec <container> du -sh /data/*`. The usual shares are `fastwa.db` and its `-wal` file (the store and the outbox), `spool` (media in flight) and any `fastwa.db.snapshot-*` file.
-2. Delete leftover `fastwa.db.snapshot-*` files. A backup request that crashed leaves them.
+2. Delete any `fastwa.db.before-restore-*` file you no longer need. Leftover `fastwa.db.snapshot-*` files go at the next start.
 3. Never delete `fastwa.db`, `fastwa.db-wal` or `fastwa.db-shm` of a running worker. That loses keys that were already acknowledged.
 4. A large store usually means a large outbox: go to [Outbox growing](#outbox-growing) and get the receiver answering. SQLite reuses the space of deleted rows but the file does not shrink, so a drained outbox stops the growth and does not free the volume.
 5. A large `spool` means media jobs were cut short. The folder is emptied at every start, so a restart at a quiet hour frees it. It is capped at `FASTWA_SPOOL_QUOTA_BYTES`, 2 GiB by default.

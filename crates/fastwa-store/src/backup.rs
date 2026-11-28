@@ -7,6 +7,7 @@ use tokio::task::spawn_blocking;
 
 use crate::crypto::random;
 use crate::db::{SCHEMA_VERSION, classify, schema_version};
+use crate::keys::now_secs;
 use crate::{Error, Store};
 
 const PAGES_PER_STEP: i32 = 4096;
@@ -24,6 +25,42 @@ fn snapshot_path(database: &Path) -> Result<PathBuf, Error> {
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     Ok(database.with_file_name(format!("{name}.snapshot-{suffix:016x}")))
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+fn move_aside(target: &Path) -> Result<Option<PathBuf>, Error> {
+    if !target.exists() {
+        return Ok(None);
+    }
+    let moved = with_suffix(target, &format!(".before-restore-{}", now_secs()));
+    std::fs::rename(target, &moved)?;
+    for journal in ["-wal", "-shm"] {
+        let old = with_suffix(target, journal);
+        if old.exists() {
+            std::fs::rename(old, with_suffix(&moved, journal))?;
+        }
+    }
+    Ok(Some(moved))
+}
+
+pub(crate) fn sweep_snapshots(database: &Path) {
+    let (Some(directory), Some(name)) = (database.parent(), database.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}.snapshot-", name.to_string_lossy());
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 impl Store {
@@ -44,10 +81,7 @@ impl Store {
         Ok(target)
     }
 
-    pub fn restore(snapshot: &Path, target: &Path) -> Result<(), Error> {
-        if target.exists() {
-            return Err(Error::RestoreTargetExists);
-        }
+    pub fn restore(snapshot: &Path, target: &Path) -> Result<Option<PathBuf>, Error> {
         let source = Connection::open_with_flags(snapshot, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let verdict: String = source
             .query_row("PRAGMA integrity_check", [], |row| row.get(0))
@@ -67,8 +101,11 @@ impl Store {
         }
         let staged = target.with_extension("restoring");
         let _ = std::fs::remove_file(&staged);
-        let copied = copy_database(&source, &staged)
-            .and_then(|()| std::fs::rename(&staged, target).map_err(Error::from));
+        let copied = copy_database(&source, &staged).and_then(|()| {
+            let moved = move_aside(target)?;
+            std::fs::rename(&staged, target)?;
+            Ok(moved)
+        });
         if copied.is_err() {
             let _ = std::fs::remove_file(&staged);
         }

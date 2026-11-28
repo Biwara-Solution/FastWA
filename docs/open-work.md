@@ -235,10 +235,8 @@
   locations, contacts and polls carry no `media`, and a media message missing its path, key or hashes is
   treated as having none.
 - `fastwa-store` backup: the snapshot is staged as a file in the data directory before it streams, so
-  a backup needs free disk equal to the database. A crash mid-request leaves `fastwa.db.snapshot-*`
-  behind and nothing sweeps it; add a sweep at start if it ever shows. `fastwa restore` needs the
-  worker's environment (`WAHA_API_KEY` included) because it reads the config, and it refuses to
-  replace an existing store instead of moving it aside.
+  a backup needs free disk equal to the database. `fastwa restore` needs the worker's environment
+  (`WAHA_API_KEY` included) because it reads the config.
 - `fastwa-store` audit: the `audit` table is written by the backup and session-move routes and has no
   reader and no retention. Add a listing route and a sweep with task 2.10.
 - `fastwa-store` moves: an export bundle and the opened `SessionBundle` hold keys in ordinary `String`s

@@ -56,6 +56,7 @@ impl Store {
     }
 
     pub fn open_with_signal_budget(path: &Path, budget: usize) -> Result<Self, Error> {
+        backup::sweep_snapshots(path);
         let conn = db::open(path)?;
         let key_mac_secret = keys::load_mac_secret(&conn)?;
         let writer = writer::Writer::start(conn)?;

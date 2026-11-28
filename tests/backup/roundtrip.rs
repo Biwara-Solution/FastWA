@@ -66,22 +66,48 @@ async fn a_restored_store_opens_with_the_same_master_key_and_fails_with_another(
 }
 
 #[tokio::test]
-async fn restore_refuses_an_existing_store_and_a_file_that_is_not_a_snapshot() {
-    let rig = rig(false).await;
-    let snapshot = write_snapshot(rig.dir.path(), &download(&rig, ADMIN_KEY).await);
+async fn restore_refuses_a_file_that_is_not_a_snapshot() {
     let target_dir = tempfile::tempdir().unwrap();
     let target = target_dir.path().join("fastwa.db");
-
     let junk = target_dir.path().join("junk.db");
     std::fs::write(&junk, b"not a database, just text").unwrap();
     assert!(Store::restore(&junk, &target).is_err());
     assert!(!target.exists());
+}
 
-    Store::restore(&snapshot, &target).unwrap();
-    assert!(matches!(
-        Store::restore(&snapshot, &target),
-        Err(Error::RestoreTargetExists)
-    ));
+#[tokio::test]
+async fn restore_moves_an_existing_store_aside_with_its_wal_files() {
+    let rig = rig(false).await;
+    let snapshot = write_snapshot(rig.dir.path(), &download(&rig, ADMIN_KEY).await);
+    let target_dir = tempfile::tempdir().unwrap();
+    let target = target_dir.path().join("fastwa.db");
+    assert_eq!(Store::restore(&snapshot, &target).unwrap(), None);
+
+    std::fs::write(target_dir.path().join("fastwa.db-wal"), b"old wal").unwrap();
+    let before = std::fs::read(&target).unwrap();
+    let moved = Store::restore(&snapshot, &target).unwrap().unwrap();
+
+    let name = moved.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.starts_with("fastwa.db.before-restore-"), "{name}");
+    assert_eq!(std::fs::read(&moved).unwrap(), before);
+    assert_eq!(
+        std::fs::read(format!("{}-wal", moved.display())).unwrap(),
+        b"old wal"
+    );
+    assert!(!target_dir.path().join("fastwa.db-wal").exists());
+    assert!(Store::open(&target).is_ok());
+}
+
+#[tokio::test]
+async fn opening_a_store_sweeps_leftover_snapshots_and_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let leftover = dir.path().join("fastwa.db.snapshot-00ff00ff00ff00ff");
+    let other = dir.path().join("fastwa.db.before-restore-1");
+    std::fs::write(&leftover, b"half a snapshot").unwrap();
+    std::fs::write(&other, b"kept").unwrap();
+    let _store = Store::open(&dir.path().join("fastwa.db")).unwrap();
+    assert!(!leftover.exists());
+    assert!(other.exists());
 }
 
 #[tokio::test]

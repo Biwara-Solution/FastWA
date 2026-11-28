@@ -79,7 +79,10 @@ async fn serve_forever() -> ExitCode {
 fn restore(config: &Config, snapshot: Option<String>) -> Result<(), StartError> {
     let snapshot = snapshot.ok_or(StartError::Usage)?;
     std::fs::create_dir_all(&config.data_dir).map_err(StartError::DataDir)?;
-    Store::restore(Path::new(&snapshot), &config.data_dir.join(DATABASE_FILE))?;
+    let moved = Store::restore(Path::new(&snapshot), &config.data_dir.join(DATABASE_FILE))?;
+    if let Some(moved) = moved {
+        tracing::info!(moved_to = %moved.display(), "the old store was moved aside");
+    }
     tracing::info!("snapshot restored; start the worker with the master key that sealed it");
     Ok(())
 }
