@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use fastwa_core::domain::{ChatId, MessageId};
-use fastwa_core::port::{AckLevel, Me, PresenceState, ProtocolEvent, Redacted};
+use fastwa_core::port::{AckLevel, FailureReason, Me, PresenceState, ProtocolEvent, Redacted};
 use fastwa_whatsapp::{identity, map_event};
 use whatsapp_rust::Jid;
 use whatsapp_rust::chrono::{Duration, Utc};
@@ -58,9 +58,9 @@ fn batch(message: wa::Message, info: Arc<MessageInfo>) -> Event {
     )
 }
 
-fn reason_of(events: &[ProtocolEvent]) -> &str {
+fn reason_of(events: &[ProtocolEvent]) -> FailureReason {
     match events {
-        [ProtocolEvent::LoggedOut { reason }] => reason,
+        [ProtocolEvent::LoggedOut { reason }] => *reason,
         other => panic!("expected one LoggedOut, got {other:?}"),
     }
 }
@@ -104,14 +104,14 @@ fn a_ban_ends_in_logged_out_with_its_reason() {
             .expire(Duration::seconds(3600))
             .build(),
     );
-    assert!(reason_of(&map_event(&temporary)).contains("temporarily banned"));
+    assert_eq!(reason_of(&map_event(&temporary)), FailureReason::Banned);
 
     let locked = Event::ConnectFailure(
         ConnectFailure::builder()
             .reason(ConnectFailureReason::AccountLocked)
             .build(),
     );
-    assert!(reason_of(&map_event(&locked)).contains("403"));
+    assert_eq!(reason_of(&map_event(&locked)), FailureReason::AccountLocked);
 
     let phone_logout = Event::LoggedOut(
         LoggedOut::builder()
@@ -119,7 +119,10 @@ fn a_ban_ends_in_logged_out_with_its_reason() {
             .reason(ConnectFailureReason::LoggedOut)
             .build(),
     );
-    assert!(reason_of(&map_event(&phone_logout)).contains("401"));
+    assert_eq!(
+        reason_of(&map_event(&phone_logout)),
+        FailureReason::LoggedOut
+    );
 }
 
 #[test]
@@ -131,7 +134,9 @@ fn a_recoverable_connect_failure_is_only_a_disconnect() {
     );
     assert!(matches!(
         map_event(&unavailable).as_slice(),
-        [ProtocolEvent::Disconnected { .. }]
+        [ProtocolEvent::Disconnected {
+            reason: FailureReason::ConnectRefused
+        }]
     ));
 }
 

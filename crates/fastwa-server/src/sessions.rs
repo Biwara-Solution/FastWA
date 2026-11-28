@@ -181,6 +181,9 @@ fn view(state: &AppState, record: &SessionRecord, live: &SessionState) -> Value 
         "timestamps": {"activity": null},
         "assignedWorker": state.config.worker_id,
     });
+    if let Some(reason) = live.reason {
+        shown["reason"] = json!(reason);
+    }
     if let Some(me) = &live.me {
         shown["me"] = json!({"id": me.id, "pushName": me.push_name.expose()});
     }

@@ -31,6 +31,22 @@ Every route that returns a session returns this shape.
 
 `status` is one of `STOPPED`, `STARTING`, `SCAN_QR_CODE`, `WORKING` and `FAILED`. The HMAC key and the proxy are stored encrypted and never returned. `me` is the linked account: `id` is its number as `<number>@c.us` and `pushName` is its WhatsApp display name, which is empty when the account has none. It is present while `status` is `WORKING` and left out in every other status. It is not stored: after a restart it returns when the session connects again.
 
+`reason` says why the session is `FAILED`. It is one of the fixed values below, present only while `status` is `FAILED`, and left out in every other status. A logout from the phone, a ban and a lock end in `FAILED` too, so the reason is there and the session does not reconnect. A session you stop or log out yourself has no reason. The `session.status` webhook carries the same field in its payload, see [webhooks.md](webhooks.md). FastWA never puts library error text, a number or a chat id in it. It is not stored: after a restart it is gone.
+
+| `reason` | When |
+| --- | --- |
+| `proxy_unreachable` | The session's proxy refused or did not answer. The session retries through the proxy only. |
+| `connect_refused` | WhatsApp refused the connection with a code FastWA does not map to a ban or a logout. The session retries. |
+| `connection_lost` | The connection dropped or closed. The session retries. |
+| `start_failed` | The worker could not start the session, for example because it could not read the session's proxy. The session retries. |
+| `client_outdated` | WhatsApp says the client version is too old. The session retries. |
+| `stream_replaced` | The same account logged in somewhere else. The session retries. |
+| `pair_failed` | Linking the phone failed. The session retries. |
+| `qr_expired` | The QR codes ran out before anyone scanned one. The session retries. |
+| `logged_out` | The account was logged out from the phone or by WhatsApp. The session stays `FAILED` until you start it again, and it needs a new scan. |
+| `banned` | WhatsApp banned the number, temporarily or not. The session stays `FAILED`. |
+| `account_locked` | WhatsApp locked the account. The session stays `FAILED`. |
+
 ## Session config
 
 | Field | Meaning |

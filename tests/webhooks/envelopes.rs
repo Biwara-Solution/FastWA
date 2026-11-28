@@ -3,7 +3,8 @@ use std::sync::Arc;
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::events::{outbox_events, status_event};
 use fastwa_core::port::{
-    AckLevel, OutboxEvent, PresenceState, ProtocolEvent, Redacted, SessionRecord, SessionStore,
+    AckLevel, FailureReason, OutboxEvent, PresenceState, ProtocolEvent, Redacted, SessionRecord,
+    SessionStore,
 };
 use fastwa_core::sessions::{Jitter, Sessions};
 use fastwa_tests::fakes::{FakeClock, FakeOutbox, FakeProtocol, FakeSessionStore, fixture_me};
@@ -143,10 +144,76 @@ fn each_other_event_equals_its_golden_json() {
 
 #[test]
 fn a_session_status_change_equals_its_golden_json() {
-    let event = status_event(&session(), SessionStatus::Working, NOW, None);
+    let event = status_event(&session(), SessionStatus::Working, NOW, None, None);
 
     assert_eq!(event.chat, None);
     assert_golden(&event, include_str!("golden/session_status.json"));
+}
+
+#[test]
+fn a_failed_status_carries_its_reason_and_other_statuses_none() {
+    let failed = status_event(
+        &session(),
+        SessionStatus::Failed,
+        NOW,
+        None,
+        Some(FailureReason::ProxyUnreachable),
+    );
+    assert_eq!(body(&failed)["payload"]["reason"], "proxy_unreachable");
+    let reasonless = [
+        (SessionStatus::Failed, None),
+        (SessionStatus::Working, None),
+        (SessionStatus::Stopped, None),
+    ];
+    for (status, reason) in reasonless {
+        let event = status_event(&session(), status, NOW, None, reason);
+        assert!(body(&event)["payload"].get("reason").is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_logout_queues_a_failed_status_with_its_reason() {
+    let store = Arc::new(FakeSessionStore::default());
+    let outbox = Arc::new(FakeOutbox::default());
+    store
+        .put(&SessionRecord {
+            name: session(),
+            status: SessionStatus::Stopped,
+            config: String::new(),
+        })
+        .await
+        .unwrap();
+    let sessions = Sessions::new(
+        Arc::new(FakeProtocol::new(vec![ProtocolEvent::LoggedOut {
+            reason: FailureReason::Banned,
+        }])),
+        store,
+        Arc::new(FakeClock::new(NOW)),
+        Arc::new(NoJitter),
+        1,
+    )
+    .with_outbox(outbox.clone());
+
+    sessions.run(&session()).await.unwrap();
+
+    let payloads: Vec<Value> = outbox
+        .pending()
+        .into_iter()
+        .map(|entry| body(&entry.event)["payload"].clone())
+        .collect();
+    let failed = payloads
+        .iter()
+        .find(|payload| payload["status"] == "FAILED");
+    assert_eq!(
+        failed.map(|payload| &payload["reason"]),
+        Some(&json!("banned"))
+    );
+    assert!(
+        payloads
+            .iter()
+            .filter(|payload| payload["status"] != "FAILED")
+            .all(|payload| payload.get("reason").is_none())
+    );
 }
 
 #[test]
@@ -207,7 +274,7 @@ async fn a_running_session_queues_its_status_changes_and_direct_events_only() {
             state: PresenceState::Typing,
         },
         ProtocolEvent::LoggedOut {
-            reason: "removed".into(),
+            reason: FailureReason::LoggedOut,
         },
     ];
     let store = Arc::new(FakeSessionStore::default());
@@ -257,6 +324,7 @@ fn every_envelope_carries_me_when_it_is_known() {
         SessionStatus::Working,
         NOW,
         Some(&me),
+        None,
     ));
     assert_eq!(events.len(), 3);
     for event in &events {
@@ -267,7 +335,13 @@ fn every_envelope_carries_me_when_it_is_known() {
 #[test]
 fn an_envelope_omits_me_when_it_is_unknown() {
     let mut events = outbox_events(&session(), &inbound_message(), NOW, None);
-    events.push(status_event(&session(), SessionStatus::Starting, NOW, None));
+    events.push(status_event(
+        &session(),
+        SessionStatus::Starting,
+        NOW,
+        None,
+        None,
+    ));
     for event in &events {
         assert!(body(event).get("me").is_none(), "{}", event.event);
     }

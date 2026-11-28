@@ -1,10 +1,12 @@
 use fastwa_core::domain::{ChatId, MessageId};
 use fastwa_core::media::MediaKind;
-use fastwa_core::port::{AckLevel, Me, MediaRef, PresenceState, ProtocolEvent, Redacted};
+use fastwa_core::port::{
+    AckLevel, FailureReason, Me, MediaRef, PresenceState, ProtocolEvent, Redacted,
+};
 use whatsapp_rust::Jid;
 use whatsapp_rust::prelude::{Event, InboundMessage, wa};
 use whatsapp_rust::proto_helpers::MessageExt;
-use whatsapp_rust::types::events::{ConnectFailure, ConnectFailureReason, TemporaryBan};
+use whatsapp_rust::types::events::{ConnectFailure, ConnectFailureReason};
 use whatsapp_rust::types::presence::{ChatPresence, ChatPresenceMedia, ReceiptType};
 
 use crate::chat::chat_id;
@@ -29,32 +31,21 @@ pub fn identity(pn: Option<&Jid>, push_name: &str) -> Option<Me> {
     })
 }
 
-fn disconnected(reason: &str) -> Vec<ProtocolEvent> {
-    vec![ProtocolEvent::Disconnected {
-        reason: reason.to_owned(),
-    }]
+fn disconnected(reason: FailureReason) -> Vec<ProtocolEvent> {
+    vec![ProtocolEvent::Disconnected { reason }]
 }
 
-fn logged_out(reason: String) -> Vec<ProtocolEvent> {
+fn logged_out(reason: FailureReason) -> Vec<ProtocolEvent> {
     vec![ProtocolEvent::LoggedOut { reason }]
 }
 
-fn temporary_ban(ban: &TemporaryBan) -> Vec<ProtocolEvent> {
-    logged_out(format!(
-        "temporarily banned for {} seconds, code {}",
-        ban.expire.num_seconds(),
-        ban.code.code()
-    ))
-}
-
 fn connect_failure(failure: &ConnectFailure) -> Vec<ProtocolEvent> {
-    let code = failure.reason.code();
     match failure.reason {
-        ConnectFailureReason::TempBanned => logged_out(format!("banned, code {code}")),
-        ConnectFailureReason::AccountLocked => logged_out(format!("account locked, code {code}")),
-        reason if reason.is_logged_out() => logged_out(format!("logged out, code {code}")),
-        ConnectFailureReason::ClientOutdated => disconnected("client version outdated"),
-        _ => disconnected(&format!("connection refused, code {code}")),
+        ConnectFailureReason::TempBanned => logged_out(FailureReason::Banned),
+        ConnectFailureReason::AccountLocked => logged_out(FailureReason::AccountLocked),
+        reason if reason.is_logged_out() => logged_out(FailureReason::LoggedOut),
+        ConnectFailureReason::ClientOutdated => disconnected(FailureReason::ClientOutdated),
+        _ => disconnected(FailureReason::ConnectRefused),
     }
 }
 
@@ -203,14 +194,14 @@ fn server_ack_events(ack: &whatsapp_rust::types::events::ServerAck) -> Vec<Proto
 pub fn map_event(event: &Event) -> Vec<ProtocolEvent> {
     match event {
         Event::Connected(_) => vec![ProtocolEvent::Connected(None)],
-        Event::Disconnected(gone) => disconnected(&gone.reason.to_string()),
-        Event::LoggedOut(out) => logged_out(format!("logged out, code {}", out.reason.code())),
-        Event::TemporaryBan(ban) => temporary_ban(ban),
+        Event::Disconnected(_) => disconnected(FailureReason::ConnectionLost),
+        Event::LoggedOut(_) => logged_out(FailureReason::LoggedOut),
+        Event::TemporaryBan(_) => logged_out(FailureReason::Banned),
         Event::ConnectFailure(failure) => connect_failure(failure),
-        Event::StreamReplaced(_) => disconnected("stream replaced by another login"),
-        Event::ClientOutdated(_) => disconnected("client version outdated"),
-        Event::PairError(_) => disconnected("pairing failed"),
-        Event::PairingQrCodesExhausted(_) => disconnected("qr codes exhausted"),
+        Event::StreamReplaced(_) => disconnected(FailureReason::StreamReplaced),
+        Event::ClientOutdated(_) => disconnected(FailureReason::ClientOutdated),
+        Event::PairError(_) => disconnected(FailureReason::PairFailed),
+        Event::PairingQrCodesExhausted(_) => disconnected(FailureReason::QrExpired),
         Event::PairingQrCode(qr) => vec![ProtocolEvent::Qr(Redacted::new(qr.code.clone()))],
         Event::PairingCode(pair) => {
             vec![ProtocolEvent::PairCode(Redacted::new(pair.code.clone()))]

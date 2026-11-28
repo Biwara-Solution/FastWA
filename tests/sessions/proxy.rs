@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use fastwa_core::domain::{SessionName, SessionStatus};
-use fastwa_core::port::{Protocol, ProtocolEvent, Redacted, SessionRecord, SessionStore};
+use fastwa_core::port::{
+    FailureReason, Protocol, ProtocolEvent, Redacted, SessionRecord, SessionStore,
+};
 use fastwa_core::sessions::{Jitter, Sessions};
 use fastwa_store::{MasterKey, SessionNetwork, Store};
 use fastwa_tests::fakes::FakeClock;
@@ -81,7 +83,7 @@ fn factory(
 
 fn proxy_unreachable() -> ProtocolEvent {
     ProtocolEvent::Disconnected {
-        reason: "proxy_unreachable".into(),
+        reason: FailureReason::ProxyUnreachable,
     }
 }
 
@@ -263,7 +265,7 @@ async fn a_dead_proxy_fails_the_session_and_nothing_dials_directly() {
     for _ in 0..1000 {
         let state = sessions.state(&name);
         if state.status == SessionStatus::Failed {
-            assert_eq!(state.reason.as_deref(), Some("proxy_unreachable"));
+            assert_eq!(state.reason, Some(FailureReason::ProxyUnreachable));
             failed = true;
             break;
         }

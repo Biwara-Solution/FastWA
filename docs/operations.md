@@ -92,9 +92,9 @@ If no key that opens the store can be found, its sessions cannot be recovered. T
 
 WhatsApp unlinks a device when its owner removes it on the phone, and it restricts or bans accounts on its own terms. A worker moves such a session to `FAILED` and stops reconnecting. Many at once point at a shared cause, not at one account.
 
-Signs: `FastwaSessionsNotWorking` fires, `fastwa_sessions{status="FAILED"}` jumps, and Wavely receives a `session.status` event with status `FAILED` for each session. No route returns the reason yet; see [open-work.md](open-work.md).
+Signs: `FastwaSessionsNotWorking` fires, `fastwa_sessions{status="FAILED"}` jumps, and Wavely receives a `session.status` event with status `FAILED` for each session. Each event and each session object carries a `reason`; the values are in [sessions.md](api/sessions.md). `logged_out`, `banned` and `account_locked` mean the session stopped reconnecting; the others retry on their own.
 
-1. List them with `curl -s "$WORKER/api/sessions?all=true" -H "X-Api-Key: $ADMIN_KEY"`. Sessions with status `STOPPED` were stopped on purpose and are not part of the incident.
+1. List them with `curl -s "$WORKER/api/sessions?all=true" -H "X-Api-Key: $ADMIN_KEY"` and group them by `reason`. Sessions with status `STOPPED` were stopped on purpose and are not part of the incident.
 2. Rule out the worker. If the `FAILED` sessions share a proxy, the proxy is the cause: a session with a proxy never connects directly and retries through the proxy only. Fix the proxy, then call `POST /api/sessions/{name}/restart` for a few sessions at a time.
 3. Do not restart a banned account in a loop. Every start is another login from the same client and can lengthen a temporary restriction. Wait for the time the phone shows, then restart once.
 4. A session whose device was unlinked cannot reconnect. Call `POST /api/sessions/{name}/logout`, which clears its keys and waits in `SCAN_QR_CODE`, then pair it again with `GET /api/{session}/auth/qr` or `POST /api/{session}/auth/request-code`.

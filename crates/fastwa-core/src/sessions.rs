@@ -10,8 +10,8 @@ use crate::events::{outbox_events, status_event};
 use crate::media::{SessionDownloads, resolve_media};
 use crate::pairing::QrSlots;
 use crate::port::{
-    Clock, Me, MediaIntake, Outbox, OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted,
-    SessionStore, StoreError, UnixMillis,
+    Clock, FailureReason, Me, MediaIntake, Outbox, OutboxEvent, Protocol, ProtocolError,
+    ProtocolEvent, Redacted, SessionStore, StoreError, UnixMillis,
 };
 use crate::presence::PresenceBook;
 
@@ -32,15 +32,15 @@ pub enum Input {
     Start,
     QrIssued,
     Connected(Option<Me>),
-    Dropped(String),
-    LoggedOut(String),
+    Dropped(FailureReason),
+    LoggedOut(FailureReason),
     Stop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionState {
     pub status: S,
-    pub reason: Option<String>,
+    pub reason: Option<FailureReason>,
     pub me: Option<Me>,
 }
 
@@ -68,7 +68,7 @@ impl SessionState {
             _ => return None,
         };
         let reason = match input {
-            Input::Dropped(reason) | Input::LoggedOut(reason) => Some(reason.clone()),
+            Input::Dropped(reason) | Input::LoggedOut(reason) => Some(*reason),
             _ => None,
         };
         let me = match input {
@@ -188,7 +188,7 @@ impl Sessions {
             self.transition(name, Input::Start).await?;
             let mut slot = self.start_slots.acquire().await.ok();
             let reason = match self.protocol.start(name).await {
-                Err(error) => error.to_string(),
+                Err(_) => FailureReason::StartFailed,
                 Ok(mut events) => loop {
                     match events.recv().await {
                         Some(event @ (ProtocolEvent::Qr(_) | ProtocolEvent::PairCode(_))) => {
@@ -218,7 +218,7 @@ impl Sessions {
                             self.queue(name, outbox_events(name, &other, now, me.as_ref()), now)
                                 .await;
                         }
-                        None => break "connection closed".to_owned(),
+                        None => break FailureReason::ConnectionLost,
                     }
                 },
             };
@@ -245,13 +245,13 @@ impl Sessions {
     }
 
     async fn transition(&self, name: &SessionName, input: Input) -> Result<(), SessionError> {
-        let (updated, me) = {
+        let (updated, me, reason) = {
             let mut states = self.states.lock().unwrap_or_else(PoisonError::into_inner);
             let current = states.entry(name.clone()).or_default();
             let Some(next) = current.apply(&input) else {
                 return Ok(());
             };
-            let updated = (next.status, next.me.clone());
+            let updated = (next.status, next.me.clone(), next.reason);
             *current = next;
             updated
         };
@@ -265,7 +265,7 @@ impl Sessions {
         let now = self.clock.now_millis();
         self.queue(
             name,
-            vec![status_event(name, updated, now, me.as_ref())],
+            vec![status_event(name, updated, now, me.as_ref(), reason)],
             now,
         )
         .await;

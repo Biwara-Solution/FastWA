@@ -5,7 +5,8 @@ use sha2::{Digest, Sha256};
 
 use crate::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use crate::port::{
-    AckLevel, Me, MediaRef, OutboxEvent, PresenceState, ProtocolEvent, Redacted, UnixMillis,
+    AckLevel, FailureReason, Me, MediaRef, OutboxEvent, PresenceState, ProtocolEvent, Redacted,
+    UnixMillis,
 };
 
 pub const ENGINE: &str = "FASTWA";
@@ -416,12 +417,16 @@ pub fn status_event(
     status: SessionStatus,
     now: UnixMillis,
     me: Option<&Me>,
+    reason: Option<FailureReason>,
 ) -> OutboxEvent {
-    let payload = json!({
+    let mut payload = json!({
         "name": session.as_str(),
         "status": status,
         "statuses": [{"status": status, "timestamp": now}],
     });
+    if let Some(reason) = reason {
+        payload["reason"] = json!(reason);
+    }
     let key = digest(&[
         session.as_str(),
         "session.status",

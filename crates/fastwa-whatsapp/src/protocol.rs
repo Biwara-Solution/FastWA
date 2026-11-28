@@ -6,8 +6,8 @@ use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::media::SpoolFiles;
 use fastwa_core::port::{
-    Me, MediaDownloader, MediaRef, OutboundMedia, Protocol, ProtocolError, ProtocolEvent, Redacted,
-    SessionProxies, SignalState, Spool, SpoolId,
+    FailureReason, Me, MediaDownloader, MediaRef, OutboundMedia, Protocol, ProtocolError,
+    ProtocolEvent, Redacted, SessionProxies, SignalState, Spool, SpoolId,
 };
 use tokio::sync::mpsc;
 use whatsapp_rust::http::UreqHttpClient;
@@ -24,7 +24,7 @@ use crate::events::{ends_connection, identity, map_event};
 use crate::inbound::{Inbound, InboundHook};
 use crate::media::{ClientDownloader, SpoolSource, media_type, message_for, stage_encrypted};
 use crate::proxy::ProxyEndpoint;
-use crate::transport::{Dialer, PROXY_UNREACHABLE, SessionTransport, TcpDialer};
+use crate::transport::{Dialer, SessionTransport, TcpDialer};
 
 const EVENT_QUEUE: usize = 256;
 const WATCHED: [EventKind; 16] = [
@@ -224,7 +224,7 @@ impl Protocol for WhatsappProtocol {
         let route = self.route(session)?;
         if matches!(route, Route::Unreachable) {
             let _ = sender.try_send(ProtocolEvent::Disconnected {
-                reason: PROXY_UNREACHABLE.to_owned(),
+                reason: FailureReason::ProxyUnreachable,
             });
             return Ok(receiver);
         }

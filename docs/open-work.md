@@ -282,10 +282,10 @@
 - `fastwa-mcp` logs: the tool line goes to standard error with `eprintln`, without the structured JSON
   the server writes. The request id in it is the JSON-RPC id, not a FastWA request id.
 
-- `fastwa-core` sessions: the reason a session went `FAILED` (a logout code, a ban length, a dropped
-  connection) lives in the in-memory state and is not returned by any route or sent in the
-  `session.status` webhook. The bulk-logout runbook has to tell the operator to read the phone. Add a
-  `reason` field to the session object and the event payload if Wavely wants to show it.
+- `fastwa-core` sessions: `reason` is a fixed value kept in the in-memory state, so a restart drops it
+  and a `FAILED` session read from the store alone has none. The logout code and the length of a
+  temporary ban are no longer carried anywhere, because library text and numbers stay out of the
+  reason; the operator reads the phone for them.
 - `docs/api` parity: `tests/server/docs_parity.rs` checks that each route has a heading, a request, a
   `Response 2xx` and an errors table or line. It cannot check that the error list is complete; that stays
   a review item.

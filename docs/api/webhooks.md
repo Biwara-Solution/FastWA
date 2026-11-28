@@ -65,7 +65,7 @@ Message ids in payloads read `{fromMe}_{chat}_{id}`, as in WAHA. `from` or `to` 
 | `message.revoked` | A message is deleted for everyone. | `after` as `message` with an empty `body`, `before` null, `revokedMessageId` |
 | `message.reaction` | A reaction is added or removed. | `id`, `timestamp`, `from`, `to`, `fromMe`, `reaction.text` (empty when removed), `reaction.messageId` |
 | `presence.update` | A contact's presence changes. | `id`, `presences[]` with `participant`, `lastKnownPresence` (`offline`, `online`, `typing`, `recording`, `paused`) and `lastSeen` null |
-| `session.status` | The session changes status. | `name`, `status` (`STOPPED`, `STARTING`, `SCAN_QR_CODE`, `WORKING`, `FAILED`), `statuses[]` with the new status and its time |
+| `session.status` | The session changes status. | `name`, `status` (`STOPPED`, `STARTING`, `SCAN_QR_CODE`, `WORKING`, `FAILED`), `statuses[]` with the new status and its time, and `reason` when the status is `FAILED` (see the values in [sessions.md](sessions.md)) |
 
 Only direct chats produce events. Group, channel, broadcast and status chats are dropped before anything is stored. Events the session's `events` list does not name are dropped when they come up for delivery, and so is every event of a session with no webhook. An empty `events` list means all eight.
 

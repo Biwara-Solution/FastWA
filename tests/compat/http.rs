@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use fastwa_core::domain::{ChatId, SessionName};
-use fastwa_core::port::{PresenceState, ProtocolEvent, Redacted};
+use fastwa_core::port::{FailureReason, PresenceState, ProtocolEvent, Redacted};
 use fastwa_tests::rig::{ADMIN_KEY, Rig, rig_with};
 use serde_json::{Value, json};
 
@@ -56,10 +56,29 @@ async fn show_presence(rig: &Rig, name: &str, target: &str, state: PresenceState
     panic!("{name} never saw presence for {target}");
 }
 
+async fn fail_session(rig: &Rig, name: &str, reason: FailureReason) {
+    rig.working_session(name).await;
+    let session = SessionName::try_from(name).unwrap();
+    rig.protocol
+        .emit(&session, ProtocolEvent::Disconnected { reason })
+        .await;
+    for _ in 0..200 {
+        settle().await;
+        if rig.get(&format!("/api/sessions/{name}")).await.1["status"] == "FAILED" {
+            return;
+        }
+    }
+    panic!("{name} never failed");
+}
+
 async fn arrange(rig: &Rig, step: &Value) {
     let name = text(step, "name");
     match text(step, "op") {
         "working_session" => rig.working_session(name).await,
+        "fail_session" => {
+            let reason = serde_json::from_value(step["reason"].clone()).unwrap();
+            fail_session(rig, name, reason).await;
+        }
         "create_session" => {
             let (status, body) = rig.post("/api/sessions", &json!({"name": name})).await;
             assert_eq!(status, StatusCode::CREATED, "{body}");

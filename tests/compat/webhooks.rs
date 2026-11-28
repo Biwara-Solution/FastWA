@@ -106,6 +106,9 @@ fn protocol_event(spec: &Value) -> ProtocolEvent {
                 _ => PresenceState::Offline,
             },
         },
+        "disconnected" => ProtocolEvent::Disconnected {
+            reason: serde_json::from_value(spec["reason"].clone()).unwrap(),
+        },
         other => panic!("unknown event kind {other}"),
     }
 }

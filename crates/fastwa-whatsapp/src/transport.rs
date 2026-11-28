@@ -2,7 +2,7 @@ use std::io;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use fastwa_core::port::ProtocolEvent;
+use fastwa_core::port::{FailureReason, ProtocolEvent};
 use http::HeaderValue;
 use http::header::ORIGIN;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -18,7 +18,6 @@ use whatsapp_rust::wacore::net::WHATSAPP_WEB_ORIGIN;
 use crate::proxy::ProxyEndpoint;
 
 pub const BUFFER_BYTES: usize = 16 * 1024;
-pub const PROXY_UNREACHABLE: &str = "proxy_unreachable";
 
 pub trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}
 
@@ -95,7 +94,7 @@ impl SessionTransport {
             Ok(stream) => Ok(stream),
             Err(error) => {
                 let _ = self.events.try_send(ProtocolEvent::Disconnected {
-                    reason: PROXY_UNREACHABLE.to_owned(),
+                    reason: FailureReason::ProxyUnreachable,
                 });
                 Err(error.into())
             }

@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fastwa_core::domain::{SessionName, SessionStatus};
-use fastwa_core::port::{ProtocolEvent, Redacted, SessionRecord, SessionStore};
+use fastwa_core::port::{FailureReason, ProtocolEvent, Redacted, SessionRecord, SessionStore};
 use fastwa_core::sessions::{
     BACKOFF_CAP, BACKOFF_FLOOR, DEFAULT_CONCURRENT_STARTS, Input, Jitter, SessionState, Sessions,
     backoff, backoff_ceiling,
@@ -72,10 +72,10 @@ fn starts(protocol: &FakeProtocol) -> usize {
         .count()
 }
 
-fn state(status: SessionStatus, reason: Option<&str>) -> SessionState {
+fn state(status: SessionStatus, reason: Option<FailureReason>) -> SessionState {
     SessionState {
         status,
-        reason: reason.map(str::to_owned),
+        reason,
         me: None,
     }
 }
@@ -83,8 +83,8 @@ fn state(status: SessionStatus, reason: Option<&str>) -> SessionState {
 #[test]
 fn every_transition_of_the_machine() {
     use SessionStatus::{Failed, ScanQrCode, Starting, Stopped, Working};
-    let dropped = || Input::Dropped("lost".into());
-    let logged_out = || Input::LoggedOut("phone".into());
+    let dropped = || Input::Dropped(FailureReason::ConnectionLost);
+    let logged_out = || Input::LoggedOut(FailureReason::LoggedOut);
     let table = [
         (Stopped, Input::Start, Some(Starting)),
         (Failed, Input::Start, Some(Starting)),
@@ -126,9 +126,12 @@ fn every_transition_of_the_machine() {
 #[test]
 fn failed_keeps_its_reason_and_other_states_carry_none() {
     let failed = state(SessionStatus::Working, None)
-        .apply(&Input::Dropped("link lost".into()))
+        .apply(&Input::Dropped(FailureReason::ConnectionLost))
         .unwrap();
-    assert_eq!(failed, state(SessionStatus::Failed, Some("link lost")));
+    assert_eq!(
+        failed,
+        state(SessionStatus::Failed, Some(FailureReason::ConnectionLost))
+    );
     let restarted = failed.apply(&Input::Start).unwrap();
     assert_eq!(restarted, state(SessionStatus::Starting, None));
 }
@@ -140,7 +143,9 @@ fn the_identity_lives_only_while_the_session_works() {
         .unwrap();
     assert_eq!(working.status, SessionStatus::Working);
     assert_eq!(working.me, Some(fixture_me()));
-    let failed = working.apply(&Input::Dropped("link lost".into())).unwrap();
+    let failed = working
+        .apply(&Input::Dropped(FailureReason::ConnectionLost))
+        .unwrap();
     assert_eq!(failed.me, None);
     let stopped = working.apply(&Input::Stop).unwrap();
     assert_eq!(stopped.me, None);
@@ -153,7 +158,7 @@ async fn walks_starting_qr_working_failed_in_order() {
             ProtocolEvent::Qr(Redacted::new("qr".into())),
             ProtocolEvent::Connected(None),
             ProtocolEvent::Disconnected {
-                reason: "network".into(),
+                reason: FailureReason::ConnectionLost,
             },
         ],
         0.5,
@@ -178,7 +183,7 @@ async fn walks_starting_qr_working_failed_in_order() {
     );
     assert_eq!(
         rig.sessions.state(&session),
-        state(SessionStatus::Failed, Some("network"))
+        state(SessionStatus::Failed, Some(FailureReason::ConnectionLost))
     );
     runner.abort();
 }
@@ -296,13 +301,15 @@ async fn a_dropped_connection_reconnects_after_the_jittered_delay() {
 
 #[tokio::test]
 async fn a_logout_or_ban_ends_in_failed_with_its_reason_and_stops_reconnecting() {
-    for reason in ["logged out from the phone", "account banned"] {
+    for reason in [
+        FailureReason::LoggedOut,
+        FailureReason::Banned,
+        FailureReason::AccountLocked,
+    ] {
         let rig = rig(
             vec![
                 ProtocolEvent::Connected(None),
-                ProtocolEvent::LoggedOut {
-                    reason: reason.into(),
-                },
+                ProtocolEvent::LoggedOut { reason },
             ],
             0.5,
             8,

@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
-use fastwa_core::port::{Clock, Protocol, ProtocolEvent, Redacted};
+use fastwa_core::port::{Clock, FailureReason, Protocol, ProtocolEvent, Redacted};
 use fastwa_tests::fakes::{Call, FakeClock, FakeProtocol};
 
 fn chat() -> ChatId {
@@ -22,10 +22,10 @@ fn script() -> Vec<ProtocolEvent> {
             media: None,
         },
         ProtocolEvent::Disconnected {
-            reason: "network".into(),
+            reason: FailureReason::ConnectionLost,
         },
         ProtocolEvent::LoggedOut {
-            reason: "removed from phone".into(),
+            reason: FailureReason::LoggedOut,
         },
     ]
 }

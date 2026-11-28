@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use tokio::sync::mpsc;
 use zeroize::Zeroize;
 
@@ -97,16 +97,32 @@ impl fmt::Debug for MediaRef {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureReason {
+    ProxyUnreachable,
+    StartFailed,
+    ConnectionLost,
+    ConnectRefused,
+    ClientOutdated,
+    StreamReplaced,
+    PairFailed,
+    QrExpired,
+    LoggedOut,
+    Banned,
+    AccountLocked,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtocolEvent {
     Qr(Redacted),
     PairCode(Redacted),
     Connected(Option<Me>),
     Disconnected {
-        reason: String,
+        reason: FailureReason,
     },
     LoggedOut {
-        reason: String,
+        reason: FailureReason,
     },
     Message {
         id: MessageId,

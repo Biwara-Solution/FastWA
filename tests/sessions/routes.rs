@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use fastwa_core::domain::SessionName;
+use fastwa_core::port::{FailureReason, ProtocolEvent};
 use fastwa_tests::fakes::Call;
 use fastwa_tests::rig::{Rig, rig};
 use serde_json::{Value, json};
@@ -339,4 +340,37 @@ async fn shutdown_stops_every_running_session() {
     assert!(calls.contains(&Call::Stop(name("alpha"))));
     assert!(calls.contains(&Call::Stop(name("beta"))));
     assert_eq!(status_of(&rig, "alpha").await, "STOPPED");
+}
+
+#[tokio::test]
+async fn a_failed_session_reports_its_reason_until_it_leaves_failed() {
+    let rig = rig(false).await;
+    rig.working_session("alpha").await;
+    let (_, working) = rig.get("/api/sessions/alpha").await;
+    assert!(working.get("reason").is_none());
+
+    rig.protocol
+        .emit(
+            &name("alpha"),
+            ProtocolEvent::Disconnected {
+                reason: FailureReason::ProxyUnreachable,
+            },
+        )
+        .await;
+    let mut shown = Value::Null;
+    for _ in 0..200 {
+        shown = rig.get("/api/sessions/alpha").await.1;
+        if shown["status"] == "FAILED" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(shown["status"], "FAILED");
+    assert_eq!(shown["reason"], "proxy_unreachable");
+    let (_, list) = rig.get("/api/sessions").await;
+    assert_eq!(list[0]["reason"], "proxy_unreachable");
+
+    let (_, stopped) = rig.post("/api/sessions/alpha/stop", &json!({})).await;
+    assert_eq!(stopped["status"], "STOPPED");
+    assert!(stopped.get("reason").is_none());
 }

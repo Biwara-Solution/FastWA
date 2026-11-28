@@ -18,4 +18,4 @@ pub use media::{
 };
 pub use protocol::WhatsappProtocol;
 pub use proxy::{ProxyEndpoint, ProxyError};
-pub use transport::{BUFFER_BYTES, Dialer, Duplex, PROXY_UNREACHABLE, SessionTransport, TcpDialer};
+pub use transport::{BUFFER_BYTES, Dialer, Duplex, SessionTransport, TcpDialer};
