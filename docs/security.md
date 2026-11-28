@@ -24,6 +24,10 @@ A worker that starts without `FASTWA_MASTER_KEY` is sealed. It has no data key, 
 - A wrong master key answers `403` and leaves the worker sealed.
 - A store that holds sealed rows but no wrapped data key is corrupt. `POST /api/v2/unseal` answers `500` and mints no new key, so a damaged `meta` table cannot silently replace the key that the rows were sealed under. A store with no sealed rows mints its data key on the first unseal.
 
+## Chat ids at rest
+
+The outbox, the dead-letter table and the recent-message table hold a keyed hash of each chat id, made with the data key, and never the id. Per-chat delivery order compares hashes, so it works as before. A snapshot taken with a `backup:export` key therefore shows no JID without the master key. The hash is the only chat column, so a row read back from the outbox has no chat id.
+
 ## Metrics
 
 `GET /metrics` is served on its own port (`FASTWA_METRICS_BIND`, default 9090) and needs no key, so that port belongs on the private network and never on a public route. The only label is the session status. No series carries a session name, a chat id, a phone number, a key, a token or message text; the metrics test checks this against a worker that holds all of them.

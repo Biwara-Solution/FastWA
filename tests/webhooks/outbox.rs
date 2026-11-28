@@ -223,6 +223,40 @@ async fn bodies_are_sealed_on_disk_and_blank_after_delivery() {
 }
 
 #[tokio::test]
+async fn chat_ids_are_hashed_in_the_outbox_and_the_dead_letters() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fastwa.db");
+    let store = open(&path).await;
+    let events = vec![event(1, "evt_a"), event(1, "evt_b"), event(2, "evt_c")];
+    store
+        .commit(&session(), Vec::new(), events, 1_000)
+        .await
+        .unwrap();
+    let entries = store.due(u64::MAX, 10).await.unwrap();
+    store.dead_letter(entries[1].id).await.unwrap();
+
+    let raw = Connection::open(&path).unwrap();
+    for table in ["outbox", "dead_letters"] {
+        let mut statement = raw.prepare(&format!("SELECT chat FROM {table}")).unwrap();
+        let chats: Vec<Vec<u8>> = statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(!chats.is_empty(), "{table}");
+        for chat in chats {
+            assert!(
+                !chat
+                    .windows(12)
+                    .any(|window| window == b"628000000001" || window == b"628000000002"),
+                "{table}"
+            );
+        }
+    }
+    assert_eq!(keys_due(&store, 10).await, ["evt_a"]);
+}
+
+#[tokio::test]
 async fn compaction_drops_delivered_rows_before_pending_ones() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(&dir.path().join("fastwa.db")).await;

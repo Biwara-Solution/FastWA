@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use async_trait::async_trait;
-use fastwa_core::domain::{ChatId, SessionName};
+use fastwa_core::domain::SessionName;
 use fastwa_core::port::{
     Outbox, OutboxEntry, OutboxEvent, Redacted, StateOp, StoreError, UnixMillis,
 };
@@ -11,13 +11,14 @@ use crate::signal::{SealedOp, write_ops};
 use crate::{Error, Store};
 
 const BODY_COLUMN: &str = "outbox.body";
+const CHAT_LABEL: &str = "outbox.chat";
 const ROW_OVERHEAD: i64 = 256;
 
-type EntryColumns = (i64, String, String, String, String, Vec<u8>, i64, i64, i64);
+type EntryColumns = (i64, String, String, String, Vec<u8>, i64, i64, i64);
 
 struct SealedEvent {
     session: String,
-    chat: String,
+    chat: Vec<u8>,
     event: String,
     key: String,
     sealed_body: Vec<u8>,
@@ -82,9 +83,10 @@ impl Store {
                 )?;
                 Ok(SealedEvent {
                     session: event.session.as_str().to_owned(),
-                    chat: event
-                        .chat
-                        .map_or_else(String::new, |chat| chat.as_str().to_owned()),
+                    chat: event.chat.map_or_else(
+                        || Ok(Vec::new()),
+                        |chat| self.keyed_hash(CHAT_LABEL, chat.as_str()),
+                    )?,
                     event: event.event,
                     key: event.key,
                     sealed_body,
@@ -100,7 +102,7 @@ impl Store {
     }
 
     fn entry_from(&self, columns: EntryColumns) -> Result<OutboxEntry, Error> {
-        let (id, session, chat, event, key, sealed, attempts, due_at, enqueued_at) = columns;
+        let (id, session, event, key, sealed, attempts, due_at, enqueued_at) = columns;
         let body = self.open_secret(BODY_COLUMN, &body_row_id(&session, &key), &sealed)?;
         let body = String::from_utf8(body.to_vec())
             .map_err(|_| Error::StoreCorrupt("outbox body is not text".into()))?;
@@ -108,11 +110,7 @@ impl Store {
             id: unsigned(id),
             event: OutboxEvent {
                 session: SessionName::try_from(session)?,
-                chat: if chat.is_empty() {
-                    None
-                } else {
-                    Some(ChatId::try_from(chat)?)
-                },
+                chat: None,
                 event,
                 key,
                 body: Redacted::new(body),
@@ -149,8 +147,9 @@ impl Outbox for Store {
     ) -> Result<Vec<OutboxEntry>, StoreError> {
         let rows: Vec<EntryColumns> = {
             let reader = self.reader();
-            let mut statement = reader.prepare(
-                "SELECT seq, session, chat, event, event_id, body, attempts, due_at, enqueued_at \
+            let mut statement = reader
+                .prepare(
+                    "SELECT seq, session, event, event_id, body, attempts, due_at, enqueued_at \
                  FROM (SELECT o.*, ROW_NUMBER() OVER (PARTITION BY session ORDER BY seq) AS place \
                        FROM outbox o \
                        WHERE delivered_at IS NULL AND due_at <= ?1 \
@@ -158,7 +157,8 @@ impl Outbox for Store {
                                     WHERE session = o.session AND chat = o.chat \
                                       AND delivered_at IS NULL)) \
                  WHERE place <= ?2 ORDER BY seq",
-            ).map_err(Error::from)?;
+                )
+                .map_err(Error::from)?;
             statement
                 .query_map(
                     (signed(now), i64::try_from(per_session).unwrap_or(i64::MAX)),
@@ -172,7 +172,6 @@ impl Outbox for Store {
                             row.get(5)?,
                             row.get(6)?,
                             row.get(7)?,
-                            row.get(8)?,
                         ))
                     },
                 )
