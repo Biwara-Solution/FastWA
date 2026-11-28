@@ -299,3 +299,7 @@
   whatsapp-rust caches is still unmeasured. Read it from `/metrics` on `wavely_fastwa1` and
   `wavely_fastwa2` once they carry real numbers, and size the 384M limit from that. WAHA is retired in
   Wavely; `alerts-waha` stays on WAHA.
+- `fastwa-store` scratch space: every connection sets `temp_store = MEMORY`, because the worker's root
+  filesystem is read-only and SQLite's temporary files for a large delete had nowhere to go. A delete
+  that touches many large rows now holds its statement journal in memory. `clear` of a session with
+  tens of thousands of keys is the largest case; delete it in chunks if a drill shows the peak.
