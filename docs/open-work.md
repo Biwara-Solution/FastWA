@@ -199,18 +199,22 @@
   the gate container has none. They cover a WebM becoming an MP4 that decodes with H.264 and AAC, the seccomp
   filter killing a socket call, and the memory limit. Run them against the pinned build with
   `FASTWA_TEST_FFMPEG=<path to ffmpeg> cargo build -p fastwa-server && cargo test -p fastwa-tests --test media -- --ignored`.
-  The first run, on x86-64 against `ffmpeg-n8.1.3-27-g8dca1586f4-linux64-lgpl-8.1`, passed. Add the step to CI
-  once the workflow downloads the build.
+  The first run, on x86-64 against `ffmpeg-n8.1.3-27-g8dca1586f4-linux64-lgpl-8.1`, passed. A second run, on
+  2026-11-28, used the `ffmpeg` and `fastwa` binaries copied out of the built image `fastwa:dev` with
+  `docker create` and `docker cp`, once with the debug helper and once with the image's own `fastwa` as
+  `FASTWA_TEST_HELPER`; all four tests passed on the gate container's 5.15 WSL2 kernel. Copy the binary onto the
+  container's own filesystem first: from a Windows bind mount (9p) the Landlock helper cannot start it and the
+  conversion answers `422`. Add the step to CI once the workflow downloads the build.
   To fetch the build again, take `FFMPEG_TAG`, `FFMPEG_BUILD` and the amd64 sha256 from the `ffmpeg` stage of the
   `Dockerfile`, download
   `https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/<FFMPEG_TAG>/ffmpeg-<FFMPEG_BUILD>-linux64-lgpl-8.1.tar.xz`,
   check it with `sha256sum -c`, unpack it, and point `FASTWA_TEST_FFMPEG` at its `bin/ffmpeg`. The binary must run
   inside the gate container, so unpack it where the container can read it.
-- Video conversion image: the ffmpeg stage builds for amd64 and arm64 and checks both sha256 sums, but the full
-  image has not been built and run with a conversion. The seccomp list is written from an strace of one
-  x86-64 conversion plus the syscalls glibc and ffmpeg's other code paths are known to use; the arm64 list is
-  untested. A call outside the list kills ffmpeg and the send answers `422`, so a missing syscall shows as
-  failed conversions, not as a hole.
+- Video conversion image: the ffmpeg stage builds for amd64 and arm64 and checks both sha256 sums. The amd64
+  image's own ffmpeg converts a WebM under the seccomp filter and Landlock without a missing syscall or path,
+  but no conversion has run inside a started container with its `/scratch` tmpfs and user `10001`. The arm64
+  seccomp list is untested, since no arm64 host exists. A call outside the list kills ffmpeg and the send
+  answers `422`, so a missing syscall shows as failed conversions, not as a hole.
 - Video conversion build: the pinned BtbN build is about 140 MB, more than the design's 60 MB, because it links
   every codec and protocol. The sandbox (no network syscalls, `-protocol_whitelist file`) is what keeps those
   unused parts inert. A custom build with only the MP4, Matroska and AVI demuxers, the VP8, VP9, H.264 and
@@ -281,10 +285,10 @@
   locally for 60 seconds per target with no crash.
 - `fastwa-server` files: a start that is sealed serves no file until `POST /api/v2/unseal`.
 - Video conversion Landlock: the read-only path list in `sandbox.rs` comes from what the dynamic loader needs,
-  not from a trace of a conversion. Run the ignored tests in `tests/media/convert.rs` against the pinned ffmpeg
-  on x86-64 and arm64; a path that is missing shows as a failed conversion. The Landlock test in
-  `tests/media/landlock.rs` enforced on the gate container's kernel (5.15, WSL2); it reports and passes where
-  the kernel has no Landlock.
+  not from a trace of a conversion. The ignored tests in `tests/media/convert.rs` passed on x86-64 against the
+  image's ffmpeg on 2026-11-28 with no path added. Run them on arm64 too; a path that is missing shows as a
+  failed conversion. The Landlock test in `tests/media/landlock.rs` enforced on the gate container's kernel
+  (5.15, WSL2); it reports and passes where the kernel has no Landlock.
 
 - Canary findings, 2026-11-28: a sealed worker stays down after any restart until the master key
   arrives, so the canary needs the unseal call after every restart.
