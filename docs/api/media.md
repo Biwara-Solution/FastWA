@@ -29,7 +29,9 @@ Request: `GET /api/files/6f1c0ab7d9e24c6e8b3a41f7c2d09e86`, with an optional `se
 
 Response `200` is the file, decrypted as it is read, with `Content-Type` set to the type WhatsApp gave it, `Content-Length`, `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. The type comes from the sender and is not checked against the bytes; treat the file as untrusted.
 
-The worker downloads the file from WhatsApp when the message arrives and checks it as it streams: WhatsApp's HMAC over the encrypted bytes, then the SHA-256 of the decrypted bytes against the one in the message. A file that fails either check is deleted at once and gets no URL. A good file is kept encrypted in the spool for `WHATSAPP_FILES_LIFETIME` seconds (600 by default) and then deleted.
+The worker downloads the file from WhatsApp when the message arrives and checks it as it streams: WhatsApp's HMAC over the encrypted bytes, then the SHA-256 of the decrypted bytes against the one in the message. A file that fails either check is deleted at once and gets no URL. A good file is kept encrypted in the spool for 24 hours plus `WHATSAPP_FILES_LIFETIME` seconds (600 by default), counted from the moment it arrived, and then deleted. The 24 hours are the webhook retry window: an event that is still being retried carries a `url` that keeps working until the event is delivered or dead-lettered, and then for the lifetime after it. A dead letter replayed after that window finds its file gone.
+
+The worker stores each file's entry in its SQLite store: a keyed hash of the token, the session, a keyed hash of the chat, the spool file number, the file's key sealed under the data key, the type, the length and the expiry. The token itself is never stored. A restart keeps the spool files that a live entry names, deletes every other file in the spool, and serves the kept files again once the store is unsealed. Files wait on disk for up to 24 hours, so size `FASTWA_SPOOL_QUOTA_BYTES` for a day of inbound media; a file that does not fit gets no URL.
 
 | Status | When |
 | --- | --- |

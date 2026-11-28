@@ -13,7 +13,7 @@ use tokio::task::JoinHandle;
 use crate::auth::AuthState;
 use crate::config::Config;
 use crate::convert::{FfmpegConverter, Launch};
-use crate::files::Files;
+use crate::files::{Files, open_spool};
 use crate::media::MediaJobs;
 use crate::resources::LinuxStats;
 use crate::spool::FileSpool;
@@ -44,12 +44,10 @@ impl AppState {
         protocol: Arc<dyn Protocol>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, fastwa_store::Error> {
-        let spool = Arc::new(FileSpool::open(
-            &config.data_dir.join("spool"),
-            config.spool_quota_bytes,
-        ));
+        let spool = Arc::new(open_spool(&store, &config, &*clock));
         let files = Arc::new(Files::new(
             spool.clone(),
+            store.clone(),
             clock.clone(),
             config.files_lifetime,
             config.base_url.clone(),

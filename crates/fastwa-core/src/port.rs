@@ -432,6 +432,7 @@ pub trait MediaIntake: Send + Sync {
     async fn receive(
         &self,
         session: &SessionName,
+        chat: &ChatId,
         media: MediaRef,
         downloader: &dyn MediaDownloader,
     ) -> MediaRef;

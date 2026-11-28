@@ -77,7 +77,7 @@ fn column_context(column: &str, row_id: &str) -> Vec<u8> {
     format!("{column}\0{row_id}").into_bytes()
 }
 
-const SEALED_ROWS_EXIST: &str = "SELECT EXISTS(SELECT 1 FROM signal_state)      OR EXISTS(SELECT 1 FROM outbox)      OR EXISTS(SELECT 1 FROM dead_letters)      OR EXISTS(SELECT 1 FROM sends WHERE request IS NOT NULL)      OR EXISTS(SELECT 1 FROM sessions WHERE proxy IS NOT NULL         OR webhook_hmac_key IS NOT NULL OR webhook_hmac_previous IS NOT NULL)";
+const SEALED_ROWS_EXIST: &str = "SELECT EXISTS(SELECT 1 FROM signal_state)      OR EXISTS(SELECT 1 FROM outbox)      OR EXISTS(SELECT 1 FROM dead_letters)      OR EXISTS(SELECT 1 FROM inbound_files)      OR EXISTS(SELECT 1 FROM sends WHERE request IS NOT NULL)      OR EXISTS(SELECT 1 FROM sessions WHERE proxy IS NOT NULL         OR webhook_hmac_key IS NOT NULL OR webhook_hmac_previous IS NOT NULL)";
 
 pub type DataKey = Zeroizing<[u8; KEY_LEN]>;
 

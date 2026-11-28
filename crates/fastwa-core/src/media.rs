@@ -365,14 +365,17 @@ pub async fn resolve_media(
             timestamp_secs,
             text,
             media: Some(media),
-        } => ProtocolEvent::Message {
-            id,
-            chat,
-            from_me,
-            timestamp_secs,
-            text,
-            media: Some(intake.receive(session, media, downloader).await),
-        },
+        } => {
+            let media = intake.receive(session, &chat, media, downloader).await;
+            ProtocolEvent::Message {
+                id,
+                chat,
+                from_me,
+                timestamp_secs,
+                text,
+                media: Some(media),
+            }
+        }
         other => other,
     }
 }

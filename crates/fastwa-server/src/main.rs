@@ -9,10 +9,9 @@ use fastwa_core::capacity::Capacity;
 use fastwa_core::sessions::SystemJitter;
 use fastwa_server::clock::SystemClock;
 use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_from_hex};
-use fastwa_server::files::{self, Files};
+use fastwa_server::files::{self, Files, open_spool};
 use fastwa_server::resources::{LinuxStats, refresh_or_keep};
 use fastwa_server::serve::{serve, terminate_signal};
-use fastwa_server::spool::FileSpool;
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_server::{AppState, hardening, logging, metrics, router, sandbox, sending, sessions};
 use fastwa_store::Store;
@@ -106,12 +105,10 @@ async fn run(config: Config) -> Result<(), StartError> {
     let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(
         config.data_dir.clone(),
     ))));
-    let spool = Arc::new(FileSpool::open(
-        &config.data_dir.join("spool"),
-        config.spool_quota_bytes,
-    ));
+    let spool = Arc::new(open_spool(&store, &config, &*clock));
     let files = Arc::new(Files::new(
         spool.clone(),
+        store.clone(),
         clock.clone(),
         config.files_lifetime,
         config.base_url.clone(),

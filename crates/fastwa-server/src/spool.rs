@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use aes_gcm::aead::{Aead, Nonce};
 use aes_gcm::{Aes256Gcm, KeyInit};
 use fastwa_core::port::{Spool, SpoolError, SpoolId};
+use zeroize::Zeroizing;
 
 pub const CHUNK_BYTES: usize = 64 * 1024;
 const TAG_BYTES: usize = 16;
@@ -30,6 +31,7 @@ fn total_chunks(plain: u64) -> u64 {
 }
 
 struct Job {
+    key: Zeroizing<[u8; KEY_BYTES]>,
     cipher: Aes256Gcm,
     file: File,
     path: PathBuf,
@@ -75,9 +77,17 @@ pub struct FileSpool {
 impl FileSpool {
     #[must_use]
     pub fn open(dir: &Path, quota: u64) -> Self {
+        Self::open_keeping(dir, quota, &[])
+    }
+
+    #[must_use]
+    pub fn open_keeping(dir: &Path, quota: u64, keep: &[u64]) -> Self {
+        let kept: HashSet<String> = keep.iter().map(|id| format!("{id}.spool")).collect();
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
-                let _ = fs::remove_file(entry.path());
+                if !kept.contains(entry.file_name().to_string_lossy().as_ref()) {
+                    let _ = fs::remove_file(entry.path());
+                }
             }
         }
         Self {
@@ -86,9 +96,51 @@ impl FileSpool {
             inner: Mutex::new(Inner {
                 jobs: HashMap::new(),
                 used: 0,
-                next_id: 1,
+                next_id: keep.iter().max().map_or(1, |id| id + 1),
             }),
         }
+    }
+
+    pub fn export_key(&self, id: SpoolId) -> Result<Zeroizing<[u8; KEY_BYTES]>, SpoolError> {
+        self.locked()
+            .jobs
+            .get(&id.0)
+            .map(|job| job.key.clone())
+            .ok_or(SpoolError::NotFound)
+    }
+
+    pub fn adopt(&self, id: SpoolId, key: &[u8], plain: u64) -> Result<(), SpoolError> {
+        let mut inner = self.locked();
+        if inner.jobs.contains_key(&id.0) {
+            return Ok(());
+        }
+        let mut key_bytes = Zeroizing::new([0_u8; KEY_BYTES]);
+        if key.len() != KEY_BYTES {
+            return Err(failed("the spool key has the wrong length"));
+        }
+        key_bytes.copy_from_slice(key);
+        let stored = plain + total_chunks(plain) * TAG_BYTES as u64;
+        let path = self.dir.join(format!("{}.spool", id.0));
+        let file = File::open(&path).map_err(|_| SpoolError::NotFound)?;
+        if file.metadata().map_err(failed)?.len() != stored {
+            return Err(SpoolError::NotFound);
+        }
+        inner.used += stored;
+        inner.jobs.insert(
+            id.0,
+            Job {
+                cipher: Aes256Gcm::new_from_slice(key_bytes.as_slice()).map_err(failed)?,
+                key: key_bytes,
+                file,
+                path,
+                pending: Vec::new(),
+                chunks: u32::try_from(total_chunks(plain)).unwrap_or(u32::MAX),
+                stored,
+                plain,
+                finished: true,
+            },
+        );
+        Ok(())
     }
 
     fn locked(&self) -> MutexGuard<'_, Inner> {
@@ -108,9 +160,9 @@ impl FileSpool {
 
 impl Spool for FileSpool {
     fn create(&self) -> Result<SpoolId, SpoolError> {
-        let mut key = [0_u8; KEY_BYTES];
-        getrandom::fill(&mut key).map_err(failed)?;
-        let cipher = Aes256Gcm::new_from_slice(&key).map_err(failed)?;
+        let mut key = Zeroizing::new([0_u8; KEY_BYTES]);
+        getrandom::fill(key.as_mut_slice()).map_err(failed)?;
+        let cipher = Aes256Gcm::new_from_slice(key.as_slice()).map_err(failed)?;
         fs::create_dir_all(&self.dir).map_err(failed)?;
         let mut inner = self.locked();
         let id = inner.next_id;
@@ -125,6 +177,7 @@ impl Spool for FileSpool {
         inner.jobs.insert(
             id,
             Job {
+                key,
                 cipher,
                 file,
                 path,
@@ -210,6 +263,8 @@ impl Spool for FileSpool {
         if let Some(job) = inner.jobs.remove(&id.0) {
             inner.used -= job.stored;
             let _ = fs::remove_file(&job.path);
+        } else {
+            let _ = fs::remove_file(self.dir.join(format!("{}.spool", id.0)));
         }
     }
 }

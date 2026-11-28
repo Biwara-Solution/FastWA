@@ -16,7 +16,7 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 | `FASTWA_MAX_BODY_BYTES` | `1048576` | Largest JSON request body. A bigger body gets `413`. |
 | `FASTWA_MAX_MEDIA_BYTES` | `26214400` | Largest media file, 25 MiB. A media send declaring more, or streaming more than it declared, gets `413`. |
 | `FASTWA_SPOOL_QUOTA_BYTES` | `2147483648` | Disk the encrypted media spool may use, 2 GiB. A send that would pass it gets `503`. |
-| `WHATSAPP_FILES_LIFETIME` | `600` | Seconds a received file stays available at `GET /api/files/{token}` before it is deleted. |
+| `WHATSAPP_FILES_LIFETIME` | `600` | Seconds a received file stays available at `GET /api/files/{token}` after the 24-hour webhook retry window ends, counted from when the file arrived, before it is deleted. See [api/media.md](api/media.md#get-apifilestoken). |
 | `WAHA_BASE_URL` | `http://localhost:3000` | Prefix of the `media.url` in a `message` webhook. Trailing slashes are dropped. |
 | `FASTWA_FFMPEG_PATH` | `/usr/local/bin/ffmpeg` | The ffmpeg binary that converts videos. The image ships an LGPL build there. |
 | `FASTWA_SCRATCH_DIR` | `/scratch` | Where a conversion writes its plaintext input and output. It must be a tmpfs, for example `--tmpfs /scratch:size=128m,uid=10001,mode=0700`; on any other filesystem a conversion is refused. |

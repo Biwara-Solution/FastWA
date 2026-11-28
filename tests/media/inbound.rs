@@ -7,8 +7,10 @@ use axum::http::{Method, StatusCode};
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::media::MediaKind;
 use fastwa_core::port::{MediaRef, Outbox, ProtocolEvent, Redacted, Spool};
+use fastwa_core::webhooks::RETRY_WINDOW;
 use fastwa_server::spool::FileSpool;
-use fastwa_tests::rig::{ADMIN_KEY, Reply, Rig, rig_with, working_rig};
+use fastwa_server::{AppState, router};
+use fastwa_tests::rig::{ADMIN_KEY, Reply, Rig, config, rig_with, working_rig};
 use fastwa_whatsapp::download_to_spool;
 use serde_json::Value;
 use whatsapp_rust::TokioRuntime;
@@ -161,7 +163,7 @@ async fn the_file_is_gone_after_its_ttl() {
     let path = path_of(payload["media"]["url"].as_str().unwrap());
     assert_eq!(rig.state.spool.files(), 1);
 
-    rig.clock.advance(Duration::from_secs(599));
+    rig.clock.advance(RETRY_WINDOW + Duration::from_secs(599));
     assert_eq!(fetch(&rig, &path).await.status, StatusCode::OK);
     rig.clock.advance(Duration::from_secs(2));
 
@@ -176,9 +178,9 @@ async fn the_sweep_deletes_expired_files_nobody_asked_for() {
     rig.protocol.serve_media("/v/t/one", PICTURE);
     payload_of_received(&rig, message(image_ref("/v/t/one"), "3EB0000000000006")).await;
 
-    rig.clock.advance(Duration::from_secs(601));
+    rig.clock.advance(RETRY_WINDOW + Duration::from_secs(601));
 
-    assert_eq!(rig.state.files.sweep(), 1);
+    assert_eq!(rig.state.files.sweep().await, 1);
     assert_eq!(rig.state.spool.files(), 0);
 }
 
@@ -199,7 +201,7 @@ async fn the_lifetime_and_the_base_url_come_from_config() {
     let url = payload["media"]["url"].as_str().unwrap();
     assert!(url.starts_with("http://worker-7:3000/api/files/"), "{url}");
 
-    rig.clock.advance(Duration::from_secs(31));
+    rig.clock.advance(RETRY_WINDOW + Duration::from_secs(31));
 
     assert_eq!(
         fetch(&rig, &path_of(url)).await.status,
@@ -231,6 +233,63 @@ async fn unknown_and_malformed_tokens_are_404_and_a_key_is_required() {
         )
         .await;
     assert_eq!(without_key.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_file_outlives_a_restart_and_the_lifetime_while_the_webhook_retries() {
+    let rig = working_rig().await;
+    rig.protocol.serve_media("/v/t/one", PICTURE);
+    let payload =
+        payload_of_received(&rig, message(image_ref("/v/t/one"), "3EB0000000000008")).await;
+    let path = path_of(payload["media"]["url"].as_str().unwrap());
+    let token = path.rsplit('/').next().unwrap().to_owned();
+
+    rig.clock.advance(Duration::from_secs(3600));
+    assert_eq!(fetch(&rig, &path).await.status, StatusCode::OK);
+
+    let data_dir = rig.dir.path().to_string_lossy().into_owned();
+    let restarted = AppState::new(
+        config(&[("FASTWA_DATA_DIR", data_dir.as_str())]),
+        rig.store.clone(),
+        rig.protocol.clone(),
+        rig.clock.clone(),
+    )
+    .await
+    .unwrap();
+    let after_restart = fetch_from(router(restarted.clone()), &path).await;
+    assert_eq!(after_restart.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(after_restart.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(bytes.as_ref(), PICTURE);
+
+    for entry in std::fs::read_dir(rig.dir.path()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let on_disk = std::fs::read(path).unwrap();
+            assert!(!on_disk.windows(token.len()).any(|w| w == token.as_bytes()));
+        }
+    }
+
+    rig.clock.advance(RETRY_WINDOW + Duration::from_secs(700));
+    let expired = fetch_from(router(restarted.clone()), &path).await;
+    assert_eq!(expired.status(), StatusCode::NOT_FOUND);
+    assert_eq!(restarted.files.kept(), 0);
+    assert_eq!(
+        std::fs::read_dir(rig.dir.path().join("spool"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+async fn fetch_from(router: axum::Router, path: &str) -> axum::http::Response<axum::body::Body> {
+    let request = axum::http::Request::builder()
+        .uri(path)
+        .header("X-Api-Key", ADMIN_KEY)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    tower::ServiceExt::oneshot(router, request).await.unwrap()
 }
 
 struct Canned(Vec<u8>);
