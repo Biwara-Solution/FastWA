@@ -86,16 +86,18 @@
   `get_max_prekey_id`, `delete_expired_tc_tokens` and the sent-message sweep decrypt all of them. They
   run on prekey upload and on maintenance timers only. Add a keys-only listing if the soak test shows
   them on a hot path.
-- `fastwa-whatsapp` backend: pending-inbound rows live under the `pending_inbound` kind. The library
-  sweeps expired ones through `delete_expired_pending_inbound`, which this backend leaves at the default
-  `Ok(0)`, so a row whose message is never redelivered stays. Group metadata is not persisted either;
-  the library falls back to its own cache and a fetch.
+- `fastwa-whatsapp` backend: pending-inbound and sent-message rows start with an 8-byte big-endian
+  timestamp in seconds, which `delete_expired_pending_inbound` and `delete_expired_sent_messages` read.
+  A pending-inbound row written by an earlier build has no stamp, so its first 8 bytes are read as one.
+  Such a row exists only between decrypt and commit and WhatsApp redelivers it, but after a crash
+  mid-batch on the old build, delete the `pending_inbound` rows of that session before upgrading. The
+  sent-message cap of 4,096 rows counts in memory; the first `store_sent_message` after a start reads
+  every sent-message row of the session once, and a sweep or a take adjusts the count. Group metadata
+  is not persisted either; the library falls back to its own cache and a fetch.
 - `fastwa-store` outbox: the sender calls `Outbox::compact` once a minute. The 1 GB cap counts each
   row's sealed body plus 256 bytes. Rows still waiting for delivery are never
   compacted, so a Wavely outage longer than the cap fills the disk, and the disk high-water marks of
   task 1.22 are the only limit.
-- `fastwa-whatsapp` backend: `store_sent_message` has no row cap. The library's in-memory backend caps
-  at 4,096 rows; here the sweep by `delete_expired_sent_messages` is the only bound.
 - Memory budget: the 64 MB LRU covers rows read through `SessionBackend` only. The library's own
   per-client caches (signal write-behind, device lists, group metadata) sit outside it until the soak
   test says whether to move them in.

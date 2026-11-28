@@ -6,6 +6,7 @@ use fastwa_core::domain::SessionName;
 use fastwa_core::port::{SignalState, StateOp, StoreError};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use tokio::sync::Mutex;
 use whatsapp_rust::bytes::Bytes;
 use whatsapp_rust::store::error::{Result, StoreError as LibraryError};
 use whatsapp_rust::store::{
@@ -39,6 +40,8 @@ pub(crate) const PENDING_INBOUND: &str = "pending_inbound";
 const SELF_KEY: &str = "self";
 const LATEST_KEY: &str = "latest";
 const SECRET_LEN: usize = 32;
+const STAMP_LEN: usize = 8;
+const MAX_SENT_MESSAGES: usize = 4096;
 const SEPARATOR: char = '\u{1f}';
 
 fn database(error: StoreError) -> LibraryError {
@@ -99,6 +102,23 @@ fn id_of(key: &str) -> Result<u32> {
     key.parse().map_err(|_| malformed("key id"))
 }
 
+fn stamped(payload: &[u8]) -> Vec<u8> {
+    let mut row = whatsapp_rust::wacore::time::now_secs()
+        .to_be_bytes()
+        .to_vec();
+    row.extend(payload);
+    row
+}
+
+fn stamp_of(row: &[u8]) -> Option<i64> {
+    row.first_chunk::<STAMP_LEN>()
+        .map(|stamp| i64::from_be_bytes(*stamp))
+}
+
+fn payload_of(row: &[u8]) -> Option<Vec<u8>> {
+    row.get(STAMP_LEN..).map(<[u8]>::to_vec)
+}
+
 fn secret_row(secret: &[u8; SECRET_LEN], expires_at: i64, message_ts: i64) -> Vec<u8> {
     let mut row = secret.to_vec();
     row.extend(expires_at.to_be_bytes());
@@ -124,12 +144,17 @@ fn split_secret_row(row: &[u8]) -> Result<(&[u8], i64, i64)> {
 pub struct SessionBackend {
     state: Arc<dyn SignalState>,
     session: SessionName,
+    sent_rows: Mutex<Option<usize>>,
 }
 
 impl SessionBackend {
     #[must_use]
     pub fn new(state: Arc<dyn SignalState>, session: SessionName) -> Self {
-        Self { state, session }
+        Self {
+            state,
+            session,
+            sent_rows: Mutex::new(None),
+        }
     }
 
     async fn get(&self, kind: &'static str, key: &str) -> Result<Option<Vec<u8>>> {
@@ -183,6 +208,19 @@ impl SessionBackend {
 
     async fn delete_one(&self, kind: &'static str, key: impl Into<String> + Send) -> Result<()> {
         self.apply(vec![delete(kind, key)]).await
+    }
+
+    async fn delete_stamped_before(&self, kind: &'static str, cutoff: i64) -> Result<u32> {
+        let expired: Vec<StateOp> = self
+            .list(kind, "")
+            .await?
+            .into_iter()
+            .filter(|(_, row)| stamp_of(row).is_none_or(|stamp| stamp < cutoff))
+            .map(|(key, _)| delete(kind, key))
+            .collect();
+        let count = u32::try_from(expired.len()).unwrap_or(u32::MAX);
+        self.apply(expired).await?;
+        Ok(count)
     }
 }
 
@@ -548,12 +586,34 @@ impl ProtocolStore for SessionBackend {
         message_id: &str,
         payload: &[u8],
     ) -> Result<()> {
-        let mut row = whatsapp_rust::wacore::time::now_secs()
-            .to_be_bytes()
-            .to_vec();
-        row.extend(payload);
-        self.put_one(SENT_MESSAGE, pair(chat_jid, message_id), &row)
-            .await
+        let mut held = self.sent_rows.lock().await;
+        let mut ops = Vec::new();
+        let mut count = *held;
+        if count.is_none_or(|rows| rows >= MAX_SENT_MESSAGES) {
+            let mut rows = self.list(SENT_MESSAGE, "").await?;
+            let excess = if rows.len() >= MAX_SENT_MESSAGES {
+                rows.len() - MAX_SENT_MESSAGES * 3 / 4
+            } else {
+                0
+            };
+            rows.sort_by_key(|(_, row)| stamp_of(row));
+            ops.extend(
+                rows.iter()
+                    .take(excess)
+                    .map(|(key, _)| delete(SENT_MESSAGE, key.clone())),
+            );
+            count = Some(rows.len() - excess);
+        }
+        ops.push(put(
+            SENT_MESSAGE,
+            pair(chat_jid, message_id),
+            stamped(payload),
+        ));
+        let outcome = self.apply(ops).await;
+        *held = outcome
+            .is_ok()
+            .then(|| count.unwrap_or_default().saturating_add(1));
+        outcome
     }
 
     async fn take_sent_message(&self, chat_jid: &str, message_id: &str) -> Result<Option<Vec<u8>>> {
@@ -562,23 +622,17 @@ impl ProtocolStore for SessionBackend {
             return Ok(None);
         };
         self.delete_one(SENT_MESSAGE, key).await?;
-        Ok(row.get(8..).map(<[u8]>::to_vec))
+        if let Some(rows) = self.sent_rows.lock().await.as_mut() {
+            *rows = rows.saturating_sub(1);
+        }
+        Ok(payload_of(&row))
     }
 
     async fn delete_expired_sent_messages(&self, cutoff_timestamp: i64) -> Result<u32> {
-        let expired: Vec<StateOp> = self
-            .list(SENT_MESSAGE, "")
-            .await?
-            .into_iter()
-            .filter(|(_, row)| {
-                row.first_chunk::<8>()
-                    .is_none_or(|stamp| i64::from_be_bytes(*stamp) < cutoff_timestamp)
-            })
-            .map(|(key, _)| delete(SENT_MESSAGE, key))
-            .collect();
-        let count = u32::try_from(expired.len()).unwrap_or(u32::MAX);
-        self.apply(expired).await?;
-        Ok(count)
+        let mut held = self.sent_rows.lock().await;
+        *held = None;
+        self.delete_stamped_before(SENT_MESSAGE, cutoff_timestamp)
+            .await
     }
 
     async fn store_pending_inbound(
@@ -588,8 +642,12 @@ impl ProtocolStore for SessionBackend {
         id: &str,
         message: &[u8],
     ) -> Result<()> {
-        self.put_one(PENDING_INBOUND, pending_key(chat, sender, id), message)
-            .await
+        self.put_one(
+            PENDING_INBOUND,
+            pending_key(chat, sender, id),
+            &stamped(message),
+        )
+        .await
     }
 
     async fn get_pending_inbound(
@@ -598,8 +656,10 @@ impl ProtocolStore for SessionBackend {
         sender: &str,
         id: &str,
     ) -> Result<Option<Vec<u8>>> {
-        self.get(PENDING_INBOUND, &pending_key(chat, sender, id))
-            .await
+        Ok(self
+            .get(PENDING_INBOUND, &pending_key(chat, sender, id))
+            .await?
+            .and_then(|row| payload_of(&row)))
     }
 
     async fn delete_pending_inbound(&self, chat: &str, sender: &str, id: &str) -> Result<()> {
@@ -614,12 +674,17 @@ impl ProtocolStore for SessionBackend {
                     put(
                         PENDING_INBOUND,
                         pending_key(row.chat, row.sender, row.id),
-                        row.message,
+                        stamped(row.message),
                     )
                 })
                 .collect(),
         )
         .await
+    }
+
+    async fn delete_expired_pending_inbound(&self, cutoff_timestamp: i64) -> Result<u32> {
+        self.delete_stamped_before(PENDING_INBOUND, cutoff_timestamp)
+            .await
     }
 
     async fn delete_pending_inbound_batch(&self, keys: &[PendingInboundKey<'_>]) -> Result<()> {

@@ -7,8 +7,8 @@ use fastwa_store::{MasterKey, Store};
 use fastwa_whatsapp::SessionBackend;
 use rusqlite::Connection;
 use whatsapp_rust::store::{
-    AppSyncStore, DeviceStore, LidPnMappingEntry, MsgSecretEntry, MsgSecretStore, ProtocolStore,
-    SignalStore,
+    AppSyncStore, DeviceStore, LidPnMappingEntry, MsgSecretEntry, MsgSecretStore,
+    PendingInboundRow, ProtocolStore, SignalStore,
 };
 use whatsapp_rust::wacore::appstate::processor::AppStateMutationMAC;
 
@@ -297,5 +297,107 @@ async fn the_library_backend_keeps_its_state_across_a_restart() {
     assert_eq!(
         backend.take_sent_message(&chat, "3EB1").await.unwrap(),
         None
+    );
+}
+
+const SENT_CAP: usize = 4096;
+const SEPARATOR: char = '\u{1f}';
+
+fn sent_row(stamp: i64) -> Vec<u8> {
+    let mut row = stamp.to_be_bytes().to_vec();
+    row.extend(b"payload");
+    row
+}
+
+#[tokio::test]
+async fn expired_pending_inbound_rows_are_swept_and_fresh_ones_stay_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = SessionBackend::new(
+        Arc::new(open(&dir.path().join("fastwa.db"), BUDGET).await),
+        name("alpha"),
+    );
+    backend
+        .store_pending_inbound("c@s", "s@s", "single", b"decrypted one")
+        .await
+        .unwrap();
+    backend
+        .store_pending_inbound_batch(&[PendingInboundRow {
+            chat: "c@s",
+            sender: "s@s",
+            id: "batched",
+            message: b"decrypted two",
+        }])
+        .await
+        .unwrap();
+
+    assert_eq!(backend.delete_expired_pending_inbound(1).await.unwrap(), 0);
+    assert_eq!(
+        backend
+            .get_pending_inbound("c@s", "s@s", "single")
+            .await
+            .unwrap(),
+        Some(b"decrypted one".to_vec())
+    );
+    assert_eq!(
+        backend
+            .get_pending_inbound("c@s", "s@s", "batched")
+            .await
+            .unwrap(),
+        Some(b"decrypted two".to_vec())
+    );
+
+    let swept = backend
+        .delete_expired_pending_inbound(i64::MAX)
+        .await
+        .unwrap();
+    assert_eq!(swept, 2);
+    assert_eq!(
+        backend
+            .get_pending_inbound("c@s", "s@s", "single")
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn sent_messages_are_capped_per_session_and_the_oldest_go_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(open(&dir.path().join("fastwa.db"), BUDGET).await);
+    let backend = SessionBackend::new(store.clone(), name("alpha"));
+    let seeded: Vec<StateOp> = (1..=SENT_CAP)
+        .map(|n| StateOp::Put {
+            kind: "sent_message",
+            key: format!("chat{SEPARATOR}m{n}"),
+            value: sent_row(i64::try_from(n).unwrap()),
+        })
+        .collect();
+    store.apply(&name("alpha"), seeded).await.unwrap();
+
+    backend
+        .store_sent_message("chat", "fresh", b"payload")
+        .await
+        .unwrap();
+
+    let held = store
+        .list(&name("alpha"), "sent_message", "")
+        .await
+        .unwrap();
+    assert_eq!(held.len(), SENT_CAP * 3 / 4 + 1);
+    assert_eq!(backend.take_sent_message("chat", "m1").await.unwrap(), None);
+    assert!(
+        backend
+            .take_sent_message("chat", "fresh")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let newest = format!("m{SENT_CAP}");
+    assert!(
+        backend
+            .take_sent_message("chat", &newest)
+            .await
+            .unwrap()
+            .is_some()
     );
 }
