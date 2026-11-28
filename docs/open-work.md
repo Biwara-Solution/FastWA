@@ -294,3 +294,8 @@
   a key page can reach swap. Turn swap off when the nodes get the memory, then set `core_pattern` to a plain
   file name through Swarm-Infrastructure's Ansible, not by hand. The stack has no process limit, see
   [security.md](security.md#container-flags).
+- Phase 5, 2026-11-28: the owner skipped the 14-day Gate 4, because production WhatsApp held only
+  dummy data. The canary ran for one day with no ban, loss or duplicate, so the per-session memory of the
+  whatsapp-rust caches is still unmeasured. Read it from `/metrics` on `wavely_fastwa1` and
+  `wavely_fastwa2` once they carry real numbers, and size the 384M limit from that. WAHA is retired in
+  Wavely; `alerts-waha` stays on WAHA.
