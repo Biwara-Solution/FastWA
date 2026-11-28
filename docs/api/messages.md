@@ -2,7 +2,7 @@
 
 Edit or delete a message you sent, and list the ids of recent messages in a chat. The shapes follow WAHA's routes, as far as Wavely uses them. Every route needs `X-Api-Key`; see [keys.md](keys.md) for the errors every route can return.
 
-Edit and delete need a session in status `WORKING`: a session that does not exist or is `STOPPED` answers `404`, and any other status answers `422`.
+Edit and delete need a session in status `WORKING`: a session that does not exist or is `STOPPED` answers `404` at once. A `STARTING` session is waited for up to 10 seconds, as WAHA does, and answers `422` if it does not reach `WORKING`. Any other status answers `422` at once.
 
 `{chat}` is a chat id such as `628000000000@c.us`; the `@` may be sent as `%40`. `{id}` is a message id in WAHA's serialized form `true_<chat>_<id>` or the bare id after the last `_`.
 
@@ -21,7 +21,7 @@ Response `200`: `{}`.
 | Status | When |
 | --- | --- |
 | `404` | The session does not exist or is `STOPPED`. |
-| `422` | `text` is missing or empty, the chat or message id is not valid, or the session is not `WORKING`. |
+| `422` | `text` is missing or empty, the chat or message id is not valid, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the edit, or the connection failed. A refusal puts `server returned error <code>` in `message`. |
 
 ## DELETE /api/{session}/chats/{chat}/messages/{id}
@@ -35,7 +35,7 @@ Response `200`, empty body.
 | Status | When |
 | --- | --- |
 | `404` | The session does not exist or is `STOPPED`. |
-| `422` | The chat or message id is not valid, or the session is not `WORKING`. |
+| `422` | The chat or message id is not valid, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the delete, or the connection failed. |
 
 ## GET /api/{session}/chats/{chat}/messages

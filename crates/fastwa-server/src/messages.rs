@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::sending::working_session;
+use crate::sending::working_session_within_wait;
 use crate::state::AppState;
 
 const DEFAULT_RECENT_LIMIT: usize = 10;
@@ -55,7 +55,7 @@ async fn edit(
         return Err(ApiError::Invalid("text is required".into()));
     }
     let (chat, id) = (chat_of(&chat)?, message_of(&id)?);
-    let session = working_session(&state, &session).await?;
+    let session = working_session_within_wait(&state, &session).await?;
     state
         .protocol
         .edit(&session, &chat, &bare_id(&id), &request.text)
@@ -68,7 +68,7 @@ async fn remove(
     Path((session, chat, id)): Path<(String, String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let (chat, id) = (chat_of(&chat)?, message_of(&id)?);
-    let session = working_session(&state, &session).await?;
+    let session = working_session_within_wait(&state, &session).await?;
     state
         .protocol
         .delete(&session, &chat, &bare_id(&id))

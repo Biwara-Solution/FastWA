@@ -6,6 +6,8 @@ Media sends have their own page, [media.md](media.md).
 
 Every route here needs a session in status `WORKING`. A session that does not exist or is `STOPPED` answers `404`. A session in any other status answers `422`.
 
+`sendSeen`, `startTyping` and `stopTyping` wait up to 10 seconds for a `STARTING` session to reach `WORKING`, as WAHA does, and answer `422` only if it does not. A session that is `FAILED` or `SCAN_QR_CODE` answers `422` at once, and one that is `STOPPED` answers `404` at once. `sendText` and the media sends never wait: a session that is not `WORKING` answers at once, so a caller can queue the send and retry.
+
 ## Message ids
 
 A message id in a response is WAHA's serialized form: `true_<chat>_<id>`, for example `true_628000000000@c.us_3EB0A1B2C3D4E5F60718`. `sendSeen` accepts this form or the bare id after the last `_`.
@@ -68,7 +70,7 @@ Response `201`: `{}`. Without `messageIds` the messages the session received in 
 | Status | When |
 | --- | --- |
 | `404` | The session does not exist or is `STOPPED`. |
-| `422` | `session` or `chatId` is missing or not valid, a message id is not valid, or the session is not `WORKING`. |
+| `422` | `session` or `chatId` is missing or not valid, a message id is not valid, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
 ## POST /api/startTyping and POST /api/stopTyping
@@ -86,7 +88,7 @@ Response `201`: `{}`.
 | Status | When |
 | --- | --- |
 | `404` | The session does not exist or is `STOPPED`. |
-| `422` | `session` or `chatId` is missing or not valid, or the session is not `WORKING`. |
+| `422` | `session` or `chatId` is missing or not valid, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
 ## GET /api/v2/sends/{key}

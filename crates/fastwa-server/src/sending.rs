@@ -16,6 +16,7 @@ use crate::json::ApiJson;
 use crate::state::AppState;
 
 const IDEMPOTENCY_KEY_MAX: usize = 256;
+const WORKING_WAIT: Duration = Duration::from_secs(10);
 const SWEEP_INTERVAL: Duration = Duration::from_hours(1);
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
@@ -63,6 +64,19 @@ pub async fn working_session(state: &AppState, raw: &str) -> Result<SessionName,
         SessionStatus::Stopped => Err(ApiError::NotFound),
         _ => Err(ApiError::Invalid("the session is not WORKING".into())),
     }
+}
+
+pub async fn working_session_within_wait(
+    state: &AppState,
+    raw: &str,
+) -> Result<SessionName, ApiError> {
+    if let Ok(name) = SessionName::try_from(raw) {
+        state
+            .sessions
+            .wait_while_starting(&name, WORKING_WAIT)
+            .await;
+    }
+    working_session(state, raw).await
 }
 
 pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
@@ -117,7 +131,7 @@ async fn send_text(
 }
 
 async fn send_seen(State(state): State<AppState>, ApiJson(request): ApiJson<SeenIn>) -> Reply {
-    let session = working_session(&state, &request.session).await?;
+    let session = working_session_within_wait(&state, &request.session).await?;
     state
         .messages
         .mark_seen(&session, &request.chat_id, &request.message_ids)
@@ -126,7 +140,7 @@ async fn send_seen(State(state): State<AppState>, ApiJson(request): ApiJson<Seen
 }
 
 async fn typing(state: &AppState, request: ChatIn, typing: bool) -> Reply {
-    let session = working_session(state, &request.session).await?;
+    let session = working_session_within_wait(state, &request.session).await?;
     state
         .protocol
         .set_typing(&session, &request.chat_id, typing)

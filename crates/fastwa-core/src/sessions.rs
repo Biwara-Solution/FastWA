@@ -3,7 +3,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
 use crate::domain::{SessionName, SessionStatus as S};
 use crate::events::{outbox_events, status_event};
@@ -118,6 +118,7 @@ pub struct Sessions {
     qr_slots: QrSlots,
     presence: PresenceBook,
     states: Mutex<HashMap<SessionName, SessionState>>,
+    changed: Notify,
 }
 
 impl Sessions {
@@ -141,6 +142,7 @@ impl Sessions {
             qr_slots: QrSlots::default(),
             presence: PresenceBook::default(),
             states: Mutex::new(HashMap::new()),
+            changed: Notify::new(),
         }
     }
 
@@ -179,6 +181,22 @@ impl Sessions {
             .remove(name);
         self.qr_slots.clear(name);
         self.presence.forget(name);
+    }
+
+    pub async fn wait_while_starting(&self, name: &SessionName, timeout: Duration) -> S {
+        let mut deadline = self.clock.sleep(timeout);
+        loop {
+            let mut changed = std::pin::pin!(self.changed.notified());
+            changed.as_mut().enable();
+            let status = self.state(name).status;
+            if status != S::Starting {
+                return status;
+            }
+            tokio::select! {
+                () = &mut changed => {}
+                () = &mut deadline => return self.state(name).status,
+            }
+        }
     }
 
     pub fn adopt(&self, name: &SessionName, state: SessionState) {
@@ -289,6 +307,7 @@ impl Sessions {
             *current = next;
             updated
         };
+        self.changed.notify_waiters();
         if updated != S::ScanQrCode {
             self.qr_slots.clear(name);
         }

@@ -142,8 +142,10 @@
   whether the flag is ever turned on; if it is, run recovery again after unseal.
 - `fastwa-core::messages`: a send that WhatsApp refused with `NotConnected` is stored `failed` with
   code `0`. A connection failure after the library accepted the message is stored `unknown`.
-- `fastwa-server` sending: `sendSeen`, `startTyping`, `stopTyping`, edit and delete answer `422` for a
-  session that is `STARTING`, `SCAN_QR_CODE` or `FAILED`, where WAHA waits up to a timeout for `WORKING`.
+- `fastwa-server` sending: `sendSeen`, `startTyping`, `stopTyping`, edit and delete wait 10 seconds for
+  a `STARTING` session, the value of WAHA's `WAIT_STATUS_TIMEOUT`, with no setting to change it. WAHA also
+  waits that long for `SCAN_QR_CODE` and `FAILED`; FastWA answers those at once, because a scan needs a
+  person and a failed session retries on its own backoff. `sendText` and the media sends do not wait.
 - `fastwa-store` migrations: `0005_sends.sql`, `0006_recent_messages.sql` and `0007_recent_chat_hash.sql` are numbered by their place in
   the `MIGRATIONS` array. Other tasks that add a migration must renumber on merge.
 - Message ids are generated in `fastwa-core::messages` in WhatsApp Web's shape, `3EB0` and 18 hex
