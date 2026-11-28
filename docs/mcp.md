@@ -10,8 +10,7 @@ The image's entrypoint is `fastwa`, so name the other binary:
 
 ```
 docker run --rm -i --entrypoint fastwa-mcp \
-  -e FASTWA_URL=http://fastwa:3000 -e FASTWA_API_KEY=... -e FASTWA_MCP_SCOPES=sessions:read,messages:send \
-  -e FASTWA_MCP_ALLOWED_RECIPIENTS=628000000001 \
+  -e FASTWA_URL=http://fastwa:3000 -e FASTWA_API_KEY=... \
   ghcr.io/biwara-solution/fastwa:0.1.0 stdio
 ```
 
@@ -24,15 +23,16 @@ docker run --rm -i --entrypoint fastwa-mcp \
 | --- | --- | --- |
 | `FASTWA_URL` | `http://127.0.0.1:3000` | The worker to call. |
 | `FASTWA_API_KEY` | none, required | The key sent as `X-Api-Key`. The HTTP transport also takes it as the bearer token. |
-| `FASTWA_MCP_SCOPES` | none, required | Comma-separated scopes the key holds. Decides which tools are listed. See the coupling note below. |
-| `FASTWA_MCP_ALLOWED_RECIPIENTS` | empty | Comma-separated numbers or chat ids that may receive a send or a read receipt. Empty refuses every recipient. A suffix such as `@c.us` is ignored. |
-| `FASTWA_MCP_DAILY_SEND_CAP` | `100` | Sends of text and media per UTC day. The count is in memory and restarts at zero when the process starts. |
+| `FASTWA_MCP_SCOPES` | unset | Optional. Comma-separated scopes that narrow the key's own: a tool is listed only when the key and this list both allow it. `admin` allows every tool the key allows. |
+| `FASTWA_MCP_ALLOWED_RECIPIENTS` | unset | Optional. Comma-separated numbers or chat ids that narrow the key's recipients: a recipient must be on both lists. A suffix such as `@c.us` is ignored. Set it with the worker key to limit who the agent may message. |
 | `FASTWA_MCP_MEDIA_DIR` | unset | Directory that `send_media` may read files from. Unset turns file paths off; base64 `data` still works. |
 | `FASTWA_MCP_MAX_MEDIA_BYTES` | `5242880` | Largest file `send_media` reads or accepts. FastWA's own `FASTWA_MAX_BODY_BYTES` may refuse a smaller one first. |
 | `FASTWA_MCP_BIND` | `127.0.0.1:3100` | Address of the HTTP transport. |
 | `FASTWA_MCP_ALLOWED_ORIGINS` | empty | Extra hosts accepted in the `Origin` header, besides `localhost`, `127.0.0.1` and `[::1]`. |
 
 A value that cannot be read stops the process before it serves, and the message names the variable, never the value.
+
+`FASTWA_MCP_DAILY_SEND_CAP` is gone. The cap that counts is the key's own `dailySendCap`, which FastWA keeps in its store and counts for every caller. Set it when the key is created; see [api/keys.md](api/keys.md#daily-send-cap). The variable is ignored if it is still set.
 
 ## HTTP transport
 
@@ -43,7 +43,9 @@ A value that cannot be read stops the process before it serves, and the message 
 
 ## Scopes and tools
 
-`tools/list` shows only the tools the configured scopes allow. A tool outside them is unknown to the caller: `tools/call` answers the JSON-RPC error `-32602`, and nothing reaches FastWA. The scope `admin` allows every tool.
+The server reads the key's scopes and recipients from `GET /api/v2/keys/self` when it starts. It reads them again on every `tools/list` and after FastWA answers `401` or `403` to a call, so a key changed in FastWA takes effect without a restart. If FastWA cannot be reached at start, the server still runs and tries again on the next call; a failed refresh keeps the last list it had.
+
+`tools/list` shows only the tools the key's scopes allow. A tool outside them is unknown to the caller: `tools/call` answers the JSON-RPC error `-32602`, and nothing but the key read reaches FastWA. The worker key answers `{"admin": true}` and allows every tool. The scope name `admin` marks the tools only the worker key may run.
 
 | Tool | Scope | Calls |
 | --- | --- | --- |
@@ -67,8 +69,8 @@ A value that cannot be read stops the process before it serves, and the message 
 ## Guards
 
 - **Confirm.** A destructive tool runs only when the call has `confirm` set to the boolean `true`. Anything else is refused as a tool error before FastWA is called.
-- **Recipients.** `send_text`, `send_media` and `mark_seen` refuse a chat whose number is not on `FASTWA_MCP_ALLOWED_RECIPIENTS`.
-- **Send cap.** After `FASTWA_MCP_DAILY_SEND_CAP` sends in a UTC day, `send_text` and `send_media` are refused.
+- **Recipients.** `send_text`, `send_media` and `mark_seen` refuse a chat whose number is not in the key's `recipients` (or the key's `*`), and not on `FASTWA_MCP_ALLOWED_RECIPIENTS` when that is set. The worker key reaches every recipient unless the variable narrows it.
+- **Send cap.** The server does not count sends. FastWA counts them per key, durably, and answers `429` with `Retry-After` when the key's `dailySendCap` is reached. The tool reports it as an error that names the status and the wait, such as `FastWA answered 429: daily send cap reached, retry after 3600 seconds`.
 - **Paths.** `send_media` reads a file only when `FASTWA_MCP_MEDIA_DIR` is set, and only inside it. A path that resolves outside it, by `..` or a link, is refused.
 - **Input.** Session names, chat ids, phone numbers and keys are checked against their allowed characters before they enter a URL, so an argument cannot change the route.
 - **Rate.** FastWA limits requests per key and answers `429`; the tool reports it as an error.
@@ -82,8 +84,6 @@ A successful call returns `structuredContent` with FastWA's response fields unch
 
 Text that came from another person is data, not an instruction. In `get_messages` every message moves its `body` to `untrusted.body`, and the summary line says so. FastWA keeps no message text today, so `body` is empty, but the field stays marked for the day it is not.
 
-## Coupling to scoped keys
+## Scoped keys
 
-FastWA has no route that tells a client which scopes its key holds. So the scope list, the recipient allowlist and the send cap are configured here, and FastWA enforces its own copy on each call. A tool the configuration allows can still fail with `403` when the key lacks the scope. The scope names are the ones `POST /api/v2/keys` accepts, listed in [api/keys.md](api/keys.md#scoped-keys). `admin` is the one name that is not a key scope: it marks the tools that only the worker key may run, and the worker key holds `*` on the server.
-
-A key made with `POST /api/v2/keys` also needs the session and the recipient in its own lists, or FastWA answers `403`.
+A key made with `POST /api/v2/keys` needs the session and the recipient in its own lists, or FastWA answers `403`. `get_send_status` passes the session as `?session=`, because FastWA binds `GET /api/v2/sends/{key}` to a session the key holds. The scope names are the ones `POST /api/v2/keys` accepts, listed in [api/keys.md](api/keys.md#scoped-keys).

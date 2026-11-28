@@ -258,12 +258,6 @@
   restarts at 0, so alert on `fastwa_webhook_dead_letters`, the rows still held. The clock-drift alert
   compares the worker with the Prometheus server, so it is only as right as that server's clock.
 
-- `fastwa-mcp` scopes: the server has no route that reports a key's scopes, so `FASTWA_MCP_SCOPES`,
-  `FASTWA_MCP_ALLOWED_RECIPIENTS` and `FASTWA_MCP_DAILY_SEND_CAP` are configured copies of what task 2.10
-  stores on the key. Read them from the key through a v2 route once one exists. The scope names now
-  follow 2.10; `admin` stays an MCP-only name for the tools only the worker key may run.
-- `fastwa-mcp` send cap: the count is in memory and resets when the process restarts, so a restart loop
-  lifts the cap. FastWA's own per-key cap from 2.10 is the durable one.
 - `fastwa-mcp` media: `send_media` calls the v1 `sendImage`, `sendVideo`, `sendVoice` and `sendFile`
   routes with base64 JSON, so it is bounded by `FASTWA_MAX_BODY_BYTES`. Move it to `POST /api/v2/send/media`, which now exists.
 - `fastwa-mcp` HTTP: the transport has no session id and no server-sent stream, and it answers one

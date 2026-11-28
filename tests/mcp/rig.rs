@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use fastwa_mcp::config::Config;
 use fastwa_mcp::rpc::Server;
@@ -27,6 +27,8 @@ pub struct Seen {
 struct Shared {
     seen: Mutex<Vec<Seen>>,
     answers: Mutex<VecDeque<(u16, Value)>>,
+    identity: Mutex<Value>,
+    identity_reads: Mutex<usize>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -40,6 +42,10 @@ async fn answer(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if uri.path() == "/api/v2/keys/self" {
+        *locked(&shared.identity_reads) += 1;
+        return axum::Json(locked(&shared.identity).clone()).into_response();
+    }
     locked(&shared.seen).push(Seen {
         method: method.to_string(),
         path: uri
@@ -60,11 +66,17 @@ async fn answer(
     let (status, body) = locked(&shared.answers)
         .pop_front()
         .unwrap_or((200, json!({})));
-    (
+    let mut response = (
         StatusCode::from_u16(status).unwrap_or(StatusCode::OK),
         axum::Json(body),
     )
-        .into_response()
+        .into_response();
+    if status == 429 {
+        response
+            .headers_mut()
+            .insert("retry-after", HeaderValue::from_static("120"));
+    }
+    response
 }
 
 pub struct FakeFastWa {
@@ -96,6 +108,15 @@ impl FakeFastWa {
         format!("http://{}", self.address)
     }
 
+    pub fn set_identity(&self, identity: Value) {
+        *locked(&self.shared.identity) = identity;
+    }
+
+    #[must_use]
+    pub fn identity_reads(&self) -> usize {
+        *locked(&self.shared.identity_reads)
+    }
+
     pub fn answer_next(&self, status: u16, body: Value) {
         locked(&self.shared.answers).push_back((status, body));
     }
@@ -117,16 +138,26 @@ pub struct Rig {
     pub server: Arc<Server>,
 }
 
-pub fn config(base_url: &str, scopes: &[&str], recipients: &[&str]) -> Config {
+pub fn key_identity(scopes: &[&str], recipients: &[&str]) -> Value {
+    if scopes == ["admin"] {
+        return json!({"admin": true});
+    }
+    json!({
+        "id": "0f3a9c51d27be648",
+        "scopes": scopes,
+        "sessions": ["alpha"],
+        "recipients": recipients,
+        "dailySendCap": null,
+        "sentToday": 0
+    })
+}
+
+pub fn config(base_url: &str) -> Config {
     Config {
         base_url: base_url.to_owned(),
         api_key: API_KEY.to_owned(),
-        scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
-        allowed_recipients: recipients
-            .iter()
-            .map(|recipient| (*recipient).to_owned())
-            .collect(),
-        daily_send_cap: 100,
+        scopes: None,
+        allowed_recipients: None,
         media_dir: None,
         max_media_bytes: 1024,
         bind: "127.0.0.1:0".to_owned(),
@@ -148,7 +179,8 @@ impl Rig {
         adjust: impl FnOnce(&mut Config),
     ) -> Self {
         let fake = FakeFastWa::start().await;
-        let mut config = config(&fake.url(), scopes, recipients);
+        fake.set_identity(key_identity(scopes, recipients));
+        let mut config = config(&fake.url());
         adjust(&mut config);
         let server = Arc::new(Server::new(config));
         Self { fake, server }

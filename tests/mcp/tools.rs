@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::rig::{API_KEY, Rig};
+use crate::rig::{API_KEY, Rig, key_identity};
 
 const ALLOWED: &str = "628000000001";
 
@@ -145,20 +145,127 @@ async fn an_empty_allowlist_refuses_every_recipient() {
 }
 
 #[tokio::test]
-async fn the_daily_send_cap_stops_the_next_send() {
-    let rig = Rig::with(&["messages:send"], &[ALLOWED], |config| {
-        config.daily_send_cap = 1;
+async fn the_servers_daily_cap_reaches_the_agent_with_its_wait() {
+    let rig = Rig::new(&["messages:send"], &[ALLOWED]).await;
+    rig.fake.answer_next(
+        429,
+        json!({"statusCode": 429, "message": "daily send cap reached", "error": "Too Many Requests"}),
+    );
+    let reply = rig
+        .call(
+            "send_text",
+            json!({"session": "alpha", "chatId": "628000000001@c.us", "text": "hello"}),
+        )
+        .await;
+    assert_eq!(reply["result"]["isError"], true);
+    assert_eq!(
+        reply["result"]["content"][0]["text"],
+        "FastWA answered 429: daily send cap reached, retry after 120 seconds"
+    );
+    assert_eq!(rig.fake.seen().len(), 1);
+}
+
+#[tokio::test]
+async fn the_scopes_and_recipients_come_from_the_key() {
+    let rig = Rig::new(&["sessions:read", "messages:send"], &["*"]).await;
+    assert_eq!(
+        rig.tool_names().await,
+        [
+            "list_sessions",
+            "get_session",
+            "send_text",
+            "send_media",
+            "mark_seen",
+            "get_send_status"
+        ]
+    );
+    let sent = rig
+        .call(
+            "send_text",
+            json!({"session": "alpha", "chatId": "628000000002@c.us", "text": "hello"}),
+        )
+        .await;
+    assert_eq!(sent["result"]["isError"], false);
+}
+
+#[tokio::test]
+async fn a_tool_list_refresh_follows_a_changed_key() {
+    let rig = Rig::new(&["messages:send"], &[ALLOWED]).await;
+    assert_eq!(rig.tool_names().await.len(), 4);
+    rig.fake.set_identity(key_identity(&["sessions:read"], &[]));
+    assert_eq!(rig.tool_names().await, ["list_sessions", "get_session"]);
+}
+
+#[tokio::test]
+async fn a_refused_key_is_read_again_on_the_next_call() {
+    let rig = Rig::new(&["messages:send"], &[ALLOWED]).await;
+    let send = json!({"session": "alpha", "chatId": "628000000001@c.us", "text": "hello"});
+    rig.fake.answer_next(403, json!({"message": "Forbidden"}));
+    let refused = rig.call("send_text", send.clone()).await;
+    assert_eq!(refused["result"]["isError"], true);
+    assert_eq!(rig.fake.identity_reads(), 1);
+    rig.fake.set_identity(key_identity(&["sessions:read"], &[]));
+    let unknown = rig.call("send_text", send).await;
+    assert_eq!(unknown["error"]["code"], -32602);
+    assert_eq!(rig.fake.identity_reads(), 2);
+}
+
+#[tokio::test]
+async fn the_environment_can_only_narrow_what_the_key_allows() {
+    let rig = Rig::with(
+        &["sessions:read", "messages:send"],
+        &[ALLOWED, "628000000002"],
+        |config| {
+            config.scopes = Some(["messages:send".to_owned()].into());
+            config.allowed_recipients = Some([ALLOWED.to_owned()].into());
+        },
+    )
+    .await;
+    assert_eq!(
+        rig.tool_names().await,
+        ["send_text", "send_media", "mark_seen", "get_send_status"]
+    );
+    let narrowed = rig
+        .call(
+            "send_text",
+            json!({"session": "alpha", "chatId": "628000000002@c.us", "text": "hello"}),
+        )
+        .await;
+    assert_eq!(narrowed["result"]["isError"], true);
+    assert!(rig.fake.seen().is_empty());
+
+    let wider = Rig::with(&["messages:send"], &[], |config| {
+        config.scopes = Some(["sessions:read".to_owned(), "messages:send".to_owned()].into());
+        config.allowed_recipients = Some([ALLOWED.to_owned()].into());
     })
     .await;
-    let send = json!({"session": "alpha", "chatId": "628000000001@c.us", "text": "hello"});
+    assert_eq!(wider.tool_names().await.len(), 4);
+    let refused = wider
+        .call(
+            "send_text",
+            json!({"session": "alpha", "chatId": "628000000001@c.us", "text": "hello"}),
+        )
+        .await;
+    assert_eq!(refused["result"]["isError"], true);
+    assert!(wider.fake.seen().is_empty());
+}
 
+#[tokio::test]
+async fn the_admin_key_reaches_any_recipient_until_the_environment_narrows_it() {
+    let rig = Rig::new(&["admin"], &[]).await;
+    let send = json!({"session": "alpha", "chatId": "628000000002@c.us", "text": "hello"});
     assert_eq!(
         rig.call("send_text", send.clone()).await["result"]["isError"],
         false
     );
-    let second = rig.call("send_text", send).await;
-    assert_eq!(second["result"]["isError"], true);
-    assert_eq!(rig.fake.seen().len(), 1);
+    let narrowed = Rig::with(&["admin"], &[], |config| {
+        config.allowed_recipients = Some([ALLOWED.to_owned()].into());
+    })
+    .await;
+    assert_eq!(
+        narrowed.call("send_text", send).await["result"]["isError"],
+        true
+    );
 }
 
 #[tokio::test]

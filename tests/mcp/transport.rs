@@ -10,7 +10,7 @@ use tower::ServiceExt;
 use crate::rig::{API_KEY, config};
 
 async fn post(origin: Option<&str>, bearer: Option<&str>, body: &str) -> StatusCode {
-    let config = config("http://127.0.0.1:1", &["sessions:read"], &[]);
+    let config = config("http://127.0.0.1:1");
     let app = router(Arc::new(Server::new(config.clone())), &config);
     let mut request = Request::post("/mcp").header("content-type", "application/json");
     if let Some(origin) = origin {

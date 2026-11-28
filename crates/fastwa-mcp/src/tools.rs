@@ -1,17 +1,17 @@
+use std::collections::HashSet;
 use std::sync::{Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::api::{ApiError, FastWa, Request};
+use crate::api::{ApiError, FastWa, Reply, Request};
 use crate::config::{Config, recipient_key};
 
 const DESTRUCTIVE: [&str; 3] = ["stop_session", "logout_session", "delete_session"];
-const SENDS: [&str; 2] = ["send_text", "send_media"];
-const SECONDS_PER_DAY: u64 = 86_400;
+const MEDIA_KINDS: [&str; 4] = ["image", "video", "voice", "file"];
+const ALL_RECIPIENTS: &str = "*";
 
 #[derive(Debug, Error)]
 pub enum ToolError {
@@ -23,8 +23,6 @@ pub enum ToolError {
     NeedsConfirm(&'static str),
     #[error("the recipient is not on the allowlist")]
     RecipientNotAllowed,
-    #[error("the daily send cap is reached")]
-    SendCapReached,
     #[error("FastWA answered {status}: {message}")]
     Refused { status: u16, message: String },
     #[error(transparent)]
@@ -42,6 +40,31 @@ struct Def {
     scope: &'static str,
     description: &'static str,
     input: Value,
+}
+
+#[derive(Clone)]
+struct Identity {
+    admin: bool,
+    scopes: HashSet<String>,
+    recipients: HashSet<String>,
+}
+
+impl Identity {
+    fn from_body(body: &Value) -> Self {
+        let names = |field: &str| -> HashSet<String> {
+            body[field]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect()
+        };
+        Self {
+            admin: body["admin"] == true,
+            scopes: names("scopes"),
+            recipients: names("recipients"),
+        }
+    }
 }
 
 fn string(description: &str) -> Value {
@@ -135,7 +158,7 @@ fn defs() -> Vec<Def> {
             json!({
                 "session": session(),
                 "chatId": chat(),
-                "kind": {"type": "string", "enum": ["image", "video", "voice", "file"]},
+                "kind": {"type": "string", "enum": MEDIA_KINDS},
                 "mimetype": string("For example image/jpeg"),
                 "filename": string("File name shown to the recipient"),
                 "caption": string("Caption"),
@@ -247,10 +270,21 @@ fn mark_untrusted(body: Value) -> Value {
     )
 }
 
+fn refused(reply: &Reply) -> ToolError {
+    let message = reply.body["message"].as_str().unwrap_or("request failed");
+    ToolError::Refused {
+        status: reply.status,
+        message: match reply.retry_after {
+            Some(seconds) => format!("{message}, retry after {seconds} seconds"),
+            None => message.to_owned(),
+        },
+    }
+}
+
 pub struct Tools {
     config: Config,
     api: FastWa,
-    sends: Mutex<(u64, u32)>,
+    identity: Mutex<Option<Identity>>,
 }
 
 impl Tools {
@@ -260,18 +294,58 @@ impl Tools {
         Self {
             config,
             api,
-            sends: Mutex::new((0, 0)),
+            identity: Mutex::new(None),
         }
     }
 
-    fn allows(&self, def: &Def) -> bool {
-        self.config.scopes.contains("admin") || self.config.scopes.contains(def.scope)
+    fn remembered(&self) -> Option<Identity> {
+        self.identity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn remember(&self, identity: Option<Identity>) {
+        *self.identity.lock().unwrap_or_else(PoisonError::into_inner) = identity;
+    }
+
+    pub fn refresh(&self) -> Result<(), ToolError> {
+        let reply = self
+            .api
+            .call(&request("GET", "/api/v2/keys/self".to_owned(), None))?;
+        if !(200..300).contains(&reply.status) {
+            return Err(refused(&reply));
+        }
+        self.remember(Some(Identity::from_body(&reply.body)));
+        Ok(())
+    }
+
+    fn identity(&self) -> Result<Identity, ToolError> {
+        if self.remembered().is_none() {
+            self.refresh()?;
+        }
+        self.remembered()
+            .ok_or_else(|| ToolError::BadInput("the key could not be read".to_owned()))
+    }
+
+    fn allows(&self, identity: &Identity, def: &Def) -> bool {
+        let by_key = identity.admin || identity.scopes.contains(def.scope);
+        let by_config = self
+            .config
+            .scopes
+            .as_ref()
+            .is_none_or(|scopes| scopes.contains("admin") || scopes.contains(def.scope));
+        by_key && by_config
     }
 
     pub fn list(&self) -> Vec<Value> {
+        let _ = self.refresh();
+        let Some(identity) = self.remembered() else {
+            return Vec::new();
+        };
         defs()
             .into_iter()
-            .filter(|def| self.allows(def))
+            .filter(|def| self.allows(&identity, def))
             .map(|def| {
                 json!({
                     "name": def.name,
@@ -284,31 +358,26 @@ impl Tools {
     }
 
     pub fn call(&self, name: &str, args: &Value) -> Result<ToolOutput, ToolError> {
-        let def = defs()
-            .into_iter()
-            .find(|def| def.name == name && self.allows(def))
+        let known = defs().into_iter().find(|def| def.name == name);
+        let identity = self.identity()?;
+        let def = known
+            .filter(|def| self.allows(&identity, def))
             .ok_or(ToolError::Unknown)?;
         if DESTRUCTIVE.contains(&def.name) && args.get("confirm") != Some(&Value::Bool(true)) {
             return Err(ToolError::NeedsConfirm(def.name));
         }
-        let request = self.request(def.name, args)?;
-        if SENDS.contains(&def.name) {
-            self.reserve_send()?;
-        }
+        let request = self.request(def.name, args, &identity)?;
         let reply = self.api.call(&request)?;
+        if matches!(reply.status, 401 | 403) {
+            self.remember(None);
+        }
         if !(200..300).contains(&reply.status) {
-            return Err(ToolError::Refused {
-                status: reply.status,
-                message: reply.body["message"]
-                    .as_str()
-                    .unwrap_or("request failed")
-                    .to_owned(),
-            });
+            return Err(refused(&reply));
         }
         Ok(output(def.name, reply.body))
     }
 
-    fn request(&self, name: &str, args: &Value) -> Result<Request, ToolError> {
+    fn request(&self, name: &str, args: &Value, identity: &Identity) -> Result<Request, ToolError> {
         Ok(match name {
             "list_sessions" => request("GET", "/api/sessions?all=true".to_owned(), None),
             "get_session" => request("GET", format!("/api/sessions/{}", session(args)?), None),
@@ -332,7 +401,7 @@ impl Tools {
                 None,
             ),
             "send_text" => {
-                let chat = self.recipient(args)?;
+                let chat = self.recipient(args, identity)?;
                 Request {
                     idempotency_key: idempotency_key(args)?,
                     ..request(
@@ -346,11 +415,14 @@ impl Tools {
                     )
                 }
             }
-            "send_media" => self.media(args)?,
+            "send_media" => self.media(args, identity)?,
             "mark_seen" => request(
                 "POST",
                 "/api/sendSeen".to_owned(),
-                Some(json!({"session": session(args)?, "chatId": self.recipient(args)?})),
+                Some(json!({
+                    "session": session(args)?,
+                    "chatId": self.recipient(args, identity)?
+                })),
             ),
             "get_messages" => {
                 let limit = args.get("limit").map_or(Some(10), Value::as_u64);
@@ -392,32 +464,26 @@ impl Tools {
         })
     }
 
-    fn recipient<'a>(&self, args: &'a Value) -> Result<&'a str, ToolError> {
+    fn recipient<'a>(&self, args: &'a Value, identity: &Identity) -> Result<&'a str, ToolError> {
         let chat = chat(args)?;
-        if self.config.allowed_recipients.contains(recipient_key(chat)) {
+        let number = recipient_key(chat);
+        let by_key = identity.admin
+            || identity.recipients.contains(ALL_RECIPIENTS)
+            || identity.recipients.contains(number);
+        let by_config = self
+            .config
+            .allowed_recipients
+            .as_ref()
+            .is_none_or(|allowed| allowed.contains(number));
+        if by_key && by_config {
             Ok(chat)
         } else {
             Err(ToolError::RecipientNotAllowed)
         }
     }
 
-    fn reserve_send(&self) -> Result<(), ToolError> {
-        let today = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs() / SECONDS_PER_DAY);
-        let mut sends = self.sends.lock().unwrap_or_else(PoisonError::into_inner);
-        if sends.0 != today {
-            *sends = (today, 0);
-        }
-        if sends.1 >= self.config.daily_send_cap {
-            return Err(ToolError::SendCapReached);
-        }
-        sends.1 += 1;
-        Ok(())
-    }
-
-    fn media(&self, args: &Value) -> Result<Request, ToolError> {
-        let chat = self.recipient(args)?;
+    fn media(&self, args: &Value, identity: &Identity) -> Result<Request, ToolError> {
+        let chat = self.recipient(args, identity)?;
         let route = match text(args, "kind")? {
             "image" => "sendImage",
             "video" => "sendVideo",

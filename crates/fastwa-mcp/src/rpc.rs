@@ -58,6 +58,10 @@ impl Server {
         }
     }
 
+    pub fn refresh(&self) -> Result<(), ToolError> {
+        self.tools.refresh()
+    }
+
     pub fn handle(&self, message: &Value) -> Option<Value> {
         if !message.is_object() {
             return Some(failure(Value::Null, -32600, "invalid request"));

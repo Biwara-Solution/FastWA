@@ -8,10 +8,9 @@ use fastwa_mcp::rpc::Server;
 use fastwa_mcp::{http, stdio};
 
 #[tokio::main(flavor = "current_thread")]
-async fn serve_http(config: &Config) -> std::io::Result<()> {
+async fn serve_http(server: Arc<Server>, config: &Config) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(&config.bind).await?;
-    let app = http::router(Arc::new(Server::new(config.clone())), config);
-    axum::serve(listener, app).await
+    axum::serve(listener, http::router(server, config)).await
 }
 
 fn main() -> ExitCode {
@@ -22,13 +21,18 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let outcome = match std::env::args().nth(1).as_deref() {
-        None | Some("stdio") => stdio::run(&Server::new(config)),
-        Some("http") => serve_http(&config),
-        Some(_) => {
-            eprintln!("usage: fastwa-mcp [stdio|http]");
-            return ExitCode::from(2);
-        }
+    let mode = std::env::args().nth(1);
+    if !matches!(mode.as_deref(), None | Some("stdio" | "http")) {
+        eprintln!("usage: fastwa-mcp [stdio|http]");
+        return ExitCode::from(2);
+    }
+    let server = Arc::new(Server::new(config.clone()));
+    if let Err(error) = server.refresh() {
+        eprintln!("fastwa-mcp: the key could not be read, retrying on the next call: {error}");
+    }
+    let outcome = match mode.as_deref() {
+        Some("http") => serve_http(server, &config),
+        _ => stdio::run(&server),
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,

@@ -15,9 +15,8 @@ pub enum ConfigError {
 pub struct Config {
     pub base_url: String,
     pub api_key: String,
-    pub scopes: HashSet<String>,
-    pub allowed_recipients: HashSet<String>,
-    pub daily_send_cap: u32,
+    pub scopes: Option<HashSet<String>>,
+    pub allowed_recipients: Option<HashSet<String>>,
     pub media_dir: Option<PathBuf>,
     pub max_media_bytes: u64,
     pub bind: String,
@@ -56,15 +55,12 @@ impl Config {
                 .trim_end_matches('/')
                 .to_owned(),
             api_key: var("FASTWA_API_KEY").ok_or(ConfigError::Missing("FASTWA_API_KEY"))?,
-            scopes: list(
-                &var("FASTWA_MCP_SCOPES").ok_or(ConfigError::Missing("FASTWA_MCP_SCOPES"))?,
-            )
-            .collect(),
-            allowed_recipients: list(&var("FASTWA_MCP_ALLOWED_RECIPIENTS").unwrap_or_default())
-                .map(|entry| recipient_key(&entry).to_owned())
-                .collect(),
-            daily_send_cap: u32::try_from(number("FASTWA_MCP_DAILY_SEND_CAP", 100)?)
-                .map_err(|_| ConfigError::Invalid("FASTWA_MCP_DAILY_SEND_CAP"))?,
+            scopes: var("FASTWA_MCP_SCOPES").map(|value| list(&value).collect()),
+            allowed_recipients: var("FASTWA_MCP_ALLOWED_RECIPIENTS").map(|value| {
+                list(&value)
+                    .map(|entry| recipient_key(&entry).to_owned())
+                    .collect()
+            }),
             media_dir: var("FASTWA_MCP_MEDIA_DIR").map(PathBuf::from),
             max_media_bytes: number("FASTWA_MCP_MAX_MEDIA_BYTES", 5 * 1024 * 1024)?,
             bind: var("FASTWA_MCP_BIND").unwrap_or_else(|| "127.0.0.1:3100".to_owned()),

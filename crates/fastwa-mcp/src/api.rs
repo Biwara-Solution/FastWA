@@ -12,6 +12,7 @@ pub enum ApiError {
 pub struct Reply {
     pub status: u16,
     pub body: Value,
+    pub retry_after: Option<u64>,
 }
 
 pub struct Request {
@@ -62,6 +63,11 @@ impl FastWa {
         let built = builder.body(body).map_err(|_| ApiError::Unreachable)?;
         let mut response = self.agent.run(built).map_err(|_| ApiError::Unreachable)?;
         let status = response.status().as_u16();
+        let retry_after = response
+            .headers()
+            .get("retry-after")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse().ok());
         let text = response
             .body_mut()
             .read_to_string()
@@ -69,6 +75,7 @@ impl FastWa {
         Ok(Reply {
             status,
             body: serde_json::from_str(&text).unwrap_or(Value::Null),
+            retry_after,
         })
     }
 }
