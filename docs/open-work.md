@@ -122,8 +122,6 @@
 - `fastwa-server` proxy: the update route accepts a proxy change while the session runs and applies it
   at the next start. A failed proxy lookup in the sealed store makes `Protocol::start` fail with
   `could not read the session proxy`, so the session retries with backoff instead of connecting.
-- `fastwa-server` sessions: lifecycle routes share one lock, so a slow `Protocol::stop` or `logout`
-  holds up every other lifecycle call. Make it one lock per session name if a drill shows it.
 - `fastwa-server` sessions: `PUT` reads the stored record and writes it back through
   `SessionStore::put`, so a status change between the read and the write can leave a stale status in
   the database. The in-memory state, which the routes report, is not affected. A `set_config` on the

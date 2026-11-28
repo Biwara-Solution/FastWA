@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::extract::rejection::QueryRejection;
@@ -13,13 +13,12 @@ use fastwa_store::{ApiKeyInfo, SessionNetwork};
 use fastwa_whatsapp::ProxyEndpoint;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::task::JoinHandle;
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
 use crate::resources::refresh_or_keep;
 use crate::scopes::is_admin;
-use crate::state::AppState;
+use crate::state::{AppState, Task};
 
 const WEBHOOK_EVENTS: [&str; 8] = [
     "message",
@@ -34,7 +33,6 @@ const WEBHOOK_EVENTS: [&str; 8] = [
 const RETRY_POLICIES: [&str; 3] = ["linear", "exponential", "constant"];
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
-type Tasks = HashMap<SessionName, JoinHandle<()>>;
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -199,8 +197,8 @@ pub(crate) async fn existing(state: &AppState, raw: &str) -> Result<SessionRecor
     state.store.get(&name).await?.ok_or(ApiError::NotFound)
 }
 
-fn is_live(tasks: &Tasks, name: &SessionName) -> bool {
-    tasks.get(name).is_some_and(|handle| !handle.is_finished())
+fn is_live(task: &Task) -> bool {
+    task.as_ref().is_some_and(|handle| !handle.is_finished())
 }
 
 pub(crate) fn ensure_not_held(state: &AppState, name: &SessionName) -> Result<(), ApiError> {
@@ -212,9 +210,9 @@ pub(crate) fn ensure_not_held(state: &AppState, name: &SessionName) -> Result<()
     Ok(())
 }
 
-async fn launch(state: &AppState, tasks: &mut Tasks, name: &SessionName) -> Result<(), ApiError> {
+async fn launch(state: &AppState, task: &mut Task, name: &SessionName) -> Result<(), ApiError> {
     ensure_not_held(state, name)?;
-    if is_live(tasks, name) {
+    if is_live(task) {
         return Ok(());
     }
     state.sessions.mark_starting(name).await?;
@@ -225,17 +223,17 @@ async fn launch(state: &AppState, tasks: &mut Tasks, name: &SessionName) -> Resu
             tracing::warn!(%error, "session loop ended with an error");
         }
     });
-    tasks.insert(name.clone(), handle);
+    *task = Some(handle);
     Ok(())
 }
 
 pub(crate) async fn halt(
     state: &AppState,
-    tasks: &mut Tasks,
+    task: &mut Task,
     name: &SessionName,
 ) -> Result<bool, ApiError> {
-    let was_live = is_live(tasks, name);
-    if let Some(handle) = tasks.remove(name) {
+    let was_live = is_live(task);
+    if let Some(handle) = task.take() {
         handle.abort();
     }
     state.sessions.stop(name).await?;
@@ -250,11 +248,11 @@ pub async fn resume(state: &AppState) {
             return;
         }
     };
-    let mut tasks = state.running.lock().await;
     for record in &records {
         match record.status {
             SessionStatus::Working | SessionStatus::Starting => {
-                if let Err(error) = launch(state, &mut tasks, &record.name).await {
+                let mut task = state.running.lock(&record.name).await;
+                if let Err(error) = launch(state, &mut task, &record.name).await {
                     tracing::warn!(%error, "session did not resume");
                 }
             }
@@ -284,11 +282,13 @@ pub async fn resume(state: &AppState) {
 }
 
 pub async fn stop_all(state: &AppState) {
-    let mut tasks = state.running.lock().await;
-    for (name, handle) in tasks.drain() {
-        handle.abort();
-        if let Err(error) = state.protocol.stop(&name).await {
-            tracing::warn!(%error, "session did not stop cleanly");
+    for name in state.running.names() {
+        let mut task = state.running.lock(&name).await;
+        if let Some(handle) = task.take() {
+            handle.abort();
+            if let Err(error) = state.protocol.stop(&name).await {
+                tracing::warn!(%error, "session did not stop cleanly");
+            }
         }
     }
 }
@@ -299,7 +299,7 @@ async fn create(State(state): State<AppState>, ApiJson(request): ApiJson<CreateI
         return Err(ApiError::AtCapacity);
     }
     let prepared = prepare(&state, request.config.unwrap_or_default())?;
-    let mut tasks = state.running.lock().await;
+    let mut task = state.running.lock(&request.name).await;
     if state.store.get(&request.name).await?.is_some() {
         return Err(ApiError::Conflict(
             "a session with this name already exists".into(),
@@ -320,7 +320,7 @@ async fn create(State(state): State<AppState>, ApiJson(request): ApiJson<CreateI
         return Err(error.into());
     }
     if request.start {
-        launch(&state, &mut tasks, &request.name).await?;
+        launch(&state, &mut task, &request.name).await?;
     }
     Ok((StatusCode::CREATED, Json(live_view(&state, &record))))
 }
@@ -361,8 +361,9 @@ async fn update(
         .config
         .map(|config| prepare(&state, config))
         .transpose()?;
-    let _tasks = state.running.lock().await;
-    let mut record = existing(&state, &name).await?;
+    let name = existing(&state, &name).await?.name;
+    let _task = state.running.lock(&name).await;
+    let mut record = existing(&state, name.as_str()).await?;
     ensure_not_held(&state, &record.name)?;
     if let Some(prepared) = prepared {
         record.config = prepared.config_json;
@@ -379,14 +380,14 @@ async fn remove(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let mut tasks = state.running.lock().await;
     let record = match existing(&state, &name).await {
         Ok(record) => record,
         Err(ApiError::NotFound) => return Ok(StatusCode::OK),
         Err(error) => return Err(error),
     };
+    let mut task = state.running.lock(&record.name).await;
     ensure_not_held(&state, &record.name)?;
-    halt(&state, &mut tasks, &record.name).await?;
+    halt(&state, &mut task, &record.name).await?;
     if let Err(error) = state.protocol.logout(&record.name).await {
         tracing::warn!(%error, "logout during delete failed");
     }
@@ -396,34 +397,34 @@ async fn remove(
 
 async fn start(State(state): State<AppState>, Path(name): Path<String>) -> Reply {
     let record = existing(&state, &name).await?;
-    let mut tasks = state.running.lock().await;
-    launch(&state, &mut tasks, &record.name).await?;
+    let mut task = state.running.lock(&record.name).await;
+    launch(&state, &mut task, &record.name).await?;
     Ok((StatusCode::CREATED, Json(live_view(&state, &record))))
 }
 
 async fn stop(State(state): State<AppState>, Path(name): Path<String>) -> Reply {
     let record = existing(&state, &name).await?;
-    let mut tasks = state.running.lock().await;
-    halt(&state, &mut tasks, &record.name).await?;
+    let mut task = state.running.lock(&record.name).await;
+    halt(&state, &mut task, &record.name).await?;
     Ok((StatusCode::CREATED, Json(live_view(&state, &record))))
 }
 
 async fn restart(State(state): State<AppState>, Path(name): Path<String>) -> Reply {
     let record = existing(&state, &name).await?;
-    let mut tasks = state.running.lock().await;
-    halt(&state, &mut tasks, &record.name).await?;
-    launch(&state, &mut tasks, &record.name).await?;
+    let mut task = state.running.lock(&record.name).await;
+    halt(&state, &mut task, &record.name).await?;
+    launch(&state, &mut task, &record.name).await?;
     Ok((StatusCode::CREATED, Json(live_view(&state, &record))))
 }
 
 async fn logout(State(state): State<AppState>, Path(name): Path<String>) -> Reply {
     let record = existing(&state, &name).await?;
-    let mut tasks = state.running.lock().await;
+    let mut task = state.running.lock(&record.name).await;
     ensure_not_held(&state, &record.name)?;
-    let was_live = halt(&state, &mut tasks, &record.name).await?;
+    let was_live = halt(&state, &mut task, &record.name).await?;
     state.protocol.logout(&record.name).await?;
     if was_live {
-        launch(&state, &mut tasks, &record.name).await?;
+        launch(&state, &mut task, &record.name).await?;
     }
     Ok((StatusCode::CREATED, Json(live_view(&state, &record))))
 }

@@ -388,3 +388,51 @@ async fn a_failed_session_reports_its_reason_until_it_leaves_failed() {
     assert_eq!(stopped["status"], "STOPPED");
     assert!(stopped.get("reason").is_none());
 }
+
+#[tokio::test]
+async fn a_slow_stop_holds_up_its_own_session_and_no_other() {
+    let rig = rig(false).await;
+    created(&rig, "alpha", false).await;
+    created(&rig, "beta", false).await;
+    let empty = json!({});
+    rig.protocol.hold_stops();
+    let stopping = rig.post("/api/sessions/alpha/stop", &empty);
+    tokio::pin!(stopping);
+    tokio::select! {
+        biased;
+        _ = &mut stopping => panic!("the stop of alpha finished while its protocol call was held"),
+        () = async {
+            for _ in 0..50 {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    let beta = async {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            rig.post("/api/sessions/beta/start", &empty),
+        )
+        .await
+    };
+    tokio::select! {
+        _ = &mut stopping => panic!("the stop of alpha finished while its protocol call was held"),
+        started = beta => {
+            let (status, _) = started.expect("beta waited for the lock of alpha");
+            assert_eq!(status, StatusCode::CREATED);
+        }
+    }
+    let alpha_again = async {
+        tokio::time::timeout(
+            Duration::from_millis(300),
+            rig.post("/api/sessions/alpha/start", &empty),
+        )
+        .await
+    };
+    tokio::select! {
+        _ = &mut stopping => panic!("the stop of alpha finished while its protocol call was held"),
+        waited = alpha_again => assert!(waited.is_err(), "alpha started during its own stop"),
+    }
+    rig.protocol.release_stops();
+    let (status, _) = stopping.await;
+    assert_eq!(status, StatusCode::CREATED);
+}

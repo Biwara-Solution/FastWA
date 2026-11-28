@@ -74,8 +74,8 @@ async fn export(
     getrandom::fill(raw.as_mut_slice()).map_err(|_| ApiError::Internal)?;
     let transfer_key_text = Zeroizing::new(hex(raw.as_slice()));
     let transfer = MasterKey::from_bytes(*raw);
-    let mut tasks = state.running.lock().await;
     let record = existing(&state, &name).await?;
+    let mut tasks = state.running.lock(&record.name).await;
     halt(&state, &mut tasks, &record.name).await?;
     let sealed = state.store.export_session(&record.name, &transfer)?;
     state.store.hold_session(&record.name).await?;
@@ -98,8 +98,8 @@ async fn confirm(
     Extension(key): Extension<ApiKeyInfo>,
     Path(name): Path<String>,
 ) -> Reply {
-    let mut tasks = state.running.lock().await;
     let name = waiting_export(&state, &name).await?;
+    let mut tasks = state.running.lock(&name).await;
     halt(&state, &mut tasks, &name).await?;
     fastwa_core::port::SignalState::clear(&*state.store, &name).await?;
     SessionStore::delete(&*state.store, &name).await?;
@@ -117,8 +117,8 @@ async fn rollback(
     Path(name): Path<String>,
     ApiJson(request): ApiJson<RollbackIn>,
 ) -> Reply {
-    let _tasks = state.running.lock().await;
     let name = waiting_export(&state, &name).await?;
+    let _tasks = state.running.lock(&name).await;
     let returned = state.store.export_returned(&name)?;
     if returned && !request.confirm_not_imported {
         return Err(ApiError::Conflict(ROLLBACK_NEEDS_CONFIRMATION.into()));
@@ -157,7 +157,7 @@ async fn import(
         ));
     }
     let name = bundle.name().clone();
-    let _tasks = state.running.lock().await;
+    let _tasks = state.running.lock(&name).await;
     if state.store.get(&name).await?.is_some() {
         return Err(ApiError::Conflict(
             "a session with this name already exists".into(),

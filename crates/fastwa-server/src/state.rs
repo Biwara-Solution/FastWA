@@ -7,7 +7,7 @@ use fastwa_core::messages::Messages;
 use fastwa_core::port::{Clock, Converter, Idempotency, MessageStore, Protocol, SessionStore};
 use fastwa_core::sessions::{Sessions, SystemJitter};
 use fastwa_store::Store;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio::task::JoinHandle;
 
 use crate::auth::AuthState;
@@ -18,7 +18,34 @@ use crate::media::MediaJobs;
 use crate::resources::LinuxStats;
 use crate::spool::FileSpool;
 
-pub type RunningSessions = Mutex<HashMap<SessionName, JoinHandle<()>>>;
+pub type Task = Option<JoinHandle<()>>;
+
+#[derive(Default)]
+pub struct RunningSessions {
+    slots: std::sync::Mutex<HashMap<SessionName, Arc<Mutex<Task>>>>,
+}
+
+impl RunningSessions {
+    pub async fn lock(&self, name: &SessionName) -> OwnedMutexGuard<Task> {
+        let slot = self
+            .slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(name.clone())
+            .or_default()
+            .clone();
+        slot.lock_owned().await
+    }
+
+    pub fn names(&self) -> Vec<SessionName> {
+        self.slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect()
+    }
+}
 
 #[derive(Clone)]
 pub struct AppState {

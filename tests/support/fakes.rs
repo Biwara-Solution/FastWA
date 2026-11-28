@@ -115,6 +115,7 @@ pub struct FakeProtocol {
     keep_open: AtomicBool,
     open_events: Mutex<HashMap<SessionName, mpsc::Sender<ProtocolEvent>>>,
     start_gate: watch::Sender<bool>,
+    stop_gate: watch::Sender<bool>,
     starts_in_flight: AtomicUsize,
     peak_starts_in_flight: AtomicUsize,
 }
@@ -135,6 +136,7 @@ impl FakeProtocol {
             keep_open: AtomicBool::new(false),
             open_events: Mutex::new(HashMap::new()),
             start_gate: watch::channel(true).0,
+            stop_gate: watch::channel(true).0,
             starts_in_flight: AtomicUsize::new(0),
             peak_starts_in_flight: AtomicUsize::new(0),
         }
@@ -161,6 +163,14 @@ impl FakeProtocol {
 
     pub fn release_starts(&self) {
         self.start_gate.send_replace(true);
+    }
+
+    pub fn hold_stops(&self) {
+        self.stop_gate.send_replace(false);
+    }
+
+    pub fn release_stops(&self) {
+        self.stop_gate.send_replace(true);
     }
 
     #[must_use]
@@ -237,7 +247,9 @@ impl Protocol for FakeProtocol {
     }
 
     async fn stop(&self, session: &SessionName) -> Result<(), ProtocolError> {
-        self.record(Call::Stop(session.clone()))
+        self.record(Call::Stop(session.clone()))?;
+        let _ = self.stop_gate.subscribe().wait_for(|open| *open).await;
+        Ok(())
     }
 
     async fn logout(&self, session: &SessionName) -> Result<(), ProtocolError> {
