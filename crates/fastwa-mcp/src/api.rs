@@ -1,7 +1,9 @@
+use std::io::Read;
 use std::time::Duration;
 
 use serde_json::Value;
 use thiserror::Error;
+use ureq::AsSendBody;
 
 #[derive(Debug, Error)]
 pub enum ApiError {
@@ -15,10 +17,17 @@ pub struct Reply {
     pub retry_after: Option<u64>,
 }
 
+pub struct Stream {
+    pub content_type: String,
+    pub length: u64,
+    pub reader: Box<dyn Read + Send>,
+}
+
 pub struct Request {
     pub method: &'static str,
     pub path: String,
     pub body: Option<Value>,
+    pub stream: Option<Stream>,
     pub idempotency_key: Option<String>,
 }
 
@@ -44,7 +53,7 @@ impl FastWa {
         }
     }
 
-    pub fn call(&self, request: &Request) -> Result<Reply, ApiError> {
+    pub fn call(&self, request: Request) -> Result<Reply, ApiError> {
         let mut builder = ureq::http::Request::builder()
             .method(request.method)
             .uri(format!("{}{}", self.base_url, request.path))
@@ -52,6 +61,14 @@ impl FastWa {
             .header("Accept", "application/json");
         if let Some(key) = &request.idempotency_key {
             builder = builder.header("Idempotency-Key", key);
+        }
+        if let Some(stream) = request.stream {
+            let built = builder
+                .header("Content-Type", stream.content_type)
+                .header("Content-Length", stream.length)
+                .body(ureq::SendBody::from_owned_reader(stream.reader))
+                .map_err(|_| ApiError::Unreachable)?;
+            return self.run(built);
         }
         let body = match &request.body {
             Some(body) => {
@@ -61,7 +78,11 @@ impl FastWa {
             None => String::new(),
         };
         let built = builder.body(body).map_err(|_| ApiError::Unreachable)?;
-        let mut response = self.agent.run(built).map_err(|_| ApiError::Unreachable)?;
+        self.run(built)
+    }
+
+    fn run(&self, request: ureq::http::Request<impl AsSendBody>) -> Result<Reply, ApiError> {
+        let mut response = self.agent.run(request).map_err(|_| ApiError::Unreachable)?;
         let status = response.status().as_u16();
         let retry_after = response
             .headers()

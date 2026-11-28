@@ -20,6 +20,7 @@ pub struct Seen {
     pub method: String,
     pub path: String,
     pub body: Value,
+    pub raw: Vec<u8>,
     pub headers: HashMap<String, String>,
 }
 
@@ -53,6 +54,7 @@ async fn answer(
             .map(ToString::to_string)
             .unwrap_or_default(),
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
+        raw: body.to_vec(),
         headers: headers
             .iter()
             .map(|(name, value)| {
@@ -216,4 +218,31 @@ impl Rig {
         .await
         .unwrap()
     }
+}
+
+pub fn multipart_parts(seen: &Seen) -> Vec<(String, String)> {
+    let boundary = seen.headers["content-type"]
+        .split("boundary=")
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
+    let text = String::from_utf8_lossy(&seen.raw).into_owned();
+    let delimiter = format!("--{boundary}");
+    let chunks: Vec<&str> = text.split(&delimiter).collect();
+    chunks[1..chunks.len() - 1]
+        .iter()
+        .map(|chunk| {
+            let (headers, body) = chunk
+                .trim_start()
+                .split_once("\r\n\r\n")
+                .unwrap_or_default();
+            let name = headers
+                .split("name=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .unwrap_or_default();
+            let body = body.strip_suffix("\r\n").unwrap_or(body);
+            (name.to_owned(), body.to_owned())
+        })
+        .collect()
 }

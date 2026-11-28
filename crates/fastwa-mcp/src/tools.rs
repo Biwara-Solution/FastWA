@@ -1,17 +1,24 @@
 use std::collections::HashSet;
+use std::collections::hash_map::RandomState;
+use std::fmt::Write as _;
+use std::fs::File;
+use std::hash::{BuildHasher, Hasher};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::sync::{Mutex, PoisonError};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::api::{ApiError, FastWa, Reply, Request};
+use crate::api::{ApiError, FastWa, Reply, Request, Stream};
 use crate::config::{Config, recipient_key};
 
 const DESTRUCTIVE: [&str; 3] = ["stop_session", "logout_session", "delete_session"];
 const MEDIA_KINDS: [&str; 4] = ["image", "video", "voice", "file"];
 const ALL_RECIPIENTS: &str = "*";
+const READ_CHUNK: usize = 64 * 1024;
 
 #[derive(Debug, Error)]
 pub enum ToolError {
@@ -247,6 +254,7 @@ fn request(method: &'static str, path: String, body: Option<Value>) -> Request {
         method,
         path,
         body,
+        stream: None,
         idempotency_key: None,
     }
 }
@@ -281,6 +289,24 @@ fn refused(reply: &Reply) -> ToolError {
     }
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
+
+fn boundary() -> String {
+    let word = || RandomState::new().build_hasher().finish();
+    format!("fastwa-mcp-{:016x}{:016x}{:016x}", word(), word(), word())
+}
+
+struct Media {
+    reader: Box<dyn Read + Send>,
+    size: u64,
+    digest: String,
+}
+
 pub struct Tools {
     config: Config,
     api: FastWa,
@@ -312,7 +338,7 @@ impl Tools {
     pub fn refresh(&self) -> Result<(), ToolError> {
         let reply = self
             .api
-            .call(&request("GET", "/api/v2/keys/self".to_owned(), None))?;
+            .call(request("GET", "/api/v2/keys/self".to_owned(), None))?;
         if !(200..300).contains(&reply.status) {
             return Err(refused(&reply));
         }
@@ -367,7 +393,7 @@ impl Tools {
             return Err(ToolError::NeedsConfirm(def.name));
         }
         let request = self.request(def.name, args, &identity)?;
-        let reply = self.api.call(&request)?;
+        let reply = self.api.call(request)?;
         if matches!(reply.status, 401 | 403) {
             self.remember(None);
         }
@@ -484,71 +510,112 @@ impl Tools {
 
     fn media(&self, args: &Value, identity: &Identity) -> Result<Request, ToolError> {
         let chat = self.recipient(args, identity)?;
-        let route = match text(args, "kind")? {
-            "image" => "sendImage",
-            "video" => "sendVideo",
-            "voice" => "sendVoice",
-            "file" => "sendFile",
-            _ => {
-                return Err(ToolError::BadInput(
-                    "kind must be image, video, voice or file".to_owned(),
-                ));
-            }
-        };
-        let data = match (
+        let kind = text(args, "kind")?;
+        if !MEDIA_KINDS.contains(&kind) {
+            return Err(ToolError::BadInput(
+                "kind must be image, video, voice or file".to_owned(),
+            ));
+        }
+        let media = match (
             args.get("path").and_then(Value::as_str),
             args.get("data").and_then(Value::as_str),
         ) {
             (Some(path), None) => self.read_media(path)?,
-            (None, Some(data)) => {
-                if u64::try_from(data.len() / 4 * 3).unwrap_or(u64::MAX)
-                    > self.config.max_media_bytes
-                {
-                    return Err(ToolError::BadInput(
-                        "the file is over the size limit".to_owned(),
-                    ));
-                }
-                data.to_owned()
-            }
+            (None, Some(data)) => self.decode_media(data)?,
             _ => {
                 return Err(ToolError::BadInput(
                     "give exactly one of path and data".to_owned(),
                 ));
             }
         };
-        let mut file = json!({"mimetype": text(args, "mimetype")?, "data": data});
+        let mut meta = json!({
+            "session": session(args)?,
+            "chatId": chat,
+            "kind": kind,
+            "size": media.size,
+            "mimetype": text(args, "mimetype")?
+        });
         if let Some(filename) = args.get("filename").and_then(Value::as_str) {
-            file["filename"] = filename.into();
+            meta["fileName"] = filename.into();
         }
-        let mut body = json!({"session": session(args)?, "chatId": chat, "file": file});
         if let Some(caption) = args.get("caption").and_then(Value::as_str) {
-            body["caption"] = caption.into();
+            meta["caption"] = caption.into();
         }
+        let boundary = boundary();
+        let head = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"json\"\r\nContent-Type: application/json\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"upload\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        )
+        .into_bytes();
+        let tail = format!(
+            "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"digest\"\r\n\r\n{}\r\n--{boundary}--\r\n",
+            media.digest
+        )
+        .into_bytes();
+        let length = head.len() as u64 + media.size + tail.len() as u64;
+        let reader = Cursor::new(head)
+            .chain(media.reader)
+            .chain(Cursor::new(tail));
         Ok(Request {
             idempotency_key: idempotency_key(args)?,
-            ..request("POST", format!("/api/{route}"), Some(body))
+            stream: Some(Stream {
+                content_type: format!("multipart/form-data; boundary={boundary}"),
+                length,
+                reader: Box::new(reader),
+            }),
+            ..request("POST", "/api/v2/send/media".to_owned(), None)
         })
     }
 
-    fn read_media(&self, path: &str) -> Result<String, ToolError> {
+    fn decode_media(&self, data: &str) -> Result<Media, ToolError> {
+        if u64::try_from(data.len() / 4 * 3).unwrap_or(u64::MAX) > self.config.max_media_bytes {
+            return Err(ToolError::BadInput(
+                "the file is over the size limit".to_owned(),
+            ));
+        }
+        let bytes = STANDARD
+            .decode(data)
+            .map_err(|_| ToolError::BadInput("data is not valid base64".to_owned()))?;
+        Ok(Media {
+            size: bytes.len() as u64,
+            digest: hex(Sha256::digest(&bytes).as_slice()),
+            reader: Box::new(Cursor::new(bytes)),
+        })
+    }
+
+    fn read_media(&self, path: &str) -> Result<Media, ToolError> {
         let unreadable = || ToolError::BadInput("the file cannot be read".to_owned());
         let dir = self.config.media_dir.as_ref().ok_or_else(|| {
             ToolError::BadInput("file paths are off, set FASTWA_MCP_MEDIA_DIR".to_owned())
         })?;
         let root = dir.canonicalize().map_err(|_| unreadable())?;
-        let file = root.join(path).canonicalize().map_err(|_| unreadable())?;
-        if !file.starts_with(&root) {
+        let path = root.join(path).canonicalize().map_err(|_| unreadable())?;
+        if !path.starts_with(&root) {
             return Err(ToolError::BadInput(
                 "the file is outside the media directory".to_owned(),
             ));
         }
-        let size = std::fs::metadata(&file).map_err(|_| unreadable())?.len();
+        let mut file = File::open(&path).map_err(|_| unreadable())?;
+        let size = file.metadata().map_err(|_| unreadable())?.len();
         if size > self.config.max_media_bytes {
             return Err(ToolError::BadInput(
                 "the file is over the size limit".to_owned(),
             ));
         }
-        Ok(STANDARD.encode(std::fs::read(&file).map_err(|_| unreadable())?))
+        let mut hasher = Sha256::new();
+        let mut chunk = vec![0; READ_CHUNK];
+        loop {
+            let read = file.read(&mut chunk).map_err(|_| unreadable())?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&chunk[..read]);
+        }
+        file.seek(SeekFrom::Start(0)).map_err(|_| unreadable())?;
+        Ok(Media {
+            size,
+            digest: hex(hasher.finalize().as_slice()),
+            reader: Box::new(file.take(size)),
+        })
     }
 }
 

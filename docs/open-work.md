@@ -258,8 +258,6 @@
   restarts at 0, so alert on `fastwa_webhook_dead_letters`, the rows still held. The clock-drift alert
   compares the worker with the Prometheus server, so it is only as right as that server's clock.
 
-- `fastwa-mcp` media: `send_media` calls the v1 `sendImage`, `sendVideo`, `sendVoice` and `sendFile`
-  routes with base64 JSON, so it is bounded by `FASTWA_MAX_BODY_BYTES`. Move it to `POST /api/v2/send/media`, which now exists.
 - `fastwa-mcp` HTTP: the transport has no session id and no server-sent stream, and it answers one
   message per `POST`. Add them if a client needs notifications from the server.
 - `fastwa-mcp` logs: the tool line goes to standard error with `eprintln`, without the structured JSON

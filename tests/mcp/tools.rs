@@ -1,8 +1,20 @@
-use serde_json::json;
+use std::fmt::Write as _;
 
-use crate::rig::{API_KEY, Rig, key_identity};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::rig::{API_KEY, Rig, key_identity, multipart_parts};
 
 const ALLOWED: &str = "628000000001";
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::new(), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
+}
 
 #[tokio::test]
 async fn a_messages_send_key_lists_no_destructive_tool() {
@@ -360,10 +372,77 @@ async fn media_reads_only_inside_the_media_directory() {
     let inside = rig.call("send_media", send("photo.jpg")).await;
     assert_eq!(inside["result"]["isError"], false);
     let seen = rig.fake.seen();
-    assert_eq!(seen[0].path, "/api/sendImage");
-    assert_eq!(seen[0].body["file"]["data"], "anBlZyBieXRlcw==");
-    assert_eq!(seen[0].body["file"]["mimetype"], "image/jpeg");
+    assert_eq!(seen[0].path, "/api/v2/send/media");
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(
+        seen[0].headers["content-length"],
+        seen[0].raw.len().to_string()
+    );
+    let parts = multipart_parts(&seen[0]);
+    let names: Vec<&str> = parts.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["json", "file", "digest"]);
+    let meta: Value = serde_json::from_str(&parts[0].1).unwrap();
+    assert_eq!(
+        meta,
+        json!({
+            "session": "alpha",
+            "chatId": "628000000001@c.us",
+            "kind": "image",
+            "size": 10,
+            "mimetype": "image/jpeg"
+        })
+    );
+    assert_eq!(parts[1].1, "jpeg bytes");
+    assert_eq!(parts[2].1, sha256_hex(b"jpeg bytes"));
     std::fs::remove_file(outside).unwrap();
+}
+
+#[tokio::test]
+async fn base64_media_goes_out_as_the_same_streamed_upload() {
+    let rig = Rig::new(&["messages:send"], &[ALLOWED]).await;
+    rig.fake
+        .answer_next(201, json!({"id": "true_628000000001@c.us_3EB0A1"}));
+    let reply = rig
+        .call(
+            "send_media",
+            json!({
+                "session": "alpha",
+                "chatId": "628000000001@c.us",
+                "kind": "file",
+                "mimetype": "application/pdf",
+                "filename": "nota.pdf",
+                "caption": "Nota",
+                "data": "anBlZyBieXRlcw==",
+                "idempotencyKey": "media-1"
+            }),
+        )
+        .await;
+    assert_eq!(reply["result"]["isError"], false);
+    let seen = rig.fake.seen();
+    assert_eq!(seen[0].path, "/api/v2/send/media");
+    assert_eq!(seen[0].headers["idempotency-key"], "media-1");
+    let parts = multipart_parts(&seen[0]);
+    let meta: Value = serde_json::from_str(&parts[0].1).unwrap();
+    assert_eq!(meta["fileName"], "nota.pdf");
+    assert_eq!(meta["caption"], "Nota");
+    assert_eq!(meta["kind"], "file");
+    assert_eq!(parts[1].1, "jpeg bytes");
+    assert_eq!(parts[2].1, sha256_hex(b"jpeg bytes"));
+
+    let broken = rig
+        .call(
+            "send_media",
+            json!({
+                "session": "alpha",
+                "chatId": "628000000001@c.us",
+                "kind": "file",
+                "mimetype": "application/pdf",
+                "data": "not base64!"
+            }),
+        )
+        .await;
+    assert_eq!(broken["result"]["isError"], true);
+    assert_eq!(rig.fake.seen().len(), 1);
 }
 
 #[tokio::test]

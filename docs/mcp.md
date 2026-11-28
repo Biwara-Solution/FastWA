@@ -26,7 +26,7 @@ docker run --rm -i --entrypoint fastwa-mcp \
 | `FASTWA_MCP_SCOPES` | unset | Optional. Comma-separated scopes that narrow the key's own: a tool is listed only when the key and this list both allow it. `admin` allows every tool the key allows. |
 | `FASTWA_MCP_ALLOWED_RECIPIENTS` | unset | Optional. Comma-separated numbers or chat ids that narrow the key's recipients: a recipient must be on both lists. A suffix such as `@c.us` is ignored. Set it with the worker key to limit who the agent may message. |
 | `FASTWA_MCP_MEDIA_DIR` | unset | Directory that `send_media` may read files from. Unset turns file paths off; base64 `data` still works. |
-| `FASTWA_MCP_MAX_MEDIA_BYTES` | `5242880` | Largest file `send_media` reads or accepts. FastWA's own `FASTWA_MAX_BODY_BYTES` may refuse a smaller one first. |
+| `FASTWA_MCP_MAX_MEDIA_BYTES` | `5242880` | Largest file `send_media` reads or accepts. FastWA's own `FASTWA_MAX_MEDIA_BYTES` may refuse a smaller one first. |
 | `FASTWA_MCP_BIND` | `127.0.0.1:3100` | Address of the HTTP transport. |
 | `FASTWA_MCP_ALLOWED_ORIGINS` | empty | Extra hosts accepted in the `Origin` header, besides `localhost`, `127.0.0.1` and `[::1]`. |
 
@@ -55,7 +55,7 @@ The server reads the key's scopes and recipients from `GET /api/v2/keys/self` wh
 | `request_pair_code` | `sessions:write` | `POST /api/{session}/auth/request-code` |
 | `check_number` | `contacts:read` | `GET /api/contacts/check-exists` |
 | `send_text` | `messages:send` | `POST /api/sendText` |
-| `send_media` | `messages:send` | `POST /api/sendImage`, `sendVideo`, `sendVoice` or `sendFile`, by `kind` |
+| `send_media` | `messages:send` | `POST /api/v2/send/media`, streamed |
 | `mark_seen` | `messages:send` | `POST /api/sendSeen` |
 | `get_messages` | `messages:read` | `GET /api/{session}/chats/{chat}/messages` |
 | `get_send_status` | `messages:send` | `GET /api/v2/sends/{key}?session={session}` |
@@ -65,6 +65,8 @@ The server reads the key's scopes and recipients from `GET /api/v2/keys/self` wh
 | `delete_session` | `admin` | `DELETE /api/sessions/{name}`, destructive |
 
 `send_text` and `send_media` take an optional `idempotencyKey`, sent as `Idempotency-Key`. Read the outcome later with `get_send_status`.
+
+`send_media` sends the file as the three-part multipart upload that [api/media.md](api/media.md#post-apiv2sendmedia) describes: the `json` part, the `file` part and the `digest` part. A file from `path` is read once to compute its SHA-256 and a second time as it streams, so it is never held whole in memory. A file from `data` is decoded first. FastWA checks the size and the digest, and reads the type from the bytes, so `mimetype` only helps for a `file` whose bytes cannot tell the type.
 
 ## Guards
 
