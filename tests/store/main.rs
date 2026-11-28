@@ -2,6 +2,7 @@
 
 mod group_commit;
 mod open;
+mod outbox_stats;
 mod reads;
 mod sealed;
 mod sessions;

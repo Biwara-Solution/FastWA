@@ -73,32 +73,37 @@ impl Store {
         now: UnixMillis,
     ) -> Result<u64, Error> {
         let session = session.map(|name| name.as_str().to_owned());
-        self.write(move |conn| {
-            let held: Vec<i64> = conn
-                .prepare(
-                    "SELECT seq FROM dead_letters WHERE ?1 IS NULL OR session = ?1 ORDER BY seq",
-                )?
-                .query_map([session], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            let mut replayed = 0;
-            for seq in held {
-                if ids
-                    .as_ref()
-                    .is_some_and(|wanted| !wanted.contains(&unsigned(seq)))
-                {
-                    continue;
+        let (replayed, queued) = self
+            .write(move |conn| {
+                let held: Vec<i64> = conn
+                    .prepare(
+                        "SELECT seq FROM dead_letters WHERE ?1 IS NULL OR session = ?1 ORDER BY seq",
+                    )?
+                    .query_map([session], |row| row.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                let mut replayed = 0;
+                let mut queued = 0;
+                for seq in held {
+                    if ids
+                        .as_ref()
+                        .is_some_and(|wanted| !wanted.contains(&unsigned(seq)))
+                    {
+                        continue;
+                    }
+                    queued += conn.execute(
+                        "INSERT OR IGNORE INTO outbox \
+                         (seq, session, chat, event, event_id, body, attempts, due_at, enqueued_at) \
+                         SELECT seq, session, chat, event, event_id, body, 0, ?2, ?2 \
+                         FROM dead_letters WHERE seq = ?1",
+                        (seq, signed(now)),
+                    )?;
+                    replayed += conn.execute("DELETE FROM dead_letters WHERE seq = ?1", [seq])?;
                 }
-                conn.execute(
-                    "INSERT OR IGNORE INTO outbox \
-                     (seq, session, chat, event, event_id, body, attempts, due_at, enqueued_at) \
-                     SELECT seq, session, chat, event, event_id, body, 0, ?2, ?2 \
-                     FROM dead_letters WHERE seq = ?1",
-                    (seq, signed(now)),
-                )?;
-                replayed += conn.execute("DELETE FROM dead_letters WHERE seq = ?1", [seq])?;
-            }
-            Ok(u64::try_from(replayed).unwrap_or_default())
-        })
-        .await
+                Ok((replayed, queued))
+            })
+            .await?;
+        self.outbox_pending
+            .add(signed(now), u64::try_from(queued).unwrap_or_default());
+        Ok(u64::try_from(replayed).unwrap_or_default())
     }
 }

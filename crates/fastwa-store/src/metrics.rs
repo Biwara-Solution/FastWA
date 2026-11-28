@@ -15,16 +15,9 @@ fn unsigned(value: i64) -> u64 {
 }
 
 impl Store {
-    pub fn outbox_stats(&self) -> Result<OutboxStats, Error> {
-        let (pending, oldest): (i64, Option<i64>) = self.reader().query_row(
-            "SELECT COUNT(*), MIN(enqueued_at) FROM outbox WHERE delivered_at IS NULL",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        Ok(OutboxStats {
-            pending: unsigned(pending),
-            oldest_pending_at: oldest.map(unsigned),
-        })
+    #[must_use]
+    pub fn outbox_stats(&self) -> OutboxStats {
+        self.outbox_pending.stats()
     }
 
     pub async fn dead_letter_count(&self) -> Result<u64, Error> {

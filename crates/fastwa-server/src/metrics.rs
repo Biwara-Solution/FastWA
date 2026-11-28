@@ -106,21 +106,20 @@ async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError>
     for (status, count) in session_counts(app).await? {
         page.sample(&format!("fastwa_sessions{{status=\"{status}\"}}"), count);
     }
-    if let Ok(outbox) = app.store.outbox_stats() {
-        page.gauge(
-            "fastwa_outbox_pending",
-            "Events waiting for delivery.",
-            outbox.pending,
-        );
-        let age = outbox
-            .oldest_pending_at
-            .map_or(0, |at| now_millis.saturating_sub(at) / MILLIS);
-        page.gauge(
-            "fastwa_outbox_oldest_pending_seconds",
-            "Age of the oldest event waiting for delivery, 0 when none waits.",
-            age,
-        );
-    }
+    let outbox = app.store.outbox_stats();
+    page.gauge(
+        "fastwa_outbox_pending",
+        "Events waiting for delivery.",
+        outbox.pending,
+    );
+    let age = outbox
+        .oldest_pending_at
+        .map_or(0, |at| now_millis.saturating_sub(at) / MILLIS);
+    page.gauge(
+        "fastwa_outbox_oldest_pending_seconds",
+        "Age of the oldest event waiting for delivery, 0 when none waits.",
+        age,
+    );
     if let Ok(held) = app.store.dead_letter_count().await {
         page.gauge(
             "fastwa_webhook_dead_letters",

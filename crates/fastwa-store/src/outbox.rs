@@ -1,14 +1,16 @@
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use fastwa_core::domain::SessionName;
 use fastwa_core::port::{
     Outbox, OutboxEntry, OutboxEvent, Redacted, StateOp, StoreError, UnixMillis,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::signal::{SealedOp, write_ops};
-use crate::{Error, Store};
+use crate::{Error, OutboxStats, Store};
 
 const BODY_COLUMN: &str = "outbox.body";
 const CHAT_LABEL: &str = "outbox.chat";
@@ -22,6 +24,49 @@ struct SealedEvent {
     event: String,
     key: String,
     sealed_body: Vec<u8>,
+}
+
+pub(crate) struct PendingOutbox(Mutex<BTreeMap<i64, u64>>);
+
+impl PendingOutbox {
+    pub(crate) fn load(conn: &Connection) -> Result<Self, Error> {
+        let mut statement = conn.prepare(
+            "SELECT enqueued_at, COUNT(*) FROM outbox WHERE delivered_at IS NULL \
+             GROUP BY enqueued_at",
+        )?;
+        let held = statement
+            .query_map([], |row| Ok((row.get(0)?, unsigned(row.get(1)?))))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self(Mutex::new(held)))
+    }
+
+    fn held(&self) -> MutexGuard<'_, BTreeMap<i64, u64>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn add(&self, enqueued_at: i64, rows: u64) {
+        if rows > 0 {
+            *self.held().entry(enqueued_at).or_default() += rows;
+        }
+    }
+
+    pub(crate) fn remove(&self, enqueued_at: i64) {
+        let mut held = self.held();
+        if let Some(rows) = held.get_mut(&enqueued_at) {
+            *rows -= 1;
+            if *rows == 0 {
+                held.remove(&enqueued_at);
+            }
+        }
+    }
+
+    pub(crate) fn stats(&self) -> OutboxStats {
+        let held = self.held();
+        OutboxStats {
+            pending: held.values().sum(),
+            oldest_pending_at: held.keys().next().map(|at| unsigned(*at)),
+        }
+    }
 }
 
 pub struct PreparedCommit {
@@ -44,10 +89,11 @@ fn body_row_id(session: &str, key: &str) -> String {
 }
 
 impl PreparedCommit {
-    pub fn write(&self, conn: &Connection) -> Result<(), Error> {
+    pub fn write(&self, conn: &Connection) -> Result<usize, Error> {
         write_ops(conn, &self.session, &self.ops)?;
+        let mut inserted = 0;
         for event in &self.events {
-            conn.execute(
+            inserted += conn.execute(
                 "INSERT OR IGNORE INTO outbox \
                  (session, chat, event, event_id, body, due_at, enqueued_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
@@ -61,7 +107,7 @@ impl PreparedCommit {
                 ),
             )?;
         }
-        Ok(())
+        Ok(inserted)
     }
 }
 
@@ -132,7 +178,10 @@ impl Outbox for Store {
         now: UnixMillis,
     ) -> Result<(), StoreError> {
         let prepared = self.prepare_commit(session, &ops, events, now)?;
-        self.write(move |conn| prepared.write(conn)).await?;
+        let at = prepared.now;
+        let inserted = self.write(move |conn| prepared.write(conn)).await?;
+        self.outbox_pending
+            .add(at, u64::try_from(inserted).unwrap_or_default());
         if !ops.is_empty() {
             self.bump_signal_generation();
             self.cache_after_write(session.as_str(), ops);
@@ -184,14 +233,21 @@ impl Outbox for Store {
     }
 
     async fn delivered(&self, id: u64, now: UnixMillis) -> Result<(), StoreError> {
-        self.write(move |conn| {
-            conn.execute(
-                "UPDATE outbox SET body = x'', delivered_at = ?2 WHERE seq = ?1",
-                (signed(id), signed(now)),
-            )?;
-            Ok(())
-        })
-        .await?;
+        let enqueued_at = self
+            .write(move |conn| {
+                Ok(conn
+                    .query_row(
+                        "UPDATE outbox SET body = x'', delivered_at = ?2 \
+                         WHERE seq = ?1 AND delivered_at IS NULL RETURNING enqueued_at",
+                        (signed(id), signed(now)),
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()?)
+            })
+            .await?;
+        if let Some(enqueued_at) = enqueued_at {
+            self.outbox_pending.remove(enqueued_at);
+        }
         Ok(())
     }
 
@@ -208,9 +264,16 @@ impl Outbox for Store {
     }
 
     async fn dead_letter(&self, id: u64) -> Result<(), StoreError> {
-        let moved = self
+        let (moved, was_pending) = self
             .write(move |conn| {
                 let seq = signed(id);
+                let was_pending: Option<i64> = conn
+                    .query_row(
+                        "SELECT enqueued_at FROM outbox WHERE seq = ?1 AND delivered_at IS NULL",
+                        [seq],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
                 let moved = conn.execute(
                     "INSERT OR IGNORE INTO dead_letters \
                      (seq, session, chat, event, event_id, body, attempts, enqueued_at) \
@@ -219,9 +282,12 @@ impl Outbox for Store {
                     [seq],
                 )?;
                 conn.execute("DELETE FROM outbox WHERE seq = ?1", [seq])?;
-                Ok(moved)
+                Ok((moved, was_pending))
             })
             .await?;
+        if let Some(enqueued_at) = was_pending {
+            self.outbox_pending.remove(enqueued_at);
+        }
         self.dead_letters_moved
             .fetch_add(u64::try_from(moved).unwrap_or_default(), Ordering::Relaxed);
         Ok(())

@@ -52,6 +52,7 @@ pub struct Store {
     signal_cache: Mutex<cache::ByteLru>,
     signal_generation: AtomicU64,
     dead_letters_moved: AtomicU64,
+    outbox_pending: outbox::PendingOutbox,
 }
 
 impl Store {
@@ -63,6 +64,7 @@ impl Store {
         backup::sweep_snapshots(path);
         let conn = db::open(path)?;
         let key_mac_secret = keys::load_mac_secret(&conn)?;
+        let outbox_pending = outbox::PendingOutbox::load(&conn)?;
         let writer = writer::Writer::start(conn)?;
         Ok(Self {
             path: path.to_owned(),
@@ -74,6 +76,7 @@ impl Store {
             signal_cache: Mutex::new(cache::ByteLru::new(budget)),
             signal_generation: AtomicU64::new(0),
             dead_letters_moved: AtomicU64::new(0),
+            outbox_pending,
         })
     }
 

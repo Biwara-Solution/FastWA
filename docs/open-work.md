@@ -249,9 +249,9 @@
   to call rollback with `confirmNotImported: true` or confirm. Pending webhook events of a confirmed session are dropped as delivered,
   like those of a deleted session.
 - `fastwa-server` metrics: `/metrics` is open on its own port with no key, so the port must stay on the
-  private overlay. `fastwa_outbox_oldest_pending_seconds` runs one query over the pending rows on every
-  scrape; if a long Wavely outage leaves hundreds of thousands pending, scrape less often or keep the
-  oldest pending row in a counter. `fastwa_webhook_dead_total` counts moves since the process started and
+  private overlay. `fastwa_outbox_pending` and `fastwa_outbox_oldest_pending_seconds` come from a map of pending
+  rows held in memory, rebuilt from one query at start, so a scrape runs no query for them. The dead-letter
+  count and the last-backup time still run a small query per scrape. `fastwa_webhook_dead_total` counts moves since the process started and
   restarts at 0, so alert on `fastwa_webhook_dead_letters`, the rows still held. The clock-drift alert
   compares the worker with the Prometheus server, so it is only as right as that server's clock.
 
