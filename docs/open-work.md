@@ -288,3 +288,9 @@
   open the shared-cache patch as its own plan. The fake never answers a send with an error, so the resend
   and unconfirmed paths are not soaked. The test samples process RSS, not the cgroup figure the memory
   budget is judged on.
+- Wavely production, 2026-11-28: the nodes keep swap on (node-a and node-b use 1 to 1.5 GB of it, so
+  `swapoff -a` could make the kernel kill production services), and `kernel.core_pattern` still pipes to
+  apport. The workers set `PR_SET_DUMPABLE` to 0 and `ulimits core 0`, so apport gets no core from them, but
+  a key page can reach swap. Turn swap off when the nodes get the memory, then set `core_pattern` to a plain
+  file name through Swarm-Infrastructure's Ansible, not by hand. The stack has no process limit, see
+  [security.md](security.md#container-flags).
