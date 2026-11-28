@@ -1,6 +1,6 @@
 # Operations
 
-What an operator does with a running worker: backups, metrics and alerts, and five incident runbooks.
+What an operator does with a running worker: backups, metrics and alerts, five incident runbooks, and the soak results that size a worker.
 
 | Incident | Runbook |
 | --- | --- |
@@ -135,3 +135,67 @@ Migrations run when the worker opens the store. Two of them delete rows because 
 - `0014_sends_by_key.sql` empties the send ledger. Its rows had no API key or session, so a replay under the new rules could not match them. A send that was `pending` is not settled at start, and a key that was `sent` can be used again.
 - `0015_pending_inbound_stamp.sql` deletes the `pending_inbound` Signal rows. Rows written before the timestamp prefix have no prefix, so the code read the first 8 bytes of the message as a time and cut them from the payload. A message that was decrypted but not yet committed when the worker stopped is not replayed from that row.
 
+## Soak
+
+The soak in `tests/drills/soak.rs` ([drills](drills.md#soak)) runs 300 sessions in one worker process against the fake `Protocol`. It measures what FastWA itself holds per session. The whatsapp-rust per-client caches are not in these numbers, because the fake replaces the library. They come from the canary `fastwa1`.
+
+Setup of the runs below: the gate container's Linux on Docker Desktop, `docker run --memory 1g --cpus 2`, a release build without LTO, 20 inbound messages and 5 API sends per second across the 300 sessions, webhooks to a receiver in the test.
+
+Runs before the fixes, on the commit `test(drills): soak`:
+
+| Run | RSS with sessions up | After warm-up | End | Result |
+| --- | --- | --- | --- | --- |
+| 60 s smoke, `MALLOC_ARENA_MAX=2` | 27.7 MB | 34.0 MB (15 s) | 34.9 MB | Passed: 1188 events in, 1188 out, none duplicated, 295 sends. |
+| 60 s smoke, default malloc | 30.4 MB | 34.5 MB (15 s) | 77.4 MB | Failed on growth. |
+| 1 h, default malloc | 30.9 MB | n/a | 358 MB at 9.5 min | Stopped by hand at 9.5 min: it grew 30 to 358 MB, about 34 MB a minute, and would have hit the 1 GiB limit. |
+| 1 h, `MALLOC_ARENA_MAX=2` | 27.8 MB | 146.0 MB (15 min) | 167.6 MB | Failed: RSS grew 30.4% from the post warm-up mean to the end mean, and 3 of 69,847 events arrived twice. |
+
+Runs after the fixes, which are the admin key check without Argon2 (`fix(auth)`), `MALLOC_ARENA_MAX=2` as the image sets it, and the webhook sender (`fix(webhooks)`):
+
+| Run | RSS with sessions up | After warm-up | End | Result |
+| --- | --- | --- | --- | --- |
+| 60 s smoke | 11.8 MB | 14.3 MB (15 s) | 15.5 MB | Passed: growth 8.4%, 1201 events in, 1201 out, none duplicated, 301 sends. |
+| 1 h, 15 min warm-up | 9.9 MB | 23.5 MB (15 min) | 29.0 MB | Failed the 10% rule: growth 27.5% of a 22.7 MB base, a rise of 5.5 MB. 71,384 events in, 71,384 out, none duplicated, 16,946 sends. |
+| 1 h, default malloc | 11.3 MB | 31.7 MB (15 min) | 44.3 MB at 16.5 min | Stopped by hand: the thread count went from 19 to 38 and RSS rose 13 MB in 90 s. The run had not set `MALLOC_ARENA_MAX`, which the image sets. |
+
+The process held 2.0 MB before the first session. In the 1 h run after the fixes, RSS sampled every 30 s, by 10 minute window:
+
+| Minutes | 0 | 10 | 20 | 30 | 40 | 50 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Mean MB | 20.9 | 23.3 | 25.1 | 29.0 | 29.0 | 29.0 |
+
+The series has no swings. It sat between 22.8 and 24.4 MB from minute 4 to minute 23, rose in two steps to 29.7 MB by minute 31, and then stayed within 0.03 MB until the end, 29 minutes. The rise coincided with the WAL file growing from 4.1 to 4.6 MB and the database passing about 30 MB. SQLite gives the writer and each of the 4 readers a page cache, so a cap of about 10 MB that fills as the database grows would explain it, but the run did not prove that. The 10% rule compares the first 10 samples after the warm-up with the last 10, and a one-time step of 5.5 MB is 27.5% of a 22.7 MB base, so the rule fails on a shape that is flat. The plan's 6 h run with a 1 h warm-up is the check that settles it. It has not been done.
+
+All 71,384 inbound events reached the receiver once. All 16,946 sends answered 201 and reached the protocol once each. The database file held 70.9 MB at the end. The 3 repeated events of the first 1 h run came from the webhook sender, see [Repeated webhook events](#repeated-webhook-events).
+
+### Per-session memory
+
+Before the fixes, with sessions up, RSS minus the 1.9 MB start was 25.9 MB, or 88 KB per session. About 19.5 MB of that was one Argon2 block, so FastWA's own state was about 20 KB per session. After the fixes the block is gone: sessions up is 9.9 MB, 7.9 MB over the 2.0 MB start, or 27 KB per session. The heap profile of the earlier run agrees: 4.5 MB live at the end, 15 KB per session. The design budgets 3 MB per session. The gap is the library, which the canary has to size.
+
+### Owners of the bytes
+
+From a 150 s run with `dhat` as the allocator, 10 inbound and 2 sends per second, grouped by the innermost frame in our own code. Live at the end, 4.5 MB in total:
+
+| Owner | Live at end | Per session | What it is |
+| --- | --- | --- | --- |
+| `tests/support/fakes.rs` | 2.79 MB | 9.3 KB | The fake protocol's 16 slot event channel for each session. The real adapter has its own channel in this place. |
+| `fastwa-server/src/webhooks.rs` | 0.83 MB | 2.8 KB | Per-session state of the webhook sender. |
+| `fastwa-server/src/sessions.rs` | 0.67 MB | 2.2 KB | The task that runs each session. |
+| `tests/drills/soak.rs` | 0.10 MB | 0.3 KB | The test's own receiver and counters. |
+| `fastwa-core/src/sessions.rs`, `fastwa-core/src/domain.rs` | 0.06 MB | 0.2 KB | Session state and names. |
+
+Nothing in `fastwa-store` is live per session: the store cache holds no Signal keys, because the fake protocol creates none. The outbox is on disk; its rows do not stay in memory.
+
+At the heap's peak of 24.9 MB, 19.9 MB belonged to `fastwa-store/src/keys.rs`: the Argon2 block (19 MiB) that checked an API key. That block was not per session, and no request allocates it any more.
+
+### Memory that the process kept after Argon2
+
+Before the fix, a request with the worker key that had not been checked in the last 30 seconds ran Argon2, which allocates 19 MiB, on a tokio blocking thread. The allocator freed it, but glibc kept the pages: each blocking thread has its own malloc arena, and the arenas are limited by the host's core count, not by `--cpus`. RSS grew by about 20 MB every 30 seconds until each blocking thread had kept a block.
+
+The worker now compares a request against an HMAC of the key held in memory, so a request runs no Argon2. Argon2 runs once at each start and once for each worker key rotation. The image also sets `MALLOC_ARENA_MAX=2`, so glibc keeps at most two arenas whatever the host's core count. Without the setting, the run after the fixes still rose 13 MB in 90 seconds when its blocking threads doubled from 19 to 38. The soak must run with `-e MALLOC_ARENA_MAX=2` to match the image.
+
+### Repeated webhook events
+
+The first 1 h run delivered 3 of 69,847 events twice to a receiver that always answered `204`. The cause was in the sender. Each poll read the due rows from the outbox, then launched every row that was not in the set of events in flight. A delivery that finished between the read and the launch had already marked its row delivered and left the set, so the stale snapshot still held it and the sender posted it again. Delivery is at least once, but this was not a retry. The soak receiver's accounting was right.
+
+A finished event now stays in the set until the start of the next poll, and a snapshot taken after that point no longer holds it. `tests/webhooks/delivery.rs` queues 2000 events across 20 sessions while the poll runs and advances the fake clock. Before the fix it sent 2270 to 3344 requests in 4 of 4 runs. After the fix it sends 2000 in every run, and the 1 h soak delivered 71,384 of 71,384 once each.

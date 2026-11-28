@@ -65,3 +65,4 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 libc = "0.2"
 tokio-util = { version = "0.7", default-features = false, features = ["io"] }
 ureq = { version = "3", default-features = false, features = ["rustls", "socks-proxy"] }
+dhat = "0.3"

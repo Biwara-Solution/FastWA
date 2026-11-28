@@ -115,6 +115,8 @@ pub struct FakeProtocol {
     refuse_code: Mutex<Option<u16>>,
     pair_code: Mutex<String>,
     keep_open: AtomicBool,
+    discard_calls: AtomicBool,
+    text_sends: AtomicU64,
     open_events: Mutex<HashMap<SessionName, mpsc::Sender<ProtocolEvent>>>,
     start_gate: watch::Sender<bool>,
     stop_gate: watch::Sender<bool>,
@@ -136,6 +138,8 @@ impl FakeProtocol {
             refuse_code: Mutex::new(None),
             pair_code: Mutex::new("ABCD-EFGH".to_owned()),
             keep_open: AtomicBool::new(false),
+            discard_calls: AtomicBool::new(false),
+            text_sends: AtomicU64::new(0),
             open_events: Mutex::new(HashMap::new()),
             start_gate: watch::channel(true).0,
             stop_gate: watch::channel(true).0,
@@ -146,6 +150,15 @@ impl FakeProtocol {
 
     pub fn keep_events_open(&self) {
         self.keep_open.store(true, Ordering::SeqCst);
+    }
+
+    pub fn discard_calls(&self) {
+        self.discard_calls.store(true, Ordering::SeqCst);
+    }
+
+    #[must_use]
+    pub fn text_sends(&self) -> u64 {
+        self.text_sends.load(Ordering::SeqCst)
     }
 
     pub async fn emit(&self, session: &SessionName, event: ProtocolEvent) {
@@ -223,7 +236,9 @@ impl FakeProtocol {
     }
 
     fn record(&self, call: Call) -> Result<(), ProtocolError> {
-        locked(&self.calls).push(call);
+        if !self.discard_calls.load(Ordering::SeqCst) {
+            locked(&self.calls).push(call);
+        }
         match *locked(&self.refuse_code) {
             Some(code) => Err(ProtocolError::Refused { code }),
             None => Ok(()),
@@ -292,6 +307,7 @@ impl Protocol for FakeProtocol {
         id: &MessageId,
         _text: &str,
     ) -> Result<(), ProtocolError> {
+        self.text_sends.fetch_add(1, Ordering::SeqCst);
         self.record(Call::SendText {
             session: session.clone(),
             chat: chat.clone(),

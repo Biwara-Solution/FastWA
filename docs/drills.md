@@ -1,10 +1,11 @@
 # Drills
 
-Two drills run against a FastWA container that holds real, paired sessions. A third, the image drill, starts its own container and needs no session. They live in `tests/drills`, are `#[ignore]`, and `cargo test --workspace` skips them.
+Two drills run against a FastWA container that holds real, paired sessions. The image drill starts its own container and needs no session. The soak runs 300 fake sessions inside the test process. They live in `tests/drills`, are `#[ignore]`, and `cargo test --workspace` skips them.
 
 - **Crash drill** (`crash.rs`): kills the container with `SIGKILL` ten times during inbound traffic and checks that no inbound message is lost.
 - **Restart drill** (`restart.rs`): restarts the container with every session connected and checks that memory stays under the limit.
 - **Image drill** (`image.rs`): starts the image with the stack file's container flags and checks that core dumps are off and the worker is not dumpable.
+- **Soak** (`soak.rs`): 300 sessions in one in-process worker for hours, with traffic, RSS samples and a heap profile. It needs no WhatsApp account and no Docker on the host. See [Soak](#soak).
 
 A drill never sends a message and holds no phone number in code. The chat id comes from the environment.
 
@@ -89,3 +90,48 @@ It then reads from inside the container with `docker exec`:
 Run it on the host that runs Docker. When `deploy/wavely-stack.yml` exists, keep its `ulimits`, `cap_drop` and `security_opt` equal to the flags in `start`.
 
 First run, 2026-11-28, against the local `fastwa:dev` image: it passed. `Max core file size` read `0 0` for `tini` and for `fastwa`, `/proc/<pid>/environ` of `tini` was readable and that of `fastwa` answered `Permission denied`.
+
+## Soak
+
+`soak.rs` starts the real store, routes, session loop and webhook sender in the test process, with the fake `Protocol` from `tests/support` in place of whatsapp-rust. whatsapp-rust's mock server is a private image, so the soak does not use it. It creates 300 sessions through `POST /api/sessions`, each with a webhook to a receiver inside the test, then runs three kinds of traffic until `FASTWA_SOAK_SECS` pass:
+
+- inbound messages, spread round-robin over all sessions at `FASTWA_SOAK_INBOUND_PER_SEC`;
+- `POST /api/sendText` with a fresh `Idempotency-Key`, at `FASTWA_SOAK_SENDS_PER_SEC`;
+- one webhook per inbound message, delivered by the real sender to the receiver.
+
+A sampler thread reads `VmRSS` from `/proc/self/status` every `FASTWA_SOAK_SAMPLE_SECS` and appends `elapsed_secs,rss_kb,injected,received,sent` to `soak-rss.csv`. After the traffic stops, the test waits up to 5 minutes for every event to arrive, then fails when:
+
+- RSS grew more than 10% between the first samples after the warm-up and the last ones (mean of up to 10 samples each);
+- an inbound event never reached the receiver, or reached it twice. Message ids are `M<sequence>` per session, and the receiver tracks the next expected sequence per session, so its memory does not grow with the run;
+- a send answered anything but 201, or the fake protocol saw a different number of sends than the API acknowledged.
+
+The fake protocol never answers a send with an error, so retry and resend paths are not covered. Because the fake replaces the library, the library's per-client caches are not exercised. Per-session memory of the real library, and traffic from real numbers, come from the canary `fastwa1`, which is already running.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `FASTWA_SOAK_SECS` | `21600` | How long traffic runs. |
+| `FASTWA_SOAK_SAMPLE_SECS` | `30` | RSS sampling interval. |
+| `FASTWA_SOAK_WARMUP_SECS` | the smaller of `3600` and a quarter of `FASTWA_SOAK_SECS` | Samples before this are ignored by the growth check. A 6 hour run uses the plan's hour one. |
+| `FASTWA_SOAK_INBOUND_PER_SEC` | `20` | Inbound messages per second across all sessions. |
+| `FASTWA_SOAK_SENDS_PER_SEC` | `5` | API sends per second across all sessions. |
+| `FASTWA_SOAK_OUT` | `.` | Directory for `soak-rss.csv`, `dhat-heap.json` and `soak-heap-owners.csv`. |
+
+### Run
+
+Build in release, so RSS is not that of an unoptimised build. The root profile links with LTO, which needs more memory than most laptops give a build, so turn it off for the soak:
+
+```
+CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16   cargo test --release -p fastwa-tests --test drills --no-run
+```
+
+Then run the binary it prints, inside the memory and CPU limits of a worker:
+
+```
+docker run --rm --memory 1g --cpus 2 -v <out dir>:/out -e FASTWA_SOAK_OUT=/out   -e MALLOC_ARENA_MAX=2 -e FASTWA_SOAK_SECS=3600 <image holding the binary> <binary> --ignored --nocapture soak
+```
+
+The test prints lines starting `SOAK` with the RSS at each stage, the megabytes per session, and the event counts.
+
+### Heap profile
+
+Build with `--features dhat-heap` and `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`. That installs `dhat` as the global allocator of the `drills` test target only, which needs no unsafe code. When the traffic stops, the test writes `dhat-heap.json`, then groups the bytes still live by the innermost stack frame in our own code and prints the top 15 owners, also in `soak-heap-owners.csv`. dhat slows the process several times over and adds its own bookkeeping, so take RSS from a run without it and the owners from a run with it, at a lower rate and for a few minutes.

@@ -277,3 +277,14 @@
   `null` at the next start. The media keys live only in the download task, and the held row keeps just the
   event body, so the download cannot be run again. Keeping a sealed `MediaRef` with the held row would let the
   start re-run it after the session connects.
+
+- Soak, 2026-11-28, RSS rule: after the Argon2 fix and `MALLOC_ARENA_MAX=2`, the 1 h run rose 5.5 MB (27.5%
+  of a 22.7 MB base) in two steps between minutes 23 and 31 and then held 29.0 MB for 29 minutes, so the 10%
+  rule fails on a flat series with a small base. Run the plan's 6 hour soak with the 1 hour warm-up before
+  judging. If the step is the SQLite page cache filling as the database grows, set `cache_size` on the
+  writer and the 4 readers and say so in `docs/operations.md`. The run did not prove the cause.
+- Soak, 2026-11-28, coverage: the fake `Protocol` replaces whatsapp-rust, so the library's per-client caches
+  are not measured. Read the per-session figure from the canary `fastwa1`. If the library's caches lead,
+  open the shared-cache patch as its own plan. The fake never answers a send with an error, so the resend
+  and unconfirmed paths are not soaked. The test samples process RSS, not the cgroup figure the memory
+  budget is judged on.
