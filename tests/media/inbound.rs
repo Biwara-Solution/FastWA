@@ -401,3 +401,36 @@ async fn a_file_whose_plaintext_hash_differs_from_the_message_fails_the_download
 
     assert!(outcome.is_err());
 }
+
+struct HangingDownloader;
+
+#[async_trait]
+impl fastwa_core::port::MediaDownloader for HangingDownloader {
+    async fn download(
+        &self,
+        _media: &MediaRef,
+        _spool: &Arc<dyn Spool>,
+        _file: fastwa_core::port::SpoolId,
+    ) -> Result<(), fastwa_core::port::ProtocolError> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn a_download_cut_short_leaves_no_spool_file() {
+    use fastwa_core::port::MediaIntake;
+    let rig = working_rig().await;
+    let session = SessionName::try_from("alpha").unwrap();
+    let chat = ChatId::try_from(CHAT).unwrap();
+
+    let cut = tokio::time::timeout(
+        Duration::from_millis(50),
+        rig.state
+            .files
+            .receive(&session, &chat, image_ref("/v/t/hang"), &HangingDownloader),
+    )
+    .await;
+
+    assert!(cut.is_err());
+    assert_eq!(rig.state.spool.files(), 0);
+}

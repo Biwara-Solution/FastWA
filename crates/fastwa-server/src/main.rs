@@ -25,6 +25,7 @@ use tracing::level_filters::LevelFilter;
 
 const CAPACITY_REFRESH: Duration = Duration::from_secs(5);
 const DATABASE_FILE: &str = "fastwa.db";
+const HELD_SWEEP: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error)]
 enum StartError {
@@ -94,7 +95,10 @@ async fn start_delivery(
     clock: &Arc<SystemClock>,
     config: &Config,
 ) -> JoinHandle<()> {
-    match store.release_held(clock.now_millis()).await {
+    match store
+        .release_held(clock.now_millis(), clock.now_millis())
+        .await
+    {
         Ok(0) => {}
         Ok(released) => tracing::warn!(released, "events held for a download were released"),
         Err(error) => tracing::warn!(%error, "held events were not released"),
@@ -109,6 +113,19 @@ async fn start_delivery(
         .with_file_lifetime(config.files_lifetime),
     );
     tokio::spawn(sender.run())
+}
+
+async fn release_stale_held(store: Arc<Store>, clock: Arc<SystemClock>, grace: Duration) {
+    loop {
+        tokio::time::sleep(HELD_SWEEP).await;
+        let now = clock.now_millis();
+        let held_before = now.saturating_sub(u64::try_from(grace.as_millis()).unwrap_or(u64::MAX));
+        match store.release_held(now, held_before).await {
+            Ok(0) => {}
+            Ok(released) => tracing::warn!(released, "stale held events were released"),
+            Err(error) => tracing::warn!(%error, "stale held events were not released"),
+        }
+    }
 }
 
 async fn run(config: Config) -> Result<(), StartError> {
@@ -151,6 +168,7 @@ async fn run(config: Config) -> Result<(), StartError> {
         clock: clock.clone(),
         capacity: capacity.clone(),
         files: Some(files.clone()),
+        download_timeout: config.media_download_timeout,
     };
     let protocol = Arc::new(WhatsappProtocol::new(store.clone()).with_inbound(inbound));
     let delivery = start_delivery(&store, &clock, &config).await;
@@ -164,6 +182,11 @@ async fn run(config: Config) -> Result<(), StartError> {
         tracing::warn!(%error, "pending sends were not settled");
     }
     tokio::spawn(sending::maintain(state.messages.clone()));
+    let held_sweep = tokio::spawn(release_stale_held(
+        state.store.clone(),
+        clock.clone(),
+        state.config.media_download_timeout + HELD_SWEEP,
+    ));
     tokio::spawn(files::maintain(files));
     audit::spawn_sweep(&state, clock.clone());
     let watcher = tokio::spawn({
@@ -192,6 +215,7 @@ async fn run(config: Config) -> Result<(), StartError> {
     )
     .await;
     watcher.abort();
+    held_sweep.abort();
     metrics.abort();
     if tokio::time::timeout(SESSION_CLOSE, sessions::stop_all(&state))
         .await

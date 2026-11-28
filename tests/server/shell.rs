@@ -130,6 +130,7 @@ fn config_reads_waha_names_and_applies_defaults() {
     assert_eq!(defaults.max_body_bytes, 1_048_576);
     assert_eq!(defaults.concurrent_starts, 8);
     assert_eq!(defaults.start_deadline, Duration::from_secs(60));
+    assert_eq!(defaults.media_download_timeout, Duration::from_secs(120));
     assert_eq!(defaults.admin_key.expose(), ADMIN_KEY);
     assert_eq!(defaults.worker_id, None);
 
@@ -151,6 +152,7 @@ fn config_refuses_a_missing_key_and_unreadable_values() {
         ("FASTWA_MAX_BODY_BYTES", "0"),
         ("FASTWA_RATE_LIMIT_BURST", "-1"),
         ("FASTWA_START_DEADLINE_SECONDS", "0"),
+        ("FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS", "0"),
         ("FASTWA_MASTER_KEY", "abcd"),
         ("FASTWA_WEBHOOK_ALLOW", "https://channels:8080/hooks"),
         ("FASTWA_LOG_LEVEL", "loud"),

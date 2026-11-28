@@ -156,12 +156,17 @@ impl Store {
         })
     }
 
-    pub async fn release_held(&self, now: UnixMillis) -> Result<u64, Error> {
+    pub async fn release_held(
+        &self,
+        now: UnixMillis,
+        held_before: UnixMillis,
+    ) -> Result<u64, Error> {
         let released = self
             .write(move |conn| {
                 Ok(conn.execute(
-                    "UPDATE outbox SET due_at = ?1 WHERE due_at = ?2 AND delivered_at IS NULL",
-                    (signed(now), HELD),
+                    "UPDATE outbox SET due_at = ?1 \
+                     WHERE due_at = ?2 AND enqueued_at <= ?3 AND delivered_at IS NULL",
+                    (signed(now), HELD, signed(held_before)),
                 )?)
             })
             .await?;

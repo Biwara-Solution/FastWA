@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use fastwa_core::capacity::Capacity;
@@ -7,8 +8,8 @@ use fastwa_core::events::outbox_events;
 use fastwa_core::media::resolve_media;
 use fastwa_core::messages::record_event;
 use fastwa_core::port::{
-    Clock, Me, MediaDownloader, MediaIntake, MessageStore, Outbox, ProtocolEvent, StoreError,
-    UnixMillis,
+    Clock, Me, MediaDownloader, MediaIntake, MessageStore, Outbox, OutboxEvent, ProtocolEvent,
+    StoreError, UnixMillis,
 };
 use whatsapp_rust::InboundDurabilityHook;
 use whatsapp_rust::anyhow;
@@ -26,7 +27,11 @@ pub struct Inbound {
     pub clock: Arc<dyn Clock>,
     pub capacity: Arc<Capacity>,
     pub files: Option<Arc<dyn MediaIntake>>,
+    pub download_timeout: Duration,
 }
+
+const RELEASE_ATTEMPTS: u32 = 4;
+const RELEASE_BACKOFF: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 pub enum InboundError {
@@ -54,13 +59,59 @@ async fn download_then_release(
     me: Option<Me>,
     queued_at: UnixMillis,
 ) {
-    let resolved = resolve_media(&*files, &session, &*downloader, event).await;
-    let released_at = inbound.clock.now_millis();
-    for entry in outbox_events(&session, &resolved, queued_at, me.as_ref()) {
-        let _ = inbound
-            .outbox
-            .release(&session, &entry.key, entry.body, released_at)
-            .await;
+    let held = outbox_events(&session, &event, queued_at, me.as_ref());
+    let mut guard = ReleaseOnDrop {
+        inbound: inbound.clone(),
+        session: session.clone(),
+        held: held.clone(),
+    };
+    let download = resolve_media(&*files, &session, &*downloader, event);
+    let entries = match tokio::time::timeout(inbound.download_timeout, download).await {
+        Ok(resolved) => outbox_events(&session, &resolved, queued_at, me.as_ref()),
+        Err(_) => held,
+    };
+    release_all(&inbound, &session, entries).await;
+    guard.held.clear();
+}
+
+async fn release_all(inbound: &Inbound, session: &SessionName, entries: Vec<OutboxEvent>) {
+    for entry in entries {
+        let mut delay = RELEASE_BACKOFF;
+        for attempt in 1..=RELEASE_ATTEMPTS {
+            let released_at = inbound.clock.now_millis();
+            let released = inbound
+                .outbox
+                .release(session, &entry.key, entry.body.clone(), released_at)
+                .await;
+            if released.is_ok() {
+                break;
+            }
+            if attempt == RELEASE_ATTEMPTS {
+                tracing::warn!("a held event was not released, the next sweep will release it");
+            } else {
+                tokio::time::sleep(delay).await;
+                delay *= 2;
+            }
+        }
+    }
+}
+
+struct ReleaseOnDrop {
+    inbound: Inbound,
+    session: SessionName,
+    held: Vec<OutboxEvent>,
+}
+
+impl Drop for ReleaseOnDrop {
+    fn drop(&mut self) {
+        if self.held.is_empty() {
+            return;
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let (inbound, session) = (self.inbound.clone(), self.session.clone());
+            let held = std::mem::take(&mut self.held);
+            runtime.spawn(async move { release_all(&inbound, &session, held).await });
+        }
     }
 }
 

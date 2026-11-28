@@ -739,6 +739,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-websockets",
+ "tracing",
  "ureq",
  "whatsapp-rust",
 ]

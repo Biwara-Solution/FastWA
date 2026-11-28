@@ -32,6 +32,20 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 const PIECE_BYTES: usize = 64 * 1024;
 const QUEUED_PIECES: usize = 4;
 
+struct Unfinished<'a> {
+    spool: &'a FileSpool,
+    file: SpoolId,
+    kept: bool,
+}
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        if !self.kept {
+            self.spool.remove(self.file);
+        }
+    }
+}
+
 pub struct Files {
     spool: Arc<FileSpool>,
     store: Arc<Store>,
@@ -125,12 +139,16 @@ impl MediaIntake for Files {
         let Ok(file) = self.spool.create() else {
             return media;
         };
+        let mut unfinished = Unfinished {
+            spool: &self.spool,
+            file,
+            kept: false,
+        };
         let mut raw = [0_u8; TOKEN_BYTES];
         let spool: Arc<dyn Spool> = self.spool.clone();
         if downloader.download(&media, &spool, file).await.is_err()
             || getrandom::fill(&mut raw).is_err()
         {
-            self.spool.remove(file);
             return media;
         }
         let token = hex(&raw);
@@ -140,7 +158,6 @@ impl MediaIntake for Files {
             .saturating_add(millis(RETRY_WINDOW))
             .saturating_add(millis(self.lifetime));
         let Ok(key) = self.spool.export_key(file) else {
-            self.spool.remove(file);
             return media;
         };
         let stored = self
@@ -157,9 +174,9 @@ impl MediaIntake for Files {
             })
             .await;
         if stored.is_err() {
-            self.spool.remove(file);
             return media;
         }
+        unfinished.kept = true;
         media.url = Some(format!("{}/api/files/{token}", self.base_url));
         media
     }

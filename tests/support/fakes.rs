@@ -534,10 +534,21 @@ impl SessionStore for FakeSessionStore {
 pub struct FakeOutbox {
     entries: Mutex<Vec<OutboxEntry>>,
     dead: Mutex<Vec<OutboxEntry>>,
+    released: Mutex<Vec<String>>,
+    failing_releases: AtomicUsize,
     next_id: AtomicU64,
 }
 
 impl FakeOutbox {
+    pub fn fail_next_releases(&self, count: usize) {
+        self.failing_releases.store(count, Ordering::SeqCst);
+    }
+
+    #[must_use]
+    pub fn released(&self) -> Vec<String> {
+        locked(&self.released).clone()
+    }
+
     #[must_use]
     pub fn dead_letters(&self) -> Vec<OutboxEntry> {
         locked(&self.dead).clone()
@@ -588,10 +599,15 @@ impl Outbox for FakeOutbox {
     async fn release(
         &self,
         _session: &SessionName,
-        _key: &str,
+        key: &str,
         _body: Redacted,
         _now: UnixMillis,
     ) -> Result<(), StoreError> {
+        if self.failing_releases.load(Ordering::SeqCst) > 0 {
+            self.failing_releases.fetch_sub(1, Ordering::SeqCst);
+            return Err(StoreError::Failed("release refused".into()));
+        }
+        locked(&self.released).push(key.to_owned());
         Ok(())
     }
 

@@ -20,6 +20,7 @@ const DEFAULT_MAX_BODY_BYTES: usize = 1_048_576;
 const DEFAULT_MAX_MEDIA_BYTES: u64 = 25 * 1024 * 1024;
 const DEFAULT_SPOOL_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const DEFAULT_FILES_LIFETIME_SECONDS: u64 = 600;
+const DEFAULT_MEDIA_DOWNLOAD_TIMEOUT_SECONDS: u64 = 120;
 const DEFAULT_BASE_URL: &str = "http://localhost:3000";
 const DEFAULT_FFMPEG_PATH: &str = "/usr/local/bin/ffmpeg";
 const DEFAULT_SCRATCH_DIR: &str = "/scratch";
@@ -151,6 +152,7 @@ pub struct Config {
     pub rate_burst: u32,
     pub concurrent_starts: usize,
     pub start_deadline: Duration,
+    pub media_download_timeout: Duration,
     pub audit_retention: Duration,
     pub resend_pending: bool,
     pub worker_id: Option<String>,
@@ -302,6 +304,11 @@ impl Config {
                 &lookup,
                 "FASTWA_START_DEADLINE_SECONDS",
                 &DEFAULT_START_DEADLINE.as_secs().to_string(),
+            )?),
+            media_download_timeout: Duration::from_secs(positive(
+                &lookup,
+                "FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS",
+                &DEFAULT_MEDIA_DOWNLOAD_TIMEOUT_SECONDS.to_string(),
             )?),
             audit_retention: Duration::from_secs(
                 positive::<u64>(

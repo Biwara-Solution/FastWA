@@ -81,7 +81,7 @@ A `message` or `message.any` for a photo, video, voice note or document has `has
 }
 ```
 
-`url` is `WAHA_BASE_URL`, `/api/files/` and a random 128-bit token; see [media.md](media.md). `filename` is the document's name and `null` for other kinds. When the download fails, the file does not match the hashes in the message, or the spool is full, `hasMedia` stays true and `media` is `null`: no URL is ever given for a file that was not verified. A message with no media has no `media` field. The caption is the `body`.
+`url` is `WAHA_BASE_URL`, `/api/files/` and a random 128-bit token; see [media.md](media.md). `filename` is the document's name and `null` for other kinds. When the download fails, takes longer than `FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS`, the file does not match the hashes in the message, or the spool is full, `hasMedia` stays true and `media` is `null`: no URL is ever given for a file that was not verified. A download that panics or is aborted releases its event the same way. If the store refuses the release, the worker tries again up to four times, 0.1 s, 0.2 s and 0.4 s apart, and then logs that it gave up. A sweep every 60 seconds releases any event still held after the timeout plus 60 seconds, so no event stays held. A worker that stops during a download releases the events it held at the next start, with `media` `null`: the file's keys are in memory only and never reach the store, so the download cannot be run again after a restart. A message with no media has no `media` field. The caption is the `body`.
 
 ## What FastWA does with each answer
 

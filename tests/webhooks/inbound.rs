@@ -10,7 +10,7 @@ use fastwa_core::port::{
     Spool, SpoolId, StateOp,
 };
 use fastwa_store::{MasterKey, Store};
-use fastwa_tests::fakes::{FakeClock, FakeStats, fixture_me};
+use fastwa_tests::fakes::{FakeClock, FakeOutbox, FakeStats, fixture_me};
 use fastwa_whatsapp::{Inbound, commit_inbound, commit_inbound_with};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -25,6 +25,7 @@ use whatsapp_rust::types::message::MessageSource;
 const PENDING: &str = "pending_inbound";
 const SEPARATOR: char = '\u{1f}';
 const NOW: u64 = 1_790_000_000_000;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn session() -> SessionName {
     SessionName::try_from("alpha").unwrap()
@@ -98,6 +99,7 @@ fn gate(store: &Arc<Store>, stats: &Arc<FakeStats>) -> Inbound {
         clock: Arc::new(FakeClock::new(NOW)),
         capacity: Arc::new(Capacity::new(stats.clone())),
         files: None,
+        download_timeout: DOWNLOAD_TIMEOUT,
     }
 }
 
@@ -345,11 +347,99 @@ async fn events_held_when_the_worker_died_are_released_with_media_null_at_start(
     receive_image(&store, &intake, "3EB0000000000023").await;
     assert_eq!(store.due(NOW, 10).await.unwrap().len(), 0);
 
-    assert_eq!(store.release_held(NOW).await.unwrap(), 2);
+    assert_eq!(store.release_held(NOW, NOW).await.unwrap(), 2);
     let payload = head_payload(&store).await;
     intake.gate.notify_one();
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     assert_eq!(payload["media"], Value::Null);
     assert_eq!(head_payload(&store).await["media"], Value::Null);
+}
+
+async fn receive_image_with(inbound: &Inbound, id: &str) {
+    let batch = [image_inbound(Jid::pn("628000000001"), id)];
+    commit_inbound_with(inbound, &session(), &batch, None, Some(downloader()))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_download_that_outlasts_the_timeout_is_released_with_media_null() {
+    let (_dir, store) = open().await;
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let inbound = Inbound {
+        download_timeout: Duration::from_millis(100),
+        ..gated(&store, &intake)
+    };
+
+    receive_image_with(&inbound, "3EB0000000000024").await;
+    let payload = head_payload(&store).await;
+
+    assert_eq!(payload["hasMedia"], true);
+    assert_eq!(payload["media"], Value::Null);
+}
+
+struct PanickingIntake;
+
+#[async_trait]
+impl MediaIntake for PanickingIntake {
+    async fn receive(
+        &self,
+        _session: &SessionName,
+        _chat: &ChatId,
+        _media: MediaRef,
+        _downloader: &dyn MediaDownloader,
+    ) -> MediaRef {
+        panic!("the download blew up");
+    }
+}
+
+#[tokio::test]
+async fn a_download_that_panics_still_releases_the_held_rows() {
+    let (_dir, store) = open().await;
+    let inbound = Inbound {
+        files: Some(Arc::new(PanickingIntake)),
+        ..gate(&store, &Arc::default())
+    };
+
+    receive_image_with(&inbound, "3EB0000000000025").await;
+    let payload = head_payload(&store).await;
+
+    assert_eq!(payload["media"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_release_that_fails_is_tried_again() {
+    let (_dir, store) = open().await;
+    let outbox = Arc::new(FakeOutbox::default());
+    outbox.fail_next_releases(3);
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let inbound = Inbound {
+        outbox: outbox.clone(),
+        ..gated(&store, &intake)
+    };
+
+    receive_image_with(&inbound, "3EB0000000000026").await;
+    intake.gate.notify_one();
+    for _ in 0..300 {
+        if outbox.released().len() == 2 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the held rows were never released: {:?}", outbox.released());
+}
+
+#[tokio::test]
+async fn the_sweep_releases_only_rows_held_before_the_cutoff() {
+    let (_dir, store) = open().await;
+    let intake = GatedIntake::new(None);
+    receive_image(&store, &intake, "3EB0000000000027").await;
+    assert_eq!(store.due(NOW + 5_000, 10).await.unwrap().len(), 0);
+
+    assert_eq!(store.release_held(NOW + 5_000, NOW - 1).await.unwrap(), 0);
+    assert_eq!(store.due(NOW + 5_000, 10).await.unwrap().len(), 0);
+
+    assert_eq!(store.release_held(NOW + 5_000, NOW).await.unwrap(), 2);
+    assert_eq!(store.due(NOW + 5_000, 10).await.unwrap().len(), 1);
 }

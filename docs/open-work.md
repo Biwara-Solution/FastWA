@@ -277,3 +277,7 @@
 
 - Canary findings, 2026-11-28: a sealed worker stays down after any restart until the master key
   arrives, so the canary needs the unseal call after every restart.
+- `fastwa-whatsapp` inbound media: an event held for a download when the worker stops is released with `media`
+  `null` at the next start. The media keys live only in the download task, and the held row keeps just the
+  event body, so the download cannot be run again. Keeping a sealed `MediaRef` with the held row would let the
+  start re-run it after the session connects.
