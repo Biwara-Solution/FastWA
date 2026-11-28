@@ -1,8 +1,12 @@
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, ExitCode};
 
+use landlock::{
+    ABI, Access, AccessFs, Ruleset, RulesetAttr, RulesetCreatedAttr, path_beneath_rules,
+};
 use rustix::process::{Resource, Rlimit, setrlimit};
 use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, SeccompRule, apply_filter};
 
@@ -11,6 +15,17 @@ pub const MEMORY_BYTES: u64 = 512 * 1024 * 1024;
 pub const CPU_SECONDS: u64 = 120;
 pub const OUTPUT_BYTES: u64 = 128 * 1024 * 1024;
 const OPEN_FILES: u64 = 64;
+const LANDLOCK_ABI: ABI = ABI::V3;
+const READ_ONLY_PATHS: [&str; 7] = [
+    "/lib",
+    "/lib64",
+    "/usr/lib",
+    "/usr/lib64",
+    "/etc/ld.so.cache",
+    "/proc/self",
+    "/dev/urandom",
+];
+const LSM_LIST: &str = "/sys/kernel/security/lsm";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxError {
@@ -18,6 +33,8 @@ pub enum SandboxError {
     Limit,
     #[error("the syscall filter could not be built or applied")]
     Filter,
+    #[error("the filesystem boundary could not be built: {0}")]
+    Boundary(&'static str),
     #[error("the program could not be started: {0}")]
     Exec(std::io::Error),
     #[error("no program was given")]
@@ -137,6 +154,47 @@ fn limit(resource: Resource, value: u64) -> Result<(), SandboxError> {
     .map_err(|_| SandboxError::Limit)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Boundary {
+    Enforced,
+    Partial,
+    Unavailable,
+}
+
+pub fn confine_filesystem(workdir: &Path, program: &Path) -> Result<Boundary, SandboxError> {
+    if workdir.parent().is_none() {
+        return Err(SandboxError::Boundary("the working folder is the root"));
+    }
+    let abi = LANDLOCK_ABI;
+    let restricted = Ruleset::default()
+        .handle_access(AccessFs::from_all(abi))
+        .and_then(landlock::Ruleset::create)
+        .and_then(|ruleset| {
+            ruleset.add_rules(path_beneath_rules(
+                READ_ONLY_PATHS,
+                AccessFs::from_read(abi),
+            ))
+        })
+        .and_then(|ruleset| {
+            ruleset.add_rules(path_beneath_rules([program], AccessFs::from_read(abi)))
+        })
+        .and_then(|ruleset| {
+            ruleset.add_rules(path_beneath_rules([workdir], AccessFs::from_all(abi)))
+        })
+        .and_then(landlock::RulesetCreated::restrict_self);
+    Ok(match restricted.map(|status| status.ruleset) {
+        Ok(landlock::RulesetStatus::FullyEnforced) => Boundary::Enforced,
+        Ok(landlock::RulesetStatus::PartiallyEnforced) => Boundary::Partial,
+        Ok(landlock::RulesetStatus::NotEnforced) | Err(_) => Boundary::Unavailable,
+    })
+}
+
+#[must_use]
+pub fn landlock_missing_from_kernel() -> bool {
+    std::fs::read_to_string(LSM_LIST)
+        .is_ok_and(|list| !list.split(',').any(|lsm| lsm.trim() == "landlock"))
+}
+
 #[must_use]
 pub fn exec_confined(program: &OsStr, args: &[OsString]) -> SandboxError {
     let confined = (|| {
@@ -145,6 +203,10 @@ pub fn exec_confined(program: &OsStr, args: &[OsString]) -> SandboxError {
         limit(Resource::Fsize, OUTPUT_BYTES)?;
         limit(Resource::Nofile, OPEN_FILES)?;
         limit(Resource::Core, 0)?;
+        let workdir = std::env::current_dir().map_err(SandboxError::Exec)?;
+        if confine_filesystem(&workdir, Path::new(program))? == Boundary::Unavailable {
+            eprintln!("landlock is not available; the program runs without a filesystem boundary");
+        }
         let program_filter = filter()?;
         apply_filter(&program_filter).map_err(|_| SandboxError::Filter)
     })();

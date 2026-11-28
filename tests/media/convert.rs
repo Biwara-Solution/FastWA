@@ -123,6 +123,45 @@ async fn a_conversion_yields_a_new_spool_file_and_clears_the_scratch() {
     assert_eq!(arguments[position("-i") + 1], "in");
 }
 
+fn mp4_with_ftyp(padding: usize) -> Vec<u8> {
+    let mut bytes = vec![0, 0, 0, 0x18];
+    bytes.extend_from_slice(b"ftypisom");
+    bytes.resize(24 + padding, 0);
+    bytes
+}
+
+#[tokio::test]
+async fn external_mp4_references_are_switched_off_for_the_mp4_family_only() {
+    for (bytes, expected) in [(mp4_with_ftyp(100), Some("0")), (webm(100), None)] {
+        let lab = lab();
+        let log = lab.log();
+        let launch = lab.script(&format!(
+            "printf '%s\n' \"$@\" > {}
+cp in out.mp4
+",
+            log.display()
+        ));
+        let input = lab.put(&bytes);
+
+        lab.converter(launch).to_mp4(input).await.unwrap();
+
+        let logged = fs::read_to_string(&log).unwrap();
+        let arguments: Vec<&str> = logged.lines().collect();
+        let value = arguments
+            .iter()
+            .position(|argument| *argument == "-enable_drefs")
+            .map(|at| arguments[at + 1]);
+        assert_eq!(value, expected);
+        if value.is_some() {
+            let drefs = arguments
+                .iter()
+                .position(|a| *a == "-enable_drefs")
+                .unwrap();
+            assert!(drefs < arguments.iter().position(|a| *a == "-i").unwrap());
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_timeout_kills_the_child_and_leaves_nothing() {
     let lab = lab();

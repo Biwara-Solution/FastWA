@@ -100,6 +100,11 @@ async fn run(config: Config) -> Result<(), StartError> {
     let metrics_listener = TcpListener::bind(config.metrics_bind)
         .await
         .map_err(StartError::Listener)?;
+    if sandbox::landlock_missing_from_kernel() {
+        tracing::warn!(
+            "landlock is not enabled in this kernel; ffmpeg runs without a filesystem boundary"
+        );
+    }
     tracing::info!("fastwa listening");
     let clock = Arc::new(SystemClock);
     let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(

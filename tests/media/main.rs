@@ -2,6 +2,7 @@
 
 mod convert;
 mod inbound;
+mod landlock;
 mod sniff;
 mod spool;
 mod thumbnail;

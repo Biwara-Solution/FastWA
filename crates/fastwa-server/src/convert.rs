@@ -49,6 +49,11 @@ fn demuxer(format: Format) -> Option<&'static str> {
 }
 
 fn ffmpeg_arguments(demuxer: &str) -> Vec<OsString> {
+    let drefs: &[&str] = if demuxer.starts_with("mov,") {
+        &["-enable_drefs", "0"]
+    } else {
+        &[]
+    };
     [
         "-nostdin",
         "-hide_banner",
@@ -58,6 +63,10 @@ fn ffmpeg_arguments(demuxer: &str) -> Vec<OsString> {
         "file",
         "-f",
         demuxer,
+    ]
+    .into_iter()
+    .chain(drefs.iter().copied())
+    .chain([
         "-i",
         INPUT_NAME,
         "-threads",
@@ -84,8 +93,7 @@ fn ffmpeg_arguments(demuxer: &str) -> Vec<OsString> {
         "mp4",
         "-y",
         OUTPUT_NAME,
-    ]
-    .into_iter()
+    ])
     .map(OsString::from)
     .collect()
 }
