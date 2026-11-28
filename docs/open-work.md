@@ -8,10 +8,6 @@
   unshared buffer. hyper's own read buffer, the socket buffers and the environment variable
   `FASTWA_MASTER_KEY` are not wiped. `main` does not clear the variable after reading it, because
   `std::env::remove_var` is unsafe.
-- `fastwa-server` hardening: `tests/security/process.rs` proves the process calls and the `RLIMIT_CORE`
-  value in the test process. It does not start the image, so a stack file that overrides the ulimit is
-  not caught. Add a drill that runs the image with `--ulimit core=0` and reads `/proc/1/limits` when
-  `deploy/wavely-stack.yml` exists.
 - `fastwa-server` scopes: the route table in `scopes.rs` is written by hand. A route added by a later
   task answers only to the admin key until it gets a row. The send cap counts `POST /api/sendText` and the
   media sends; add each new send route to it with its row. The media routes and `GET /api/files/{token}`

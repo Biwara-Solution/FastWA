@@ -1,9 +1,10 @@
 # Drills
 
-Two drills run against a FastWA container that holds real, paired sessions. They live in `tests/drills`, are `#[ignore]`, and `cargo test --workspace` skips them.
+Two drills run against a FastWA container that holds real, paired sessions. A third, the image drill, starts its own container and needs no session. They live in `tests/drills`, are `#[ignore]`, and `cargo test --workspace` skips them.
 
 - **Crash drill** (`crash.rs`): kills the container with `SIGKILL` ten times during inbound traffic and checks that no inbound message is lost.
 - **Restart drill** (`restart.rs`): restarts the container with every session connected and checks that memory stays under the limit.
+- **Image drill** (`image.rs`): starts the image with the stack file's container flags and checks that core dumps are off and the worker is not dumpable.
 
 A drill never sends a message and holds no phone number in code. The chat id comes from the environment.
 
@@ -75,3 +76,16 @@ Delivery is at least once, so a repeat of the same event id passes, within that 
 5. Waits for every session to return to `WORKING`, then fails when the peak sample is over the limit.
 
 `docker stats` reports the container's cgroup memory minus page cache, which is the figure the memory budget is measured against.
+
+## Image drill
+
+`cargo test -p fastwa-tests --test drills image -- --ignored --nocapture` starts the image named by `FASTWA_DRILL_IMAGE` (default `fastwa:dev`) as a throwaway container and removes it at the end. The container gets the flags that [security.md](security.md#container-flags) lists for the stack file: `--ulimit core=0`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--read-only`, user `10001:10001`, `--pids-limit 256`, a 512 MB memory limit with swap off, and tmpfs mounts for `/scratch` and `/data`. It sets `WAHA_API_KEY` to a fixed fixture value and leaves the store sealed.
+
+It then reads from inside the container with `docker exec`:
+
+1. `/proc/1/limits` and the limits of the `fastwa` process: `Max core file size` must be `0 0`. PID 1 is `tini`, so its line shows the flag Docker applied, which the worker's own `setrlimit` cannot hide.
+2. `/proc/<pid>/environ` of `tini` must be readable by the container user, and that of `fastwa` must not. A process that is not dumpable has its `/proc` files owned by root, so the second read is refused. The first read proves the check can tell the two apart.
+
+Run it on the host that runs Docker. When `deploy/wavely-stack.yml` exists, keep its `ulimits`, `cap_drop` and `security_opt` equal to the flags in `start`.
+
+First run, 2026-11-28, against the local `fastwa:dev` image: it passed. `Max core file size` read `0 0` for `tini` and for `fastwa`, `/proc/<pid>/environ` of `tini` was readable and that of `fastwa` answered `Permission denied`.
