@@ -238,16 +238,25 @@ Response `200`: `{"name": "alpha"}`.
 
 ### POST /api/v2/sessions/{name}/export/rollback
 
-Call this when the move is abandoned. Lifts the hold and keeps the session and its keys on the source, stopped. Start it with `POST /api/sessions/{name}/start`. Delete the copy on the target first if it was imported.
+Call this when the move is abandoned. Lifts the hold and keeps the session and its keys on the source, stopped. Start it with `POST /api/sessions/{name}/start`.
 
-Request: no body.
+Once an export has returned its bundle, the bundle may have been imported on another worker, and rolling back would let the same Signal keys run on two workers. A rollback of such an export is an explicit override: delete the imported copy on the target first, then send `confirmNotImported: true`. Without it the call answers `409` and the hold stays. The override writes the audit action `session.export.rollback.override`; a rollback of an export that never returned its bundle writes `session.export.rollback`.
+
+Request:
+
+```json
+{"confirmNotImported": true}
+```
+
+`confirmNotImported` defaults to `false`. Other fields are refused.
 
 Response `200`: `{"name": "alpha"}`.
 
 | Status | When |
 | --- | --- |
 | `404` | No session has this name. |
-| `409` | No export waits for this session. |
+| `409` | No export waits for this session, or the bundle was returned and `confirmNotImported` is not `true`. |
+| `422` | `confirmNotImported` is not a boolean, or another field is present. |
 
 ## Where FastWA differs from WAHA
 

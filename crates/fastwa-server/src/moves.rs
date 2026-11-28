@@ -21,9 +21,17 @@ use crate::state::AppState;
 
 const IMPORT_BODY_BYTES: usize = 64 * 1024 * 1024;
 const TRANSFER_KEY_BYTES: usize = 32;
+const ROLLBACK_NEEDS_CONFIRMATION: &str = "the bundle was returned and may have been imported on another worker; delete the imported copy, then send confirmNotImported: true to roll back";
 const NO_EXPORT_WAITING: &str = "no export is waiting for this session";
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RollbackIn {
+    #[serde(default)]
+    confirm_not_imported: bool,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -75,6 +83,7 @@ async fn export(
         .store
         .audit(&key.id, "session.export", record.name.as_str())
         .await?;
+    state.store.mark_export_returned(&record.name).await?;
     Ok((
         StatusCode::OK,
         Json(json!({
@@ -106,14 +115,21 @@ async fn rollback(
     State(state): State<AppState>,
     Extension(key): Extension<ApiKeyInfo>,
     Path(name): Path<String>,
+    ApiJson(request): ApiJson<RollbackIn>,
 ) -> Reply {
     let _tasks = state.running.lock().await;
     let name = waiting_export(&state, &name).await?;
+    let returned = state.store.export_returned(&name)?;
+    if returned && !request.confirm_not_imported {
+        return Err(ApiError::Conflict(ROLLBACK_NEEDS_CONFIRMATION.into()));
+    }
     state.store.release_session(&name).await?;
-    state
-        .store
-        .audit(&key.id, "session.export.rollback", name.as_str())
-        .await?;
+    let action = if returned {
+        "session.export.rollback.override"
+    } else {
+        "session.export.rollback"
+    };
+    state.store.audit(&key.id, action, name.as_str()).await?;
     Ok((StatusCode::OK, Json(json!({"name": name}))))
 }
 

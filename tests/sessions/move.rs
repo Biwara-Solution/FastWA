@@ -172,9 +172,19 @@ async fn an_unconfirmed_export_can_be_rolled_back_on_the_source() {
     let source = paired_source().await;
     let (status, _) = export(&source).await;
     assert_eq!(status, StatusCode::OK);
+    let rollback = "/api/v2/sessions/alpha/export/rollback";
+
+    let (status, refused) = source.post(rollback, &json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let (status, _) = source
+        .post(rollback, &json!({"confirmNotImported": false}))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = source.post("/api/sessions/alpha/start", &json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
 
     let (status, rolled) = source
-        .post("/api/v2/sessions/alpha/export/rollback", &json!({}))
+        .post(rollback, &json!({"confirmNotImported": true}))
         .await;
     assert_eq!(status, StatusCode::OK, "{rolled}");
     let (status, _) = source.post("/api/sessions/alpha/start", &json!({})).await;
@@ -185,12 +195,30 @@ async fn an_unconfirmed_export_can_be_rolled_back_on_the_source() {
             .unwrap()
             .is_some()
     );
+    assert_eq!(
+        audit_actions(&source),
+        [
+            "session.export alpha",
+            "session.export.rollback.override alpha"
+        ]
+    );
 
     let (status, _) = source
         .post("/api/v2/sessions/alpha/export/confirm", &json!({}))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(source.get("/api/sessions/alpha").await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_export_that_never_returned_its_bundle_rolls_back_without_the_override() {
+    let source = paired_source().await;
+    source.store.hold_session(&name("alpha")).await.unwrap();
+    let (status, rolled) = source
+        .post("/api/v2/sessions/alpha/export/rollback", &json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{rolled}");
+    assert_eq!(audit_actions(&source), ["session.export.rollback alpha"]);
 }
 
 #[tokio::test]

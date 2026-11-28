@@ -165,6 +165,24 @@ impl Store {
         .await
     }
 
+    pub async fn mark_export_returned(&self, name: &SessionName) -> Result<(), Error> {
+        let key = hold_key(name);
+        self.write(move |conn| {
+            conn.execute("UPDATE meta SET value = x'02' WHERE key = ?1", [key])?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub fn export_returned(&self, name: &SessionName) -> Result<bool, Error> {
+        let returned: i64 = self.reader().query_row(
+            "SELECT COUNT(*) FROM meta WHERE key = ?1 AND value = x'02'",
+            [hold_key(name)],
+            |row| row.get(0),
+        )?;
+        Ok(returned > 0)
+    }
+
     pub async fn release_session(&self, name: &SessionName) -> Result<bool, Error> {
         let key = hold_key(name);
         self.write(move |conn| Ok(conn.execute("DELETE FROM meta WHERE key = ?1", [key])? > 0))
