@@ -3,8 +3,8 @@ use std::sync::Arc;
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::events::{outbox_events, status_event};
 use fastwa_core::port::{
-    AckLevel, FailureReason, OutboxEvent, PresenceState, ProtocolEvent, Redacted, SessionRecord,
-    SessionStore,
+    AckLevel, FailureReason, Me, OutboxEvent, PresenceState, ProtocolEvent, Redacted,
+    SessionRecord, SessionStore,
 };
 use fastwa_core::sessions::{Jitter, Sessions};
 use fastwa_tests::fakes::{FakeClock, FakeOutbox, FakeProtocol, FakeSessionStore, fixture_me};
@@ -345,4 +345,59 @@ fn an_envelope_omits_me_when_it_is_unknown() {
     for event in &events {
         assert!(body(event).get("me").is_none(), "{}", event.event);
     }
+}
+
+#[test]
+fn the_linked_accounts_side_of_a_message_carries_me_when_it_is_known() {
+    let me = Me {
+        id: ChatId::try_from("628000000002@c.us").unwrap(),
+        push_name: text("Toko Contoh"),
+    };
+    let own = "628000000002@c.us";
+    let peer = "628000000001@c.us";
+    let from_me = |from_me: bool| {
+        [
+            ProtocolEvent::Message {
+                id: message_id("3EB0000000000003"),
+                chat: chat(),
+                from_me,
+                timestamp_secs: 1_790_000_008,
+                text: Some(text("Halo")),
+                media: None,
+            },
+            ProtocolEvent::Edited {
+                id: message_id("3EB0000000000003"),
+                chat: chat(),
+                from_me,
+                timestamp_secs: 1_790_000_009,
+                text: text("Halo lagi"),
+            },
+            ProtocolEvent::Reaction {
+                id: message_id("3EB0000000000003"),
+                chat: chat(),
+                from_me,
+                target_from_me: !from_me,
+                timestamp_secs: 1_790_000_010,
+                emoji: "👍".to_owned(),
+            },
+        ]
+    };
+    for (own_side, expected) in [(false, (peer, own)), (true, (own, peer))] {
+        for event in from_me(own_side) {
+            for envelope in outbox_events(&session(), &event, NOW, Some(&me)) {
+                let payload = &body(&envelope)["payload"];
+                assert_eq!(payload["from"], expected.0, "{}", envelope.event);
+                assert_eq!(payload["to"], expected.1, "{}", envelope.event);
+            }
+        }
+    }
+    let revoked = ProtocolEvent::Revoked {
+        id: message_id("3EB0000000000003"),
+        chat: chat(),
+        from_me: true,
+        timestamp_secs: 1_790_000_011,
+    };
+    let envelope = &outbox_events(&session(), &revoked, NOW, Some(&me))[0];
+    assert_eq!(body(envelope)["payload"]["after"]["from"], own);
+    assert_eq!(body(envelope)["payload"]["after"]["to"], peer);
 }

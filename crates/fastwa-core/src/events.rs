@@ -40,11 +40,16 @@ fn millis(secs: u64) -> UnixMillis {
     secs.saturating_mul(1000)
 }
 
-fn sides(from_me: bool, chat: &ChatId) -> (Option<&str>, Option<&str>) {
+fn sides<'a>(
+    from_me: bool,
+    chat: &'a ChatId,
+    me: Option<&'a Me>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    let own = me.map(|me| me.id.as_str());
     if from_me {
-        (None, Some(chat.as_str()))
+        (own, Some(chat.as_str()))
     } else {
-        (Some(chat.as_str()), None)
+        (Some(chat.as_str()), own)
     }
 }
 
@@ -91,6 +96,7 @@ fn envelope(
 }
 
 fn message_payload(
+    me: Option<&Me>,
     from_me: bool,
     chat: &ChatId,
     id: &MessageId,
@@ -98,7 +104,7 @@ fn message_payload(
     body: &str,
     media: Option<&MediaRef>,
 ) -> Value {
-    let (from, to) = sides(from_me, chat);
+    let (from, to) = sides(from_me, chat, me);
     let mut payload = json!({
         "id": waha_id(from_me, chat, id),
         "timestamp": timestamp_secs,
@@ -148,7 +154,7 @@ fn message_events(
     timestamp_secs: u64,
     (body, media): (&str, Option<&MediaRef>),
 ) -> Vec<OutboxEvent> {
-    let payload = message_payload(from_me, chat, id, timestamp_secs, body, media);
+    let payload = message_payload(me, from_me, chat, id, timestamp_secs, body, media);
     let names: &[&str] = if from_me {
         &["message.any"]
     } else {
@@ -217,7 +223,7 @@ fn edited_events(
     timestamp_secs: u64,
     text: &str,
 ) -> Vec<OutboxEvent> {
-    let mut payload = message_payload(from_me, chat, id, timestamp_secs, text, None);
+    let mut payload = message_payload(me, from_me, chat, id, timestamp_secs, text, None);
     payload["editedMessageId"] = json!(id.as_str());
     let key = digest(&[
         session.as_str(),
@@ -247,7 +253,7 @@ fn revoked_events(
     timestamp_secs: u64,
 ) -> Vec<OutboxEvent> {
     let payload = json!({
-        "after": message_payload(from_me, chat, id, timestamp_secs, "", None),
+        "after": message_payload(me, from_me, chat, id, timestamp_secs, "", None),
         "before": null,
         "revokedMessageId": id.as_str(),
     });
@@ -286,7 +292,7 @@ fn reaction_events(
         emoji,
         if from_me { "me" } else { "peer" },
     ]);
-    let (from, to) = sides(from_me, chat);
+    let (from, to) = sides(from_me, chat, me);
     let payload = json!({
         "id": format!("{from_me}_{chat}_{key}"),
         "timestamp": timestamp_secs,

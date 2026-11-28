@@ -28,11 +28,12 @@ The two `X-Webhook-Hmac` headers are left out when the session has no `hmac.key`
   "session": "wv_alpha",
   "engine": "FASTWA",
   "metadata": {"link.id": "abc"},
+  "me": {"id": "628000000002@c.us", "pushName": "Toko Contoh"},
   "payload": {
     "id": "false_628000000001@c.us_3EB0000000000001",
     "timestamp": 1790000008,
     "from": "628000000001@c.us",
-    "to": null,
+    "to": "628000000002@c.us",
     "fromMe": false,
     "body": "Pesanan siap diambil jam 5",
     "hasMedia": false
@@ -52,7 +53,7 @@ The two `X-Webhook-Hmac` headers are left out when the session has no `hmac.key`
 | `me` | `{"id": "<number>@c.us", "pushName": "..."}`, the linked account. Present on every event queued while the session is `WORKING`, including its own `WORKING` status change. Left out otherwise. |
 | `payload` | Depends on `event`. |
 
-Message ids in payloads read `{fromMe}_{chat}_{id}`, as in WAHA. `from` or `to` is `null` on the side that is the linked account; the account's own id is `me.id`.
+Message ids in payloads read `{fromMe}_{chat}_{id}`, as in WAHA. On `message`, `message.any`, `message.edited`, `message.revoked` and `message.reaction`, `from` or `to` on the side that is the linked account carries the account's own id, the same as `me.id`, as WAHA does. It is `null` only when the worker does not know the account yet, which is outside `WORKING`, and in `message.ack`, where `to` is always `null`.
 
 ## Events
 

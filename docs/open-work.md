@@ -66,8 +66,8 @@
 - `fastwa-whatsapp` inbound: the hook writes the outbox batch and then the recent-ids rows in two
   commits. A failure between them returns an error, WhatsApp redelivers, and both writes are idempotent.
   A refusal on a nearly full disk reaches the library as an error and leaves no log line of ours.
-- `fastwa-core` events: `body` is empty for a message with no text or caption. `from` or `to` is `null`
-  on the linked account's side; WAHA fills it with the account's id.
+- `fastwa-core` events: `body` is empty for a message with no text or caption. `to` of `message.ack` is
+  always `null`; WAHA may fill it with the account's id.
   A phone-sent message always reads `source: "app"`. `message.edited` and `message.revoked` build their
   action `id` from the target message id, and `message.reaction` builds its `id` from a hash, because
   `ProtocolEvent` does not carry the id of the action message.
