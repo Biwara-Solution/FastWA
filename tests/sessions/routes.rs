@@ -289,6 +289,35 @@ async fn start_stop_restart_and_logout_drive_the_protocol() {
 }
 
 #[tokio::test]
+async fn logout_reaches_the_protocol_while_the_session_is_still_running() {
+    let rig = rig(false).await;
+    rig.protocol.hold_starts();
+    let alpha = name("alpha");
+    created(&rig, "alpha", true).await;
+    wait_for_call(&rig, &Call::Start(alpha.clone())).await;
+    let (status, _) = rig.post("/api/sessions/alpha/logout", &json!({})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let calls = rig.protocol.calls();
+    let logout = calls.iter().position(|c| *c == Call::Logout(alpha.clone()));
+    let stop = calls.iter().position(|c| *c == Call::Stop(alpha.clone()));
+    assert!(logout < stop, "{calls:?}");
+}
+
+#[tokio::test]
+async fn a_failed_logout_answers_502_and_leaves_a_running_session_running() {
+    let rig = rig(false).await;
+    rig.protocol.hold_starts();
+    let alpha = name("alpha");
+    created(&rig, "alpha", true).await;
+    wait_for_call(&rig, &Call::Start(alpha.clone())).await;
+    rig.protocol.fail_logout();
+    let (status, _) = rig.post("/api/sessions/alpha/logout", &json!({})).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(status_of(&rig, "alpha").await, "STARTING");
+    wait_for_starts(&rig, 2).await;
+}
+
+#[tokio::test]
 async fn delete_stops_logs_out_and_removes_the_session() {
     let rig = rig(false).await;
     rig.protocol.hold_starts();

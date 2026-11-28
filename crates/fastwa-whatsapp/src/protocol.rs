@@ -15,6 +15,7 @@ use whatsapp_rust::pair_code::PairCodeOptions;
 use whatsapp_rust::prelude::{Bot, BotHandle, Client, Event, EventDelivery, EventKind, wa};
 use whatsapp_rust::proto_helpers::MessageBuilderExt;
 use whatsapp_rust::store::Backend;
+use whatsapp_rust::wacore::iq::devices::RemoveCompanionDeviceSpec;
 use whatsapp_rust::wacore::net::WHATSAPP_WEB_WS_URL;
 use whatsapp_rust::{ClientError, IqError, Jid, RevokeType, SendError, SendOptions};
 
@@ -89,6 +90,19 @@ async fn forward(event: &Event, client: &Arc<Client>, events: &mpsc::Sender<Prot
             tokio::spawn(async move { client.disconnect().await });
         }
     }
+}
+
+async fn unlink(client: &Client) -> Result<(), ProtocolError> {
+    let Some(jid) = client.pn().filter(|_| client.is_connected()) else {
+        return Ok(());
+    };
+    client
+        .execute(RemoveCompanionDeviceSpec::new(&jid))
+        .await
+        .map_err(|error| {
+            tracing::warn!(error = %failure(&error), "the device was not unlinked");
+            ProtocolError::Failed("could not unlink the device".into())
+        })
 }
 
 enum Route {
@@ -242,16 +256,14 @@ impl Protocol for WhatsappProtocol {
     }
 
     async fn logout(&self, session: &SessionName) -> Result<(), ProtocolError> {
-        let handle = locked(&self.running).remove(session);
-        if let Some(handle) = handle {
-            handle.client().logout().await;
-            handle.shutdown().await;
+        if let Ok(client) = self.client(session) {
+            unlink(&client).await?;
         }
-        self.state
-            .clear(session)
-            .await
-            .map_err(|_| ProtocolError::Failed("could not clear session state".into()))?;
-        Ok(())
+        self.stop(session).await?;
+        self.state.clear(session).await.map_err(|error| {
+            tracing::warn!(%error, "could not clear the session state");
+            ProtocolError::Failed("could not clear session state".into())
+        })
     }
 
     async fn send_text(

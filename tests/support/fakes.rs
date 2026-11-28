@@ -115,6 +115,7 @@ pub struct FakeProtocol {
     refuse_code: Mutex<Option<u16>>,
     pair_code: Mutex<String>,
     keep_open: AtomicBool,
+    logout_fails: AtomicBool,
     discard_calls: AtomicBool,
     text_sends: AtomicU64,
     open_events: Mutex<HashMap<SessionName, mpsc::Sender<ProtocolEvent>>>,
@@ -138,6 +139,7 @@ impl FakeProtocol {
             refuse_code: Mutex::new(None),
             pair_code: Mutex::new("ABCD-EFGH".to_owned()),
             keep_open: AtomicBool::new(false),
+            logout_fails: AtomicBool::new(false),
             discard_calls: AtomicBool::new(false),
             text_sends: AtomicU64::new(0),
             open_events: Mutex::new(HashMap::new()),
@@ -150,6 +152,10 @@ impl FakeProtocol {
 
     pub fn keep_events_open(&self) {
         self.keep_open.store(true, Ordering::SeqCst);
+    }
+
+    pub fn fail_logout(&self) {
+        self.logout_fails.store(true, Ordering::SeqCst);
     }
 
     pub fn discard_calls(&self) {
@@ -297,7 +303,11 @@ impl Protocol for FakeProtocol {
     }
 
     async fn logout(&self, session: &SessionName) -> Result<(), ProtocolError> {
-        self.record(Call::Logout(session.clone()))
+        self.record(Call::Logout(session.clone()))?;
+        if self.logout_fails.load(Ordering::SeqCst) {
+            return Err(ProtocolError::Failed("could not unlink the device".into()));
+        }
+        Ok(())
     }
 
     async fn send_text(

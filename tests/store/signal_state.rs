@@ -442,3 +442,35 @@ async fn the_migration_drops_pending_inbound_rows_written_before_the_timestamp_p
             .is_some()
     );
 }
+
+#[tokio::test]
+async fn clear_removes_a_linked_sessions_worth_of_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("fastwa.db"), BUDGET).await;
+    let canary = name("canary1");
+    for chunk in 0..20_usize {
+        let ops = (0..100_usize)
+            .map(|n| {
+                let key = format!("{chunk}:{n}@s.whatsapp.net");
+                put("session", &key, &vec![7; 1 + (chunk * 100 + n) % 6000])
+            })
+            .collect();
+        store.apply(&canary, ops).await.unwrap();
+    }
+    store.clear(&canary).await.unwrap();
+    assert_eq!(
+        store.list(&canary, "session", "").await.unwrap(),
+        Vec::new()
+    );
+}
+
+#[tokio::test]
+async fn sqlite_scratch_space_stays_in_memory_for_a_read_only_root_filesystem() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("fastwa.db"), BUDGET).await;
+    let temp_store: i64 = store
+        .write(|conn| Ok(conn.query_row("PRAGMA temp_store", [], |row| row.get(0))?))
+        .await
+        .unwrap();
+    assert_eq!(temp_store, 2);
+}
