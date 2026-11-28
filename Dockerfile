@@ -41,6 +41,7 @@ RUN apt-get update \
     && chown 10001:10001 /data /scratch
 COPY --from=ffmpeg /ffmpeg/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=builder /src/target/release/fastwa /src/target/release/fastwa-mcp /usr/local/bin/
+COPY LICENSE THIRD_PARTY.md /usr/share/doc/fastwa/
 USER 10001:10001
 ENV FASTWA_DATA_DIR=/data
 VOLUME /data

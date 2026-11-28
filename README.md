@@ -107,3 +107,7 @@ Other pages: [operations and runbooks](docs/operations.md), [security](docs/secu
 FastWA runs on [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), which implements the WhatsApp protocol (MIT). Request, response and event shapes follow [WAHA](https://github.com/devlikeapro/waha) (Apache-2.0); no WAHA code is copied.
 
 FastWA is an unofficial client. WhatsApp can restrict or ban any account that uses one, and no gateway changes that.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Bundled software and its licences are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
