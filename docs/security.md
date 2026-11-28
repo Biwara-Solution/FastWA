@@ -74,6 +74,8 @@ The stack file sets these on every worker. The process hardening above is a seco
 | default seccomp profile | none; do not set `seccomp=unconfined` | `ptrace` stays filtered |
 | host `kernel.core_pattern` that names no handler | host setting | A host that pipes cores to a handler can still receive them from a process that is dumpable |
 
+A Swarm stack cannot set three of these: `docker stack` refuses `pids_limit` and has no `memswap_limit` or `mem_swappiness`. On Swarm the swap row holds only when the host has swap off, and the process limit is not set. `docker run` and plain Compose take all of them.
+
 ## Logs
 
 Logs are JSON. A run of eight or more digits, a run of 32 or more hex characters, and digit groups split by single spaces or dashes that hold 10 or more digits in all are replaced with `[redacted]` in every line, whatever put it there. Code never passes message text, captions, phone numbers, keys or tokens to the logger.
