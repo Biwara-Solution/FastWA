@@ -345,8 +345,7 @@ pub trait Outbox: Send + Sync {
         &self,
         session: &SessionName,
         ops: Vec<StateOp>,
-        events: Vec<OutboxEvent>,
-        held: Vec<OutboxEvent>,
+        events: Vec<(OutboxEvent, bool)>,
         now: UnixMillis,
     ) -> Result<Vec<String>, StoreError>;
     async fn release(

@@ -443,3 +443,59 @@ async fn the_sweep_releases_only_rows_held_before_the_cutoff() {
     assert_eq!(store.release_held(NOW + 5_000, NOW).await.unwrap(), 2);
     assert_eq!(store.due(NOW + 5_000, 10).await.unwrap().len(), 1);
 }
+
+async fn drain_ids(store: &Store) -> Vec<String> {
+    let mut ids = Vec::new();
+    while let Some(entry) = store.due(NOW, 10).await.unwrap().first() {
+        let envelope: Value = serde_json::from_str(entry.event.body.expose()).unwrap();
+        ids.push(envelope["payload"]["id"].as_str().unwrap().to_owned());
+        store.delivered(entry.id, NOW).await.unwrap();
+    }
+    ids
+}
+
+#[tokio::test]
+async fn a_held_media_message_keeps_its_place_between_plain_ones_of_the_same_chat() {
+    let (_dir, store) = open().await;
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let chat = Jid::pn("628000000001");
+    let batch = [
+        inbound(chat.clone(), "3EB0000000000030"),
+        image_inbound(chat.clone(), "3EB0000000000031"),
+        inbound(chat, "3EB0000000000032"),
+    ];
+    commit_inbound_with(
+        &gated(&store, &intake),
+        &session(),
+        &batch,
+        None,
+        Some(downloader()),
+    )
+    .await
+    .unwrap();
+
+    let before_download = drain_ids(&store).await;
+    assert_eq!(before_download.len(), 2);
+    assert!(
+        before_download
+            .iter()
+            .all(|id| id.ends_with("3EB0000000000030"))
+    );
+
+    intake.gate.notify_one();
+    head_payload(&store).await;
+    let after_download = drain_ids(&store).await;
+    let order: Vec<&str> = after_download
+        .iter()
+        .map(|id| id.rsplit('_').next().unwrap())
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "3EB0000000000031",
+            "3EB0000000000031",
+            "3EB0000000000032",
+            "3EB0000000000032"
+        ]
+    );
+}

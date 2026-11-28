@@ -25,6 +25,7 @@ struct SealedEvent {
     event: String,
     key: String,
     sealed_body: Vec<u8>,
+    held: bool,
 }
 
 pub(crate) struct PendingOutbox(Mutex<BTreeMap<i64, u64>>);
@@ -91,11 +92,15 @@ fn body_row_id(session: &str, key: &str) -> String {
 
 impl PreparedCommit {
     pub fn write(&self, conn: &Connection) -> Result<usize, Error> {
-        write_ops(conn, &self.session, &self.ops)?;
-        self.insert_events(conn, self.now).map(|keys| keys.len())
+        self.write_keys(conn).map(|keys| keys.len())
     }
 
-    fn insert_events(&self, conn: &Connection, due_at: i64) -> Result<Vec<String>, Error> {
+    fn write_keys(&self, conn: &Connection) -> Result<Vec<String>, Error> {
+        write_ops(conn, &self.session, &self.ops)?;
+        self.insert_events(conn)
+    }
+
+    fn insert_events(&self, conn: &Connection) -> Result<Vec<String>, Error> {
         let mut inserted = Vec::new();
         for event in &self.events {
             let changed = conn.execute(
@@ -108,7 +113,7 @@ impl PreparedCommit {
                     &event.event,
                     &event.key,
                     &event.sealed_body,
-                    due_at,
+                    if event.held { HELD } else { self.now },
                     self.now,
                 ),
             )?;
@@ -128,9 +133,20 @@ impl Store {
         events: Vec<OutboxEvent>,
         now: UnixMillis,
     ) -> Result<PreparedCommit, Error> {
+        let events = events.into_iter().map(|event| (event, false)).collect();
+        self.prepare_held_commit(session, ops, events, now)
+    }
+
+    fn prepare_held_commit(
+        &self,
+        session: &SessionName,
+        ops: &[StateOp],
+        events: Vec<(OutboxEvent, bool)>,
+        now: UnixMillis,
+    ) -> Result<PreparedCommit, Error> {
         let events = events
             .into_iter()
-            .map(|event| {
+            .map(|(event, held)| {
                 let sealed_body = self.seal_secret(
                     BODY_COLUMN,
                     &body_row_id(event.session.as_str(), &event.key),
@@ -145,6 +161,7 @@ impl Store {
                     event: event.event,
                     key: event.key,
                     sealed_body,
+                    held,
                 })
             })
             .collect::<Result<_, Error>>()?;
@@ -219,23 +236,14 @@ impl Outbox for Store {
         &self,
         session: &SessionName,
         ops: Vec<StateOp>,
-        events: Vec<OutboxEvent>,
-        held: Vec<OutboxEvent>,
+        events: Vec<(OutboxEvent, bool)>,
         now: UnixMillis,
     ) -> Result<Vec<String>, StoreError> {
-        let prepared = self.prepare_commit(session, &ops, events, now)?;
+        let prepared = self.prepare_held_commit(session, &ops, events, now)?;
         let at = prepared.now;
-        let held = self.prepare_commit(session, &[], held, now)?;
-        let (plain, inserted) = self
-            .write(move |conn| {
-                let plain = prepared.write(conn)?;
-                Ok((plain, held.insert_events(conn, HELD)?))
-            })
-            .await?;
-        self.outbox_pending.add(
-            at,
-            u64::try_from(plain + inserted.len()).unwrap_or_default(),
-        );
+        let inserted = self.write(move |conn| prepared.write_keys(conn)).await?;
+        self.outbox_pending
+            .add(at, u64::try_from(inserted.len()).unwrap_or_default());
         if !ops.is_empty() {
             self.bump_signal_generation();
             self.cache_after_write(session.as_str(), ops);

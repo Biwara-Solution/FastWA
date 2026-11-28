@@ -142,22 +142,25 @@ pub async fn commit_inbound_with(
         .collect();
     let received: Vec<ProtocolEvent> = batch.iter().filter_map(message_event).collect();
     let deferred = inbound.files.clone().zip(downloader);
-    let (pending, plain): (Vec<&ProtocolEvent>, Vec<&ProtocolEvent>) =
-        received.iter().partition(|event| {
-            deferred.is_some() && matches!(event, ProtocolEvent::Message { media: Some(_), .. })
-        });
-    let queue = |events: &[&ProtocolEvent]| -> Vec<_> {
-        events
-            .iter()
-            .flat_map(|event| outbox_events(session, event, now, me))
-            .collect()
+    let deferring = deferred.is_some();
+    let downloads = |event: &ProtocolEvent| {
+        deferring && matches!(event, ProtocolEvent::Message { media: Some(_), .. })
     };
+    let queued = received
+        .iter()
+        .flat_map(|event| {
+            let held = downloads(event);
+            outbox_events(session, event, now, me)
+                .into_iter()
+                .map(move |entry| (entry, held))
+        })
+        .collect();
     let inserted = inbound
         .outbox
-        .commit_held(session, ops, queue(&plain), queue(&pending), now)
+        .commit_held(session, ops, queued, now)
         .await?;
     if let Some((files, downloader)) = deferred {
-        for event in pending {
+        for event in received.iter().filter(|event| downloads(event)) {
             let fresh = outbox_events(session, event, now, me)
                 .iter()
                 .any(|entry| inserted.contains(&entry.key));

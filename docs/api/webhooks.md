@@ -97,6 +97,7 @@ Retries come 1 second, 5 seconds, 30 seconds and 2 minutes after the failures be
 ## Order and limits
 
 - Events of one chat are delivered one at a time in the order they were committed. A failing event holds back the later events of its chat until it is delivered or dead-lettered. Events of other chats go on.
+- A message with media is queued in the place it arrived, but its event is held until the download ends or times out. Events of later messages in the same chat wait behind it, so a photo is never delivered after a text that came after it.
 - At most 32 requests are in flight across the worker.
 - Sessions are served round-robin, each behind a token bucket of 10 events, refilled at 10 per second, so one flooded session does not delay another.
 - Events are stored sealed on disk, so they survive a restart. A message is acknowledged to WhatsApp only after its event is committed with the Signal state it came with.

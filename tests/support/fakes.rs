@@ -586,13 +586,12 @@ impl Outbox for FakeOutbox {
         &self,
         session: &SessionName,
         ops: Vec<StateOp>,
-        events: Vec<OutboxEvent>,
-        held: Vec<OutboxEvent>,
+        events: Vec<(OutboxEvent, bool)>,
         now: UnixMillis,
     ) -> Result<Vec<String>, StoreError> {
-        let keys = held.iter().map(|event| event.key.clone()).collect();
-        self.commit(session, ops, events.into_iter().chain(held).collect(), now)
-            .await?;
+        let keys = events.iter().map(|(event, _)| event.key.clone()).collect();
+        let events = events.into_iter().map(|(event, _)| event).collect();
+        self.commit(session, ops, events, now).await?;
         Ok(keys)
     }
 
