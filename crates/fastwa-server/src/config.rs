@@ -1,4 +1,8 @@
+use std::fs::File;
+use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
@@ -29,6 +33,9 @@ const DEFAULT_RATE_BURST: u32 = 200;
 const DEFAULT_AUDIT_RETENTION_DAYS: u64 = 90;
 const SECONDS_PER_DAY: u64 = 86_400;
 const MASTER_KEY_BYTES: usize = 32;
+const SECRET_FILE_MAX_BYTES: u64 = 4096;
+#[cfg(unix)]
+const GROUP_AND_OTHERS: u32 = 0o077;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
@@ -157,6 +164,7 @@ pub struct Config {
     pub resend_pending: bool,
     pub worker_id: Option<String>,
     pub log_level: LevelFilter,
+    pub loose_secret_files: Vec<&'static str>,
 }
 
 #[must_use]
@@ -198,18 +206,47 @@ fn positive<T: FromStr + Default + PartialEq>(
     Ok(value)
 }
 
+fn read_secret_file(
+    path: &str,
+    file_name: &'static str,
+    loose: &mut Vec<&'static str>,
+) -> Result<Zeroizing<Vec<u8>>, ConfigError> {
+    let invalid = |reason| ConfigError::Invalid {
+        name: file_name,
+        reason,
+    };
+    let metadata = std::fs::metadata(path).map_err(|_| invalid("the file cannot be read"))?;
+    if !metadata.is_file() {
+        return Err(invalid("the path is not a regular file"));
+    }
+    #[cfg(unix)]
+    if metadata.permissions().mode() & GROUP_AND_OTHERS != 0 {
+        loose.push(file_name);
+    }
+    let mut bytes = Zeroizing::new(Vec::new());
+    File::open(path)
+        .and_then(|file| file.take(SECRET_FILE_MAX_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|_| invalid("the file cannot be read"))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > SECRET_FILE_MAX_BYTES {
+        return Err(invalid("the file is larger than 4096 bytes"));
+    }
+    Ok(bytes)
+}
+
 fn secret(
     lookup: &impl Fn(&str) -> Option<String>,
     names: &[&str],
     file_name: &'static str,
+    loose: &mut Vec<&'static str>,
 ) -> Result<Option<Zeroizing<String>>, ConfigError> {
     let invalid = |reason| ConfigError::Invalid {
         name: file_name,
         reason,
     };
     if let Some(path) = lookup(file_name).filter(|path| !path.trim().is_empty()) {
+        let bytes = read_secret_file(path.trim(), file_name, loose)?;
         let text = Zeroizing::new(
-            std::fs::read_to_string(path.trim()).map_err(|_| invalid("the file cannot be read"))?,
+            String::from_utf8(bytes.to_vec()).map_err(|_| invalid("the file is not text"))?,
         );
         let value = text.trim_end();
         if value.is_empty() {
@@ -223,26 +260,41 @@ fn secret(
         .map(Zeroizing::new))
 }
 
+fn master_key_secret(
+    lookup: &impl Fn(&str) -> Option<String>,
+    loose: &mut Vec<&'static str>,
+) -> Result<Option<Zeroizing<String>>, ConfigError> {
+    let key = secret(
+        lookup,
+        &["FASTWA_MASTER_KEY"],
+        "FASTWA_MASTER_KEY_FILE",
+        loose,
+    )?;
+    if let Some(text) = &key
+        && master_key_from_hex(text.trim()).is_none()
+    {
+        return Err(ConfigError::Invalid {
+            name: "FASTWA_MASTER_KEY",
+            reason: "expected 64 hex characters",
+        });
+    }
+    Ok(key)
+}
+
 impl Config {
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let non_empty = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
+        let mut loose_secret_files = Vec::new();
         let admin_key = secret(
             &lookup,
             &["WAHA_API_KEY", "WHATSAPP_API_KEY"],
             "WAHA_API_KEY_FILE",
+            &mut loose_secret_files,
         )?
         .ok_or(ConfigError::Missing {
             name: "WAHA_API_KEY",
         })?;
-        let master_key = secret(&lookup, &["FASTWA_MASTER_KEY"], "FASTWA_MASTER_KEY_FILE")?;
-        if let Some(text) = &master_key
-            && master_key_from_hex(text.trim()).is_none()
-        {
-            return Err(ConfigError::Invalid {
-                name: "FASTWA_MASTER_KEY",
-                reason: "expected 64 hex characters",
-            });
-        }
+        let master_key = master_key_secret(&lookup, &mut loose_secret_files)?;
         Ok(Self {
             bind: parsed(&lookup, "FASTWA_BIND", DEFAULT_BIND)?,
             metrics_bind: parsed(&lookup, "FASTWA_METRICS_BIND", DEFAULT_METRICS_BIND)?,
@@ -321,6 +373,7 @@ impl Config {
             resend_pending: parsed(&lookup, "FASTWA_RESEND_PENDING", "false")?,
             worker_id: non_empty("WAHA_WORKER_ID"),
             log_level: parsed(&lookup, "FASTWA_LOG_LEVEL", "info")?,
+            loose_secret_files,
         })
     }
 

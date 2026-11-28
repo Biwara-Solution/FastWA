@@ -82,3 +82,69 @@ fn a_master_key_file_that_is_not_hex_is_refused() {
         }
     ));
 }
+
+#[test]
+fn a_key_file_over_4_kib_is_refused_and_one_of_exactly_4_kib_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let exact = secret_file(&dir, "exact", &"a".repeat(4096));
+    let over = secret_file(&dir, "over", &"a".repeat(4097));
+    let config = read(&[("WAHA_API_KEY_FILE", exact)]).unwrap();
+    assert_eq!(config.admin_key.expose().len(), 4096);
+    let error = read(&[("WAHA_API_KEY_FILE", over)]).unwrap_err();
+    assert!(matches!(
+        error,
+        ConfigError::Invalid {
+            name: "WAHA_API_KEY_FILE",
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_directory_and_a_device_are_not_key_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().to_string_lossy().into_owned();
+    for path in [folder, "/dev/zero".to_owned()] {
+        let error = read(&[("WAHA_API_KEY_FILE", path)]).unwrap_err();
+        assert!(matches!(
+            error,
+            ConfigError::Invalid {
+                name: "WAHA_API_KEY_FILE",
+                ..
+            }
+        ));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_key_file_open_to_group_or_others_is_reported_by_variable_name() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let admin = secret_file(&dir, "admin", ADMIN_KEY);
+    let master = secret_file(&dir, "master", MASTER_KEY_HEX);
+    let set_mode = |path: &str, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(&admin, 0o600);
+    set_mode(&master, 0o600);
+    let tight = read(&[
+        ("WAHA_API_KEY_FILE", admin.clone()),
+        ("FASTWA_MASTER_KEY_FILE", master.clone()),
+    ])
+    .unwrap();
+    assert_eq!(tight.loose_secret_files, Vec::<&str>::new());
+
+    set_mode(&master, 0o640);
+    set_mode(&admin, 0o604);
+    let loose = read(&[
+        ("WAHA_API_KEY_FILE", admin),
+        ("FASTWA_MASTER_KEY_FILE", master),
+    ])
+    .unwrap();
+    assert_eq!(
+        loose.loose_secret_files,
+        ["WAHA_API_KEY_FILE", "FASTWA_MASTER_KEY_FILE"]
+    );
+}

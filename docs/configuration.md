@@ -36,7 +36,8 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 `WAHA_API_KEY_FILE` and `FASTWA_MASTER_KEY_FILE` let a Docker Swarm or Kubernetes secret reach the worker without a shell entrypoint: point the variable at the mounted file, for example `/run/secrets/fastwa_master_key`. The file is read once at start. Trailing whitespace, such as the newline an editor adds, is dropped.
 
 - A `*_FILE` variable that is set wins over the plain variable of the same key. The plain variable is not read at all.
-- A file that is missing, unreadable or empty stops the start. The log line names the `*_FILE` variable and never the path or the content.
+- A file that is missing, unreadable, empty, not text, not a regular file (a directory, a device or a pipe) or larger than 4096 bytes stops the start. The log line names the `*_FILE` variable and never the path or the content.
+- On Linux, a file whose mode lets group or others read or write it is still used, and the worker logs a warning at start that names the variable and nothing else. Docker mounts secrets with mode `0444` by default, so set `mode` on the secret to `0400` to avoid the warning.
 - The master key from a file must be 64 hex characters, like `FASTWA_MASTER_KEY`.
 - An empty `*_FILE` variable counts as unset.
 

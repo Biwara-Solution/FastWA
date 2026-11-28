@@ -60,6 +60,9 @@ async fn serve_forever() -> ExitCode {
         }
     };
     logging::init(config.log_level);
+    for variable in &config.loose_secret_files {
+        tracing::warn!(variable, "the secret file can be read by group or others");
+    }
     if let Err(error) = hardened {
         tracing::error!(%error, "process hardening failed");
         return ExitCode::FAILURE;
