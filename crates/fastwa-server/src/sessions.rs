@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use fastwa_core::domain::{SessionName, SessionStatus};
-use fastwa_core::port::{Redacted, SessionRecord, SessionStore};
+use fastwa_core::port::{ProtocolError, Redacted, SessionRecord, SessionStore};
 use fastwa_core::sessions::SessionState;
 use fastwa_store::{ApiKeyInfo, SessionNetwork};
 use fastwa_whatsapp::ProxyEndpoint;
@@ -253,6 +253,20 @@ pub(crate) async fn halt(
     Ok(was_live)
 }
 
+async fn unlink(
+    state: &AppState,
+    task: &mut Task,
+    name: &SessionName,
+) -> Result<(bool, Result<(), ProtocolError>), ApiError> {
+    let was_live = is_live(task);
+    if let Some(handle) = task.take() {
+        reap(handle).await;
+    }
+    let outcome = state.protocol.logout(name).await;
+    state.sessions.stop(name).await?;
+    Ok((was_live, outcome))
+}
+
 pub async fn resume(state: &AppState) {
     let records = match state.store.list().await {
         Ok(records) => records,
@@ -400,8 +414,7 @@ async fn remove(
     };
     let mut task = state.running.lock(&record.name).await;
     ensure_not_held(&state, &record.name).await?;
-    halt(&state, &mut task, &record.name).await?;
-    if let Err(error) = state.protocol.logout(&record.name).await {
+    if let (_, Err(error)) = unlink(&state, &mut task, &record.name).await? {
         tracing::warn!(%error, "logout during delete failed");
     }
     state.store.delete(&record.name).await?;
@@ -435,11 +448,11 @@ async fn logout(State(state): State<AppState>, Path(name): Path<String>) -> Repl
     let record = existing(&state, &name).await?;
     let mut task = state.running.lock(&record.name).await;
     ensure_not_held(&state, &record.name).await?;
-    let was_live = halt(&state, &mut task, &record.name).await?;
-    state.protocol.logout(&record.name).await?;
+    let (was_live, outcome) = unlink(&state, &mut task, &record.name).await?;
     if was_live {
         launch(&state, &mut task, &record.name).await?;
     }
+    outcome?;
     Ok((StatusCode::CREATED, Json(live_view(&state, &record))))
 }
 
