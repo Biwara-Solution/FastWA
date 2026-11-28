@@ -196,7 +196,9 @@ Response `200`:
 
 Sending the key to a worker that is already unsealed checks it against the store and answers `200` when it matches.
 
-A successful call starts every stored session whose status is `WORKING`, the same way a worker that boots with `FASTWA_MASTER_KEY` does. Sessions already running are left alone.
+A successful call starts every stored session whose status is `WORKING` or `STARTING`, the same way a worker that boots with `FASTWA_MASTER_KEY` does. Sessions already running are left alone. A session whose status is `SCAN_QR_CODE` is marked `STOPPED`, because its QR code has expired.
+
+When `FASTWA_RESEND_PENDING` is `true` and the worker started sealed, the first successful call also settles every send that was still `pending`: it sends the text once more under its own message id, as a worker that boots unsealed does at start. A worker that started sealed cannot read the sealed text of a pending send before this call. Repeating the call does not settle them again.
 
 | Status | When |
 | --- | --- |

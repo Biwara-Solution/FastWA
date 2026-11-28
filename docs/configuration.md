@@ -24,7 +24,7 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 | `FASTWA_RATE_LIMIT_BURST` | `200` | Requests a key may make at once before the limit bites. |
 | `FASTWA_CONCURRENT_STARTS` | `8` | WhatsApp handshakes allowed at the same time. |
 | `FASTWA_START_DEADLINE_SECONDS` | `60` | Seconds a starting session may go without a QR code or a connection before it is marked `FAILED` with reason `start_failed` and retried with backoff. The count starts when the handshake slot is taken. A session waiting for a scan is not subject to it. |
-| `FASTWA_RESEND_PENDING` | `false` | `true` or `false`. At start, a send still `pending` from before a crash is sent once more under its own message id when `true`, and marked `unknown` when `false`. Keep `false` until spike S8 shows WhatsApp shows a resent id once. With `true`, the text of an in-flight send is kept encrypted in the store until the send settles. |
+| `FASTWA_RESEND_PENDING` | `false` | `true` or `false`. At start, and after the first `POST /api/v2/unseal` of a worker that started sealed, a send still `pending` from before a crash is sent once more under its own message id when `true`, and marked `unknown` when `false`. Keep `false` until spike S8 shows WhatsApp shows a resent id once. With `true`, the text of an in-flight send is kept encrypted in the store until the send settles. |
 | `FASTWA_LOG_LEVEL` | `info` | One of `error`, `warn`, `info`, `debug`, `trace`. |
 
 ## Webhook allowlist

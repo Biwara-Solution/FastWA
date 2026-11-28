@@ -64,7 +64,15 @@ pub async fn rig_scripted(
     overrides: &[(&str, &str)],
     script: Vec<ProtocolEvent>,
 ) -> Rig {
-    let dir = tempfile::tempdir().unwrap();
+    rig_on(tempfile::tempdir().unwrap(), sealed, overrides, script).await
+}
+
+pub async fn rig_on(
+    dir: TempDir,
+    sealed: bool,
+    overrides: &[(&str, &str)],
+    script: Vec<ProtocolEvent>,
+) -> Rig {
     let data_dir = dir.path().to_string_lossy().into_owned();
     let mut settings = vec![("FASTWA_DATA_DIR", data_dir.as_str())];
     settings.extend_from_slice(overrides);

@@ -137,9 +137,6 @@
 - `fastwa-store` recent messages: the chat column holds an HMAC-SHA256 of the chat id under the data
   key, so the route can still look rows up by chat. Message ids and timestamps stay in the clear, and
   recent ids cannot be read or written while the store is sealed.
-- `FASTWA_RESEND_PENDING=true`: recovery runs once at start. A worker that starts sealed cannot read the
-  sealed request of a pending row, so that row stays `pending` until the next restart. Spike S8 decides
-  whether the flag is ever turned on; if it is, run recovery again after unseal.
 - `fastwa-core::messages`: a send that WhatsApp refused with `NotConnected` is stored `failed` with
   code `0`. A connection failure after the library accepted the message is stored `unknown`.
 - `fastwa-server` sending: `sendSeen`, `startTyping`, `stopTyping`, edit and delete wait 10 seconds for
