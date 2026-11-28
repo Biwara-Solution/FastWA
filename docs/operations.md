@@ -127,3 +127,11 @@ Signs: `FastwaDiskHigh` fires above 85%. `GET /api/v2/server/load` shows `disk.u
 5. A large `spool` means media jobs were cut short. The folder is emptied at every start, so a restart at a quiet hour frees it. It is capped at `FASTWA_SPOOL_QUOTA_BYTES`, 2 GiB by default.
 6. To get the room back, grow the volume, or restore the store onto a larger one. Take a snapshot with `GET /api/v2/backup` first. It answers `500` when there is no room to stage the file, so free a little space before asking. Then stop the worker and follow [Restore from a backup](#restore-from-a-backup) on the new volume with the same master key.
 7. Check that `/readyz` answers `200` and `accepting` is true before Wavely places sessions on the worker again.
+
+## Upgrades that drop rows
+
+Migrations run when the worker opens the store. Two of them delete rows because the new code cannot read the old format. No production worker held rows in that format when they were written. Take a snapshot first, as for any upgrade.
+
+- `0014_sends_by_key.sql` empties the send ledger. Its rows had no API key or session, so a replay under the new rules could not match them. A send that was `pending` is not settled at start, and a key that was `sent` can be used again.
+- `0015_pending_inbound_stamp.sql` deletes the `pending_inbound` Signal rows. Rows written before the timestamp prefix have no prefix, so the code read the first 8 bytes of the message as a time and cut them from the payload. A message that was decrypted but not yet committed when the worker stopped is not replayed from that row.
+
