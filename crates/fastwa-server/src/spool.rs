@@ -64,6 +64,7 @@ impl Job {
 
 struct Inner {
     jobs: HashMap<u64, Job>,
+    kept: HashMap<u64, u64>,
     used: u64,
     next_id: u64,
 }
@@ -82,20 +83,28 @@ impl FileSpool {
 
     #[must_use]
     pub fn open_keeping(dir: &Path, quota: u64, keep: &[u64]) -> Self {
-        let kept: HashSet<String> = keep.iter().map(|id| format!("{id}.spool")).collect();
+        let names: HashSet<String> = keep.iter().map(|id| format!("{id}.spool")).collect();
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
-                if !kept.contains(entry.file_name().to_string_lossy().as_ref()) {
+                if !names.contains(entry.file_name().to_string_lossy().as_ref()) {
                     let _ = fs::remove_file(entry.path());
                 }
             }
         }
+        let kept: HashMap<u64, u64> = keep
+            .iter()
+            .filter_map(|id| {
+                let stored = fs::metadata(dir.join(format!("{id}.spool"))).ok()?.len();
+                Some((*id, stored))
+            })
+            .collect();
         Self {
             dir: dir.to_owned(),
             quota,
             inner: Mutex::new(Inner {
                 jobs: HashMap::new(),
-                used: 0,
+                used: kept.values().sum(),
+                kept,
                 next_id: keep.iter().max().map_or(1, |id| id + 1),
             }),
         }
@@ -125,7 +134,9 @@ impl FileSpool {
         if file.metadata().map_err(failed)?.len() != stored {
             return Err(SpoolError::NotFound);
         }
-        inner.used += stored;
+        if inner.kept.remove(&id.0).is_none() {
+            inner.used += stored;
+        }
         inner.jobs.insert(
             id.0,
             Job {
@@ -264,6 +275,9 @@ impl Spool for FileSpool {
             inner.used -= job.stored;
             let _ = fs::remove_file(&job.path);
         } else {
+            if let Some(stored) = inner.kept.remove(&id.0) {
+                inner.used -= stored;
+            }
             let _ = fs::remove_file(self.dir.join(format!("{}.spool", id.0)));
         }
     }

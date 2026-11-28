@@ -201,6 +201,38 @@ fn a_kept_file_is_adopted_with_its_key_and_ids_are_not_reused() {
 }
 
 #[test]
+fn a_kept_file_counts_against_the_quota_from_start_and_only_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let spool = FileSpool::open(dir.path(), QUOTA);
+    let kept = spool.create().unwrap();
+    spool.append(kept, &marker_file(1000)).unwrap();
+    spool.finish(kept).unwrap();
+    let key = spool.export_key(kept).unwrap();
+
+    let restarted = FileSpool::open_keeping(dir.path(), QUOTA, &[kept.0]);
+
+    assert_eq!(restarted.used_bytes(), 1016);
+    restarted.adopt(kept, key.as_slice(), 1000).unwrap();
+    assert_eq!(restarted.used_bytes(), 1016);
+    restarted.remove(kept);
+    assert_eq!(restarted.used_bytes(), 0);
+}
+
+#[test]
+fn removing_a_kept_file_that_was_never_read_frees_its_quota() {
+    let dir = tempfile::tempdir().unwrap();
+    let spool = FileSpool::open(dir.path(), QUOTA);
+    let kept = spool.create().unwrap();
+    spool.append(kept, &marker_file(1000)).unwrap();
+    spool.finish(kept).unwrap();
+    let restarted = FileSpool::open_keeping(dir.path(), QUOTA, &[kept.0]);
+
+    restarted.remove(kept);
+
+    assert_eq!(restarted.used_bytes(), 0);
+}
+
+#[test]
 fn removing_a_file_that_was_never_adopted_deletes_it_from_disk() {
     let dir = tempfile::tempdir().unwrap();
     let spool = FileSpool::open(dir.path(), QUOTA);

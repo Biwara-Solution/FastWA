@@ -282,9 +282,7 @@
   (session config, webhook URLs) needs an `AppState` and is not fuzzed, and query-string structs have
   no target. The nightly workflow has not run on GitHub yet; the same `cargo fuzz run` arguments ran
   locally for 60 seconds per target with no crash.
-- `fastwa-server` files: a spool file kept across a restart counts against the spool quota only after it
-  is read once, because the worker re-registers it then. Until then the quota reads low by the size of
-  the kept files. A start that is sealed serves no file until `POST /api/v2/unseal`.
+- `fastwa-server` files: a start that is sealed serves no file until `POST /api/v2/unseal`.
 - Video conversion Landlock: the read-only path list in `sandbox.rs` comes from what the dynamic loader needs,
   not from a trace of a conversion. Run the ignored tests in `tests/media/convert.rs` against the pinned ffmpeg
   on x86-64 and arm64; a path that is missing shows as a failed conversion. The Landlock test in
