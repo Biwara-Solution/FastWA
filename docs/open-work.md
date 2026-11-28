@@ -190,8 +190,6 @@
   which checks for a partial upload on files of 5 MiB or more; no test reaches it without a live session.
 - Media memory: the test that a 25 MB send adds under 8 MB of RSS belongs to the drills and has not run.
   The v1 base64 routes hold the whole JSON body in memory, about 1.4 times the file, by design.
-- `fastwa-server` media: the spool writes run on the request's task, 64 KB at a time, and block a Tokio
-  worker for the length of each write. Move them to `spawn_blocking` if the soak test shows stalls.
 - `fastwa-server` multipart: a file that contains the boundary text, followed by anything other than a line
   break or `--`, is refused with `400` instead of being read as data. Wavely draws random 60-character
   boundaries, so it never collides.

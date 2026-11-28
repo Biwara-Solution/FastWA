@@ -1,10 +1,15 @@
 use std::convert::Infallible;
+use std::io::Read;
+use std::sync::Mutex;
+use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use fastwa_core::events::hex;
 use fastwa_core::media::MediaKind;
+use fastwa_core::port::{Spool, SpoolError, SpoolId};
+use fastwa_server::media::append_blocking;
 use fastwa_tests::rig::{ADMIN_KEY, Rig, rig_with, working_rig};
 use futures_util::stream;
 use serde_json::{Value, json};
@@ -462,4 +467,51 @@ async fn the_69th_concurrent_job_is_429() {
     for task in held {
         task.abort();
     }
+}
+
+#[derive(Default)]
+struct NotingSpool {
+    writers: Mutex<Vec<ThreadId>>,
+}
+
+impl Spool for NotingSpool {
+    fn create(&self) -> Result<SpoolId, SpoolError> {
+        Ok(SpoolId(1))
+    }
+
+    fn append(&self, _id: SpoolId, _bytes: &[u8]) -> Result<(), SpoolError> {
+        self.writers.lock().unwrap().push(thread::current().id());
+        Ok(())
+    }
+
+    fn reset(&self, _id: SpoolId) -> Result<(), SpoolError> {
+        Ok(())
+    }
+
+    fn finish(&self, _id: SpoolId) -> Result<u64, SpoolError> {
+        Ok(0)
+    }
+
+    fn length(&self, _id: SpoolId) -> Result<u64, SpoolError> {
+        Ok(0)
+    }
+
+    fn reader_from(&self, _id: SpoolId, _offset: u64) -> Result<Box<dyn Read + Send>, SpoolError> {
+        Err(SpoolError::NotFound)
+    }
+
+    fn remove(&self, _id: SpoolId) {}
+}
+
+#[tokio::test]
+async fn a_spool_write_runs_off_the_task_that_serves_the_request() {
+    let spool = std::sync::Arc::new(NotingSpool::default());
+
+    append_blocking(spool.clone(), SpoolId(1), vec![1, 2, 3])
+        .await
+        .unwrap();
+
+    let writers = spool.writers.lock().unwrap();
+    assert_eq!(writers.len(), 1);
+    assert_ne!(writers[0], thread::current().id());
 }

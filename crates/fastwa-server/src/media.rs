@@ -155,6 +155,17 @@ fn clean_file_name(raw: Option<String>) -> Result<Option<String>, ApiError> {
     Ok(Some(name.to_owned()))
 }
 
+pub async fn append_blocking(
+    spool: Arc<dyn Spool>,
+    file: SpoolId,
+    bytes: Vec<u8>,
+) -> Result<(), ApiError> {
+    tokio::task::spawn_blocking(move || spool.append(file, &bytes))
+        .await
+        .map_err(|_| ApiError::Internal)??;
+    Ok(())
+}
+
 async fn small_part(parts: &mut Parts, limit: usize) -> Result<Vec<u8>, ApiError> {
     let mut bytes = Vec::new();
     while let Some(chunk) = parts.next_chunk().await? {
@@ -227,7 +238,7 @@ async fn send_streamed(
             return Err(ApiError::PayloadTooLarge);
         }
         hasher.update(&chunk);
-        state.spool.append(file, &chunk)?;
+        append_blocking(state.spool.clone(), file, chunk).await?;
     }
     if total != meta.size {
         return Err(ApiError::Invalid(
@@ -385,7 +396,7 @@ async fn send_legacy(
             .map_err(|_| ApiError::Invalid("file.data is not valid base64".into()))?;
         total += bytes.len() as u64;
         check_size(total, state.config.max_media_bytes).map_err(|_| ApiError::PayloadTooLarge)?;
-        state.spool.append(file, &bytes)?;
+        append_blocking(state.spool.clone(), file, bytes).await?;
     }
     let outgoing = Outgoing {
         session,
