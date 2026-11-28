@@ -571,6 +571,30 @@ impl Outbox for FakeOutbox {
         Ok(())
     }
 
+    async fn commit_held(
+        &self,
+        session: &SessionName,
+        ops: Vec<StateOp>,
+        events: Vec<OutboxEvent>,
+        held: Vec<OutboxEvent>,
+        now: UnixMillis,
+    ) -> Result<Vec<String>, StoreError> {
+        let keys = held.iter().map(|event| event.key.clone()).collect();
+        self.commit(session, ops, events.into_iter().chain(held).collect(), now)
+            .await?;
+        Ok(keys)
+    }
+
+    async fn release(
+        &self,
+        _session: &SessionName,
+        _key: &str,
+        _body: Redacted,
+        _now: UnixMillis,
+    ) -> Result<(), StoreError> {
+        Ok(())
+    }
+
     async fn due(
         &self,
         now: UnixMillis,

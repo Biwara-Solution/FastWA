@@ -1,13 +1,22 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
+use async_trait::async_trait;
 use fastwa_core::capacity::Capacity;
 use fastwa_core::domain::{ChatId, SessionName};
-use fastwa_core::port::{MessageStore, Outbox, SignalState, StateOp};
+use fastwa_core::port::{
+    MediaDownloader, MediaIntake, MediaRef, MessageStore, Outbox, ProtocolError, SignalState,
+    Spool, SpoolId, StateOp,
+};
 use fastwa_store::{MasterKey, Store};
 use fastwa_tests::fakes::{FakeClock, FakeStats, fixture_me};
-use fastwa_whatsapp::{Inbound, commit_inbound};
+use fastwa_whatsapp::{Inbound, commit_inbound, commit_inbound_with};
 use rusqlite::Connection;
+use serde_json::Value;
+use tokio::sync::Notify;
 use whatsapp_rust::Jid;
+use whatsapp_rust::buffa::MessageField;
 use whatsapp_rust::chrono::Utc;
 use whatsapp_rust::prelude::{InboundMessage, MessageInfo, wa};
 use whatsapp_rust::proto_helpers::MessageBuilderExt;
@@ -15,24 +24,48 @@ use whatsapp_rust::types::message::MessageSource;
 
 const PENDING: &str = "pending_inbound";
 const SEPARATOR: char = '\u{1f}';
+const NOW: u64 = 1_790_000_000_000;
 
 fn session() -> SessionName {
     SessionName::try_from("alpha").unwrap()
 }
 
+fn info_for(chat: Jid, id: &str) -> Arc<MessageInfo> {
+    Arc::new(MessageInfo {
+        id: id.to_owned(),
+        source: MessageSource {
+            chat: chat.clone(),
+            sender: chat,
+            ..Default::default()
+        },
+        timestamp: Utc::now(),
+        ..Default::default()
+    })
+}
+
 fn inbound(chat: Jid, id: &str) -> InboundMessage {
     InboundMessage::builder()
         .message(Arc::new(wa::Message::text("Pesanan siap")))
-        .info(Arc::new(MessageInfo {
-            id: id.to_owned(),
-            source: MessageSource {
-                chat: chat.clone(),
-                sender: chat,
-                ..Default::default()
-            },
-            timestamp: Utc::now(),
+        .info(info_for(chat, id))
+        .build()
+}
+
+fn image_inbound(chat: Jid, id: &str) -> InboundMessage {
+    let image = wa::message::ImageMessage {
+        direct_path: Some("/v/t/one".to_owned()),
+        media_key: Some(vec![7; 32]),
+        file_sha256: Some(vec![1; 32]),
+        file_enc_sha256: Some(vec![2; 32]),
+        mimetype: Some("image/jpeg".to_owned()),
+        file_length: Some(10),
+        ..Default::default()
+    };
+    InboundMessage::builder()
+        .message(Arc::new(wa::Message {
+            image_message: MessageField::some(image),
             ..Default::default()
         }))
+        .info(info_for(chat, id))
         .build()
 }
 
@@ -62,7 +95,7 @@ fn gate(store: &Arc<Store>, stats: &Arc<FakeStats>) -> Inbound {
     Inbound {
         outbox: store.clone(),
         recent: store.clone(),
-        clock: Arc::new(FakeClock::new(1_790_000_000_000)),
+        clock: Arc::new(FakeClock::new(NOW)),
         capacity: Arc::new(Capacity::new(stats.clone())),
         files: None,
     }
@@ -175,4 +208,148 @@ async fn a_committed_message_carries_the_linked_identity() {
     let envelope: serde_json::Value = serde_json::from_str(heads[0].event.body.expose()).unwrap();
     assert_eq!(envelope["me"]["id"], "628000000001@c.us");
     assert_eq!(envelope["me"]["pushName"], "Toko Contoh");
+}
+
+struct GatedIntake {
+    gate: Notify,
+    started: AtomicUsize,
+    url: Option<&'static str>,
+}
+
+impl GatedIntake {
+    fn new(url: Option<&'static str>) -> Arc<Self> {
+        Arc::new(Self {
+            gate: Notify::new(),
+            started: AtomicUsize::new(0),
+            url,
+        })
+    }
+}
+
+#[async_trait]
+impl MediaIntake for GatedIntake {
+    async fn receive(
+        &self,
+        _session: &SessionName,
+        _chat: &ChatId,
+        mut media: MediaRef,
+        _downloader: &dyn MediaDownloader,
+    ) -> MediaRef {
+        self.started.fetch_add(1, Ordering::SeqCst);
+        self.gate.notified().await;
+        media.url = self.url.map(str::to_owned);
+        media
+    }
+}
+
+struct IdleDownloader;
+
+#[async_trait]
+impl MediaDownloader for IdleDownloader {
+    async fn download(
+        &self,
+        _media: &MediaRef,
+        _spool: &Arc<dyn Spool>,
+        _file: SpoolId,
+    ) -> Result<(), ProtocolError> {
+        Ok(())
+    }
+}
+
+fn downloader() -> Arc<dyn MediaDownloader> {
+    Arc::new(IdleDownloader)
+}
+
+fn gated(store: &Arc<Store>, intake: &Arc<GatedIntake>) -> Inbound {
+    Inbound {
+        files: Some(intake.clone()),
+        ..gate(store, &Arc::default())
+    }
+}
+
+async fn receive_image(store: &Arc<Store>, intake: &Arc<GatedIntake>, id: &str) {
+    let batch = [image_inbound(Jid::pn("628000000001"), id)];
+    commit_inbound_with(
+        &gated(store, intake),
+        &session(),
+        &batch,
+        None,
+        Some(downloader()),
+    )
+    .await
+    .unwrap();
+}
+
+async fn head_payload(store: &Store) -> Value {
+    for _ in 0..200 {
+        if let Some(entry) = store.due(NOW, 10).await.unwrap().first() {
+            let envelope: Value = serde_json::from_str(entry.event.body.expose()).unwrap();
+            return envelope["payload"].clone();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no event became due");
+}
+
+#[tokio::test]
+async fn a_media_message_is_acknowledged_before_its_download_and_delivered_after() {
+    let (dir, store) = open().await;
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+
+    receive_image(&store, &intake, "3EB0000000000020").await;
+
+    assert_eq!(queued_rows(&dir), 2);
+    assert_eq!(store.due(NOW, 10).await.unwrap().len(), 0);
+    let chat = ChatId::try_from("628000000001@c.us").unwrap();
+    assert_eq!(store.recent(&session(), &chat, 10).await.unwrap().len(), 1);
+
+    intake.gate.notify_one();
+    let payload = head_payload(&store).await;
+
+    assert_eq!(payload["hasMedia"], true);
+    assert_eq!(
+        payload["media"]["url"],
+        "http://localhost:3000/api/files/abc"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_download_is_delivered_with_media_null() {
+    let (_dir, store) = open().await;
+    let intake = GatedIntake::new(None);
+
+    receive_image(&store, &intake, "3EB0000000000021").await;
+    intake.gate.notify_one();
+    let payload = head_payload(&store).await;
+
+    assert_eq!(payload["hasMedia"], true);
+    assert_eq!(payload["media"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_redelivered_batch_downloads_nothing_a_second_time() {
+    let (_dir, store) = open().await;
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+
+    receive_image(&store, &intake, "3EB0000000000022").await;
+    receive_image(&store, &intake, "3EB0000000000022").await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    assert_eq!(intake.started.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn events_held_when_the_worker_died_are_released_with_media_null_at_start() {
+    let (_dir, store) = open().await;
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    receive_image(&store, &intake, "3EB0000000000023").await;
+    assert_eq!(store.due(NOW, 10).await.unwrap().len(), 0);
+
+    assert_eq!(store.release_held(NOW).await.unwrap(), 2);
+    let payload = head_payload(&store).await;
+    intake.gate.notify_one();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    assert_eq!(payload["media"], Value::Null);
+    assert_eq!(head_payload(&store).await["media"], Value::Null);
 }

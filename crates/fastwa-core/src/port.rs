@@ -341,6 +341,21 @@ pub trait Outbox: Send + Sync {
         events: Vec<OutboxEvent>,
         now: UnixMillis,
     ) -> Result<(), StoreError>;
+    async fn commit_held(
+        &self,
+        session: &SessionName,
+        ops: Vec<StateOp>,
+        events: Vec<OutboxEvent>,
+        held: Vec<OutboxEvent>,
+        now: UnixMillis,
+    ) -> Result<Vec<String>, StoreError>;
+    async fn release(
+        &self,
+        session: &SessionName,
+        key: &str,
+        body: Redacted,
+        now: UnixMillis,
+    ) -> Result<(), StoreError>;
     async fn due(
         &self,
         now: UnixMillis,

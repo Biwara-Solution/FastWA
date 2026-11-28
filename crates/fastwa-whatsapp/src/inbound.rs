@@ -7,7 +7,8 @@ use fastwa_core::events::outbox_events;
 use fastwa_core::media::resolve_media;
 use fastwa_core::messages::record_event;
 use fastwa_core::port::{
-    Clock, Me, MediaDownloader, MediaIntake, MessageStore, Outbox, StoreError,
+    Clock, Me, MediaDownloader, MediaIntake, MessageStore, Outbox, ProtocolEvent, StoreError,
+    UnixMillis,
 };
 use whatsapp_rust::InboundDurabilityHook;
 use whatsapp_rust::anyhow;
@@ -44,12 +45,31 @@ pub async fn commit_inbound(
     commit_inbound_with(inbound, session, batch, me, None).await
 }
 
+async fn download_then_release(
+    inbound: Inbound,
+    files: Arc<dyn MediaIntake>,
+    downloader: Arc<dyn MediaDownloader>,
+    session: SessionName,
+    event: ProtocolEvent,
+    me: Option<Me>,
+    queued_at: UnixMillis,
+) {
+    let resolved = resolve_media(&*files, &session, &*downloader, event).await;
+    let released_at = inbound.clock.now_millis();
+    for entry in outbox_events(&session, &resolved, queued_at, me.as_ref()) {
+        let _ = inbound
+            .outbox
+            .release(&session, &entry.key, entry.body, released_at)
+            .await;
+    }
+}
+
 pub async fn commit_inbound_with(
     inbound: &Inbound,
     session: &SessionName,
     batch: &[InboundMessage],
     me: Option<&Me>,
-    downloader: Option<&dyn MediaDownloader>,
+    downloader: Option<Arc<dyn MediaDownloader>>,
 ) -> Result<(), InboundError> {
     if !inbound.capacity.acknowledging() {
         return Err(InboundError::NotAcknowledging);
@@ -69,20 +89,40 @@ pub async fn commit_inbound_with(
             )
         })
         .collect();
-    let mut received = Vec::new();
-    for event in batch.iter().filter_map(message_event) {
-        received.push(match (&inbound.files, downloader) {
-            (Some(files), Some(downloader)) => {
-                resolve_media(&**files, session, downloader, event).await
-            }
-            _ => event,
+    let received: Vec<ProtocolEvent> = batch.iter().filter_map(message_event).collect();
+    let deferred = inbound.files.clone().zip(downloader);
+    let (pending, plain): (Vec<&ProtocolEvent>, Vec<&ProtocolEvent>) =
+        received.iter().partition(|event| {
+            deferred.is_some() && matches!(event, ProtocolEvent::Message { media: Some(_), .. })
         });
+    let queue = |events: &[&ProtocolEvent]| -> Vec<_> {
+        events
+            .iter()
+            .flat_map(|event| outbox_events(session, event, now, me))
+            .collect()
+    };
+    let inserted = inbound
+        .outbox
+        .commit_held(session, ops, queue(&plain), queue(&pending), now)
+        .await?;
+    if let Some((files, downloader)) = deferred {
+        for event in pending {
+            let fresh = outbox_events(session, event, now, me)
+                .iter()
+                .any(|entry| inserted.contains(&entry.key));
+            if fresh {
+                tokio::spawn(download_then_release(
+                    inbound.clone(),
+                    files.clone(),
+                    downloader.clone(),
+                    session.clone(),
+                    event.clone(),
+                    me.cloned(),
+                    now,
+                ));
+            }
+        }
     }
-    let events = received
-        .iter()
-        .flat_map(|event| outbox_events(session, event, now, me))
-        .collect();
-    inbound.outbox.commit(session, ops, events, now).await?;
     for event in &received {
         record_event(&*inbound.recent, session, event).await?;
     }
@@ -114,7 +154,7 @@ impl InboundDurabilityHook for InboundHook {
             &self.session,
             batch,
             me.as_ref(),
-            Some(&ClientDownloader(client)),
+            Some(Arc::new(ClientDownloader(client))),
         )
         .await
         .map_err(|error| anyhow::anyhow!("{error}"))

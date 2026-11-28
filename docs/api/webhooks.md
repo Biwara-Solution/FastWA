@@ -70,7 +70,7 @@ Message ids in payloads read `{fromMe}_{chat}_{id}`, as in WAHA. On `message`, `
 
 Only direct chats produce events. Group, channel, broadcast and status chats are dropped before anything is stored. Events the session's `events` list does not name are dropped when they come up for delivery, and so is every event of a session with no webhook. An empty `events` list means all eight.
 
-A `message` or `message.any` for a photo, video, voice note or document has `hasMedia` true. The worker downloads and decrypts the file before it queues the event. When that works, the payload carries `media`:
+A `message` or `message.any` for a photo, video, voice note or document has `hasMedia` true. The worker queues the event, downloads and decrypts the file, and sends the event only once the download has ended. When that works, the payload carries `media`:
 
 ```json
 "hasMedia": true,

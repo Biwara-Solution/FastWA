@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fastwa_core::capacity::Capacity;
+use fastwa_core::port::Clock;
 use fastwa_core::sessions::SystemJitter;
 use fastwa_server::clock::SystemClock;
 use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_from_hex};
@@ -88,7 +89,16 @@ fn restore(config: &Config, snapshot: Option<String>) -> Result<(), StartError> 
     Ok(())
 }
 
-fn start_delivery(store: &Arc<Store>, clock: &Arc<SystemClock>, config: &Config) -> JoinHandle<()> {
+async fn start_delivery(
+    store: &Arc<Store>,
+    clock: &Arc<SystemClock>,
+    config: &Config,
+) -> JoinHandle<()> {
+    match store.release_held(clock.now_millis()).await {
+        Ok(0) => {}
+        Ok(released) => tracing::warn!(released, "events held for a download were released"),
+        Err(error) => tracing::warn!(%error, "held events were not released"),
+    }
     let sender = Arc::new(
         WebhookSender::new(
             store.clone(),
@@ -143,7 +153,7 @@ async fn run(config: Config) -> Result<(), StartError> {
         files: Some(files.clone()),
     };
     let protocol = Arc::new(WhatsappProtocol::new(store.clone()).with_inbound(inbound));
-    let delivery = start_delivery(&store, &clock, &config);
+    let delivery = start_delivery(&store, &clock, &config).await;
     let mut state =
         AppState::with_files(config, store, protocol, clock.clone(), spool, files.clone()).await?;
     state.capacity = capacity.clone();

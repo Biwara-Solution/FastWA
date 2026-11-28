@@ -15,6 +15,7 @@ use crate::{Error, OutboxStats, Store};
 const BODY_COLUMN: &str = "outbox.body";
 const CHAT_LABEL: &str = "outbox.chat";
 const ROW_OVERHEAD: i64 = 256;
+const HELD: i64 = i64::MAX;
 
 type EntryColumns = (i64, String, String, String, Vec<u8>, i64, i64, i64);
 
@@ -91,21 +92,29 @@ fn body_row_id(session: &str, key: &str) -> String {
 impl PreparedCommit {
     pub fn write(&self, conn: &Connection) -> Result<usize, Error> {
         write_ops(conn, &self.session, &self.ops)?;
-        let mut inserted = 0;
+        self.insert_events(conn, self.now).map(|keys| keys.len())
+    }
+
+    fn insert_events(&self, conn: &Connection, due_at: i64) -> Result<Vec<String>, Error> {
+        let mut inserted = Vec::new();
         for event in &self.events {
-            inserted += conn.execute(
+            let changed = conn.execute(
                 "INSERT OR IGNORE INTO outbox \
                  (session, chat, event, event_id, body, due_at, enqueued_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 (
                     &event.session,
                     &event.chat,
                     &event.event,
                     &event.key,
                     &event.sealed_body,
+                    due_at,
                     self.now,
                 ),
             )?;
+            if changed > 0 {
+                inserted.push(event.key.clone());
+            }
         }
         Ok(inserted)
     }
@@ -147,6 +156,18 @@ impl Store {
         })
     }
 
+    pub async fn release_held(&self, now: UnixMillis) -> Result<u64, Error> {
+        let released = self
+            .write(move |conn| {
+                Ok(conn.execute(
+                    "UPDATE outbox SET due_at = ?1 WHERE due_at = ?2 AND delivered_at IS NULL",
+                    (signed(now), HELD),
+                )?)
+            })
+            .await?;
+        Ok(u64::try_from(released).unwrap_or_default())
+    }
+
     fn entry_from(&self, columns: EntryColumns) -> Result<OutboxEntry, Error> {
         let (id, session, event, key, sealed, attempts, due_at, enqueued_at) = columns;
         let body = self.open_secret(BODY_COLUMN, &body_row_id(&session, &key), &sealed)?;
@@ -186,6 +207,59 @@ impl Outbox for Store {
             self.bump_signal_generation();
             self.cache_after_write(session.as_str(), ops);
         }
+        Ok(())
+    }
+
+    async fn commit_held(
+        &self,
+        session: &SessionName,
+        ops: Vec<StateOp>,
+        events: Vec<OutboxEvent>,
+        held: Vec<OutboxEvent>,
+        now: UnixMillis,
+    ) -> Result<Vec<String>, StoreError> {
+        let prepared = self.prepare_commit(session, &ops, events, now)?;
+        let at = prepared.now;
+        let held = self.prepare_commit(session, &[], held, now)?;
+        let (plain, inserted) = self
+            .write(move |conn| {
+                let plain = prepared.write(conn)?;
+                Ok((plain, held.insert_events(conn, HELD)?))
+            })
+            .await?;
+        self.outbox_pending.add(
+            at,
+            u64::try_from(plain + inserted.len()).unwrap_or_default(),
+        );
+        if !ops.is_empty() {
+            self.bump_signal_generation();
+            self.cache_after_write(session.as_str(), ops);
+        }
+        Ok(inserted)
+    }
+
+    async fn release(
+        &self,
+        session: &SessionName,
+        key: &str,
+        body: Redacted,
+        now: UnixMillis,
+    ) -> Result<(), StoreError> {
+        let sealed = self.seal_secret(
+            BODY_COLUMN,
+            &body_row_id(session.as_str(), key),
+            body.expose().as_bytes(),
+        )?;
+        let (session, key) = (session.as_str().to_owned(), key.to_owned());
+        self.write(move |conn| {
+            conn.execute(
+                "UPDATE outbox SET body = ?3, due_at = ?4 \
+                 WHERE session = ?1 AND event_id = ?2 AND due_at = ?5 AND delivered_at IS NULL",
+                (session, key, sealed, signed(now), HELD),
+            )?;
+            Ok(())
+        })
+        .await?;
         Ok(())
     }
 

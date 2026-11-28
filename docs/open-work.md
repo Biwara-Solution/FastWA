@@ -223,10 +223,11 @@
 - Video conversion: audio is re-encoded to AAC at 128 kbit/s and video to H.264 at 1500 kbit/s, whatever the
   source. A video with no video stream, or an audio-only WebM sent as `voice`, is not converted.
 
-- `fastwa-whatsapp` inbound media: the download runs inside the library's durability hook, before the batch is
-  acknowledged and committed, so a slow 25 MB download delays the acknowledgement of every message in its
-  batch. A redelivered batch downloads again and leaves a file that expires unread. Move the download behind
-  the commit, and rewrite the queued event, if the soak test shows acknowledgement lag.
+- `fastwa-whatsapp` inbound media: a media message is committed with its outbox rows held, and the download
+  runs on a spawned task after the library's hook returns. The task rewrites the held rows and releases them.
+  A download that never ends holds that chat's webhooks, since a chat delivers in order, until the worker
+  restarts; the restart releases every held row with `media` null. A store error while releasing a row does the
+  same. The held rows count in `fastwa_outbox_oldest_pending_seconds` while they wait.
 - `fastwa-server` files: the token is bound to the session by an optional `session` query parameter on
   `GET /api/files/{token}`: a different session is `404`. Wavely does not send it, so it sees every file with
   the admin key. A key limited to some sessions sees only the files of those sessions.
