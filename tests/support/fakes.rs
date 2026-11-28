@@ -155,6 +155,13 @@ impl FakeProtocol {
         }
     }
 
+    #[must_use]
+    pub fn has_unread_events(&self, session: &SessionName) -> bool {
+        locked(&self.open_events)
+            .get(session)
+            .is_some_and(|sender| sender.capacity() < sender.max_capacity())
+    }
+
     pub fn set_pair_code(&self, code: &str) {
         code.clone_into(&mut locked(&self.pair_code));
     }
@@ -465,9 +472,22 @@ pub struct FakeSessionStore {
     records: Mutex<BTreeMap<String, SessionRecord>>,
     identities: Mutex<BTreeMap<String, Identity>>,
     status_history: Mutex<Vec<SessionStatus>>,
+    failing_writes: AtomicUsize,
 }
 
 impl FakeSessionStore {
+    pub fn fail_next_writes(&self, count: usize) {
+        self.failing_writes.store(count, Ordering::SeqCst);
+    }
+
+    fn refuse_if_asked(&self) -> Result<(), StoreError> {
+        if self.failing_writes.load(Ordering::SeqCst) > 0 {
+            self.failing_writes.fetch_sub(1, Ordering::SeqCst);
+            return Err(StoreError::Failed("write refused".into()));
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn status_history(&self) -> Vec<SessionStatus> {
         locked(&self.status_history).clone()
@@ -494,6 +514,7 @@ impl SessionStore for FakeSessionStore {
         name: &SessionName,
         status: SessionStatus,
     ) -> Result<(), StoreError> {
+        self.refuse_if_asked()?;
         match locked(&self.records).get_mut(name.as_str()) {
             Some(record) => {
                 record.status = status;

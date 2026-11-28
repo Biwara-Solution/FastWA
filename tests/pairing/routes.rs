@@ -48,6 +48,9 @@ async fn emit_until(rig: &Rig, session: &str, event: ProtocolEvent, status: &str
 
 async fn show_qr(rig: &Rig, session: &str, value: &str) {
     emit_until(rig, session, qr_event(value), "SCAN_QR_CODE").await;
+    while rig.protocol.has_unread_events(&name(session)) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 async fn qr_reply(rig: &Rig, query: &str, accept: Option<&str>) -> Reply {

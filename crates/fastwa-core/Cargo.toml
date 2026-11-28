@@ -18,3 +18,4 @@ sha2.workspace = true
 zeroize.workspace = true
 hmac.workspace = true
 tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true

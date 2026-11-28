@@ -461,3 +461,122 @@ async fn forget_drops_the_state_of_a_deleted_session() {
     rig.sessions.forget(&session);
     assert_eq!(rig.sessions.state(&session), SessionState::default());
 }
+
+fn stops(protocol: &FakeProtocol) -> usize {
+    protocol
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, Call::Stop(_)))
+        .count()
+}
+
+#[tokio::test]
+async fn a_missed_start_deadline_stops_the_client_before_the_backoff() {
+    let rig = rig_with_deadline(Vec::new(), 0.5, 8, Some(Duration::from_secs(10)));
+    rig.protocol.keep_events_open();
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = {
+        let sessions = rig.sessions.clone();
+        let session = session.clone();
+        tokio::spawn(async move { sessions.run(&session).await })
+    };
+    settle().await;
+    assert_eq!(stops(&rig.protocol), 0);
+    rig.clock.advance(Duration::from_secs(10));
+    settle().await;
+    assert_eq!(rig.sessions.state(&session).status, SessionStatus::Failed);
+    assert_eq!(stops(&rig.protocol), 1);
+    assert_eq!(starts(&rig.protocol), 1);
+    runner.abort();
+}
+
+#[tokio::test]
+async fn a_dropped_connection_stops_the_client_before_the_backoff() {
+    let rig = rig(
+        vec![
+            ProtocolEvent::Connected(None),
+            ProtocolEvent::Disconnected {
+                reason: FailureReason::ConnectionLost,
+            },
+        ],
+        0.5,
+        8,
+    );
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = {
+        let sessions = rig.sessions.clone();
+        let session = session.clone();
+        tokio::spawn(async move { sessions.run(&session).await })
+    };
+    settle().await;
+    assert_eq!(rig.sessions.state(&session).status, SessionStatus::Failed);
+    assert_eq!(stops(&rig.protocol), 1);
+    assert_eq!(starts(&rig.protocol), 1);
+    runner.abort();
+}
+
+#[tokio::test]
+async fn a_store_error_leaves_the_state_in_memory_as_it_was() {
+    let rig = rig(Vec::new(), 0.5, 8);
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    rig.store.fail_next_writes(1);
+    assert!(rig.sessions.mark_starting(&session).await.is_err());
+    assert_eq!(
+        rig.sessions.state(&session),
+        state(SessionStatus::Stopped, None)
+    );
+    rig.sessions.mark_starting(&session).await.unwrap();
+    assert_eq!(
+        rig.sessions.state(&session),
+        state(SessionStatus::Starting, None)
+    );
+}
+
+#[tokio::test]
+async fn a_store_error_in_the_loop_is_retried_with_backoff() {
+    let rig = rig(vec![ProtocolEvent::Connected(None)], 0.5, 8);
+    rig.protocol.keep_events_open();
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    rig.store.fail_next_writes(2);
+    let runner = {
+        let sessions = rig.sessions.clone();
+        let session = session.clone();
+        tokio::spawn(async move { sessions.run(&session).await })
+    };
+    settle().await;
+    assert_eq!(rig.sessions.state(&session).status, SessionStatus::Stopped);
+    rig.clock.advance(Duration::from_secs(1));
+    settle().await;
+    assert_eq!(rig.sessions.state(&session).status, SessionStatus::Stopped);
+    rig.clock.advance(Duration::from_secs(2));
+    settle().await;
+    assert_eq!(rig.sessions.state(&session).status, SessionStatus::Working);
+    assert_eq!(stops(&rig.protocol), 0);
+    runner.abort();
+}
+
+#[tokio::test]
+async fn a_store_that_keeps_failing_stops_the_client_and_ends_the_loop() {
+    let rig = rig(vec![ProtocolEvent::Connected(None)], 0.5, 8);
+    rig.protocol.keep_events_open();
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    rig.store.fail_next_writes(1_000);
+    let runner = {
+        let sessions = rig.sessions.clone();
+        let session = session.clone();
+        tokio::spawn(async move { sessions.run(&session).await })
+    };
+    for _ in 0..10 {
+        rig.clock.advance(Duration::from_secs(10));
+        settle().await;
+    }
+    assert!(runner.is_finished());
+    assert!(runner.await.unwrap().is_err());
+    assert_eq!(stops(&rig.protocol), 1);
+    assert_ne!(rig.sessions.state(&session).status, SessionStatus::Working);
+}

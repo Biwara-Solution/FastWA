@@ -3,7 +3,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Mutex as AsyncMutex, Notify, Semaphore};
 
 use crate::domain::{SessionName, SessionStatus as S};
 use crate::events::{outbox_events, status_event};
@@ -19,6 +19,7 @@ pub const DEFAULT_CONCURRENT_STARTS: usize = 8;
 pub const DEFAULT_START_DEADLINE: Duration = Duration::from_secs(60);
 pub const BACKOFF_FLOOR: Duration = Duration::from_secs(2);
 pub const BACKOFF_CAP: Duration = Duration::from_secs(300);
+const STORE_ATTEMPTS: u32 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -118,6 +119,7 @@ pub struct Sessions {
     qr_slots: QrSlots,
     presence: PresenceBook,
     states: Mutex<HashMap<SessionName, SessionState>>,
+    turns: AsyncMutex<()>,
     changed: Notify,
 }
 
@@ -142,6 +144,7 @@ impl Sessions {
             qr_slots: QrSlots::default(),
             presence: PresenceBook::default(),
             states: Mutex::new(HashMap::new()),
+            turns: AsyncMutex::new(()),
             changed: Notify::new(),
         }
     }
@@ -229,7 +232,7 @@ impl Sessions {
     pub async fn run(&self, name: &SessionName) -> Result<(), SessionError> {
         let mut attempt = 0u32;
         loop {
-            self.transition(name, Input::Start).await?;
+            self.settle(name, Input::Start).await?;
             let mut slot = self.start_slots.acquire().await.ok();
             let mut deadline = self.clock.sleep(self.start_deadline);
             let mut waiting = true;
@@ -247,16 +250,16 @@ impl Sessions {
                             if let ProtocolEvent::Qr(qr) = event {
                                 self.qr_slots.put(name, qr, self.clock.now_millis());
                             }
-                            self.transition(name, Input::QrIssued).await?;
+                            self.settle(name, Input::QrIssued).await?;
                         }
                         Some(ProtocolEvent::Connected(me)) => {
                             slot = None;
                             waiting = false;
                             attempt = 0;
-                            self.transition(name, Input::Connected(me)).await?;
+                            self.settle(name, Input::Connected(me)).await?;
                         }
                         Some(ProtocolEvent::LoggedOut { reason }) => {
-                            self.transition(name, Input::LoggedOut(reason)).await?;
+                            self.settle(name, Input::LoggedOut(reason)).await?;
                             return Ok(());
                         }
                         Some(ProtocolEvent::Disconnected { reason }) => break reason,
@@ -275,7 +278,8 @@ impl Sessions {
                 },
             };
             drop(slot);
-            self.transition(name, Input::Dropped(reason)).await?;
+            let _ = self.protocol.stop(name).await;
+            self.settle(name, Input::Dropped(reason)).await?;
             self.clock
                 .sleep(backoff(attempt, self.jitter.fraction()))
                 .await;
@@ -296,31 +300,60 @@ impl Sessions {
         }
     }
 
-    async fn transition(&self, name: &SessionName, input: Input) -> Result<(), SessionError> {
-        let (updated, me, reason) = {
-            let mut states = self.states.lock().unwrap_or_else(PoisonError::into_inner);
-            let current = states.entry(name.clone()).or_default();
-            let Some(next) = current.apply(&input) else {
-                return Ok(());
+    async fn settle(&self, name: &SessionName, input: Input) -> Result<(), SessionError> {
+        let mut failures = 0;
+        loop {
+            let error = match self.transition(name, input.clone()).await {
+                Ok(()) => return Ok(()),
+                Err(error) => error,
             };
-            let updated = (next.status, next.me.clone(), next.reason);
+            failures += 1;
+            tracing::warn!(%error, failures, "session state was not saved");
+            if failures == STORE_ATTEMPTS {
+                let _ = self.protocol.stop(name).await;
+                self.fail_in_memory(name);
+                return Err(error);
+            }
+            self.clock
+                .sleep(backoff(failures - 1, self.jitter.fraction()))
+                .await;
+        }
+    }
+
+    fn fail_in_memory(&self, name: &SessionName) {
+        let mut states = self.states.lock().unwrap_or_else(PoisonError::into_inner);
+        let current = states.entry(name.clone()).or_default();
+        if let Some(next) = current.apply(&Input::Dropped(FailureReason::ConnectionLost)) {
             *current = next;
-            updated
+            drop(states);
+            self.changed.notify_waiters();
+        }
+    }
+
+    async fn transition(&self, name: &SessionName, input: Input) -> Result<(), SessionError> {
+        let _turn = self.turns.lock().await;
+        let Some(next) = self.state(name).apply(&input) else {
+            return Ok(());
         };
-        self.changed.notify_waiters();
-        if updated != S::ScanQrCode {
-            self.qr_slots.clear(name);
-        }
-        if matches!(updated, S::Stopped | S::Failed) {
-            self.presence.forget(name);
-        }
-        self.store.set_status(name, updated).await?;
+        let (status, me, reason) = (next.status, next.me.clone(), next.reason);
+        self.store.set_status(name, status).await?;
         self.store.set_me(name, me.as_ref()).await?;
         self.store.set_reason(name, reason).await?;
+        self.states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.clone(), next);
+        self.changed.notify_waiters();
+        if status != S::ScanQrCode {
+            self.qr_slots.clear(name);
+        }
+        if matches!(status, S::Stopped | S::Failed) {
+            self.presence.forget(name);
+        }
         let now = self.clock.now_millis();
         self.queue(
             name,
-            vec![status_event(name, updated, now, me.as_ref(), reason)],
+            vec![status_event(name, status, now, me.as_ref(), reason)],
             now,
         )
         .await;

@@ -45,10 +45,6 @@
   tests use a recording dialer, so the DNS claim rests on the SOCKS5 name type and `socks5h` in ureq. A
   proxy given as a name is resolved by the host, as in spike S5. Without a proxy, ureq may still read
   `HTTP_PROXY` and `ALL_PROXY` from the environment for media traffic; set none on the worker.
-- `fastwa-whatsapp` proxy: after a proxy failure the library keeps retrying the dial inside its own loop
-  until `Sessions::run` calls `Protocol::start` again and replaces the bot. Each retry goes through the
-  proxy only. Make `Sessions::run` call `Protocol::stop` before its backoff sleep if the idle retries cost
-  too much.
 - `tests/sessions/protocol_contract.rs`: the run against the real adapter is `#[ignore]` and reads
   `FASTWA_MOCK_WS_URL`. The library's mock server is a private image pinned by digest in its CI, so the
   test has never run here. Wire it once the image is available.

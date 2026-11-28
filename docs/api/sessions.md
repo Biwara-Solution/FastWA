@@ -47,6 +47,8 @@ Every route that returns a session returns this shape.
 | `banned` | WhatsApp banned the number, temporarily or not. The session stays `FAILED`. |
 | `account_locked` | WhatsApp locked the account. The session stays `FAILED`. |
 
+Before a session that failed with one of the retrying reasons waits for its next attempt, the worker closes its WhatsApp client, so a failed session holds no connection and no reconnect loop of its own while it waits. Each change of status is written to the store before the worker reports it. If the store refuses the write, the worker tries again up to 5 times with the same growing delay, and then closes the client and ends the session loop. The session then reads `FAILED` in memory while the store keeps its last saved status; call `POST /api/sessions/{name}/start` to run it again.
+
 ## Session config
 
 | Field | Meaning |
