@@ -112,8 +112,8 @@
   `/proc/meminfo`, which reports the host and not the container limit. Memory and disk are sampled
   every 5 seconds and on `/readyz`, `/api/v2/server/load` and `POST /api/sessions`, so a burst between
   samples can pass a mark. `Capacity` keeps the last decision when a sample fails.
-- `fastwa-server` presence: `PresenceBook` holds one entry per subscribed chat with no cap, and
-  `lastSeen` is always `null` because `ProtocolEvent::Presence` carries no timestamp.
+- `fastwa-server` presence: `PresenceBook` keeps the newest 1,000 subscribed chats per session and drops
+  the oldest beyond that, so a subscription past the cap stops reporting. `lastSeen` is always `null` because `ProtocolEvent::Presence` carries no timestamp.
 
 - `fastwa-server` resume: `sessions::resume` starts every stored session that was `WORKING` or `STARTING`,
   at boot when the store is unsealed and after `POST /api/v2/unseal`. Resume starts them all at once; the

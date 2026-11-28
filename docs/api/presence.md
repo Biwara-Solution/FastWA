@@ -6,6 +6,8 @@ Every route needs a `WORKING` session. A session that does not exist or has anot
 
 FastWA keeps the last state of each subscribed chat in memory. A restart of the session, a drop of its connection or a stop clears every subscription of that session, so a stale state is never served after a reconnect. The next read subscribes again.
 
+FastWA remembers at most 1,000 subscribed chats per session. A subscription past that makes it forget the chat that was subscribed longest ago, so a read of the forgotten chat subscribes it again and shows no presence until an update arrives.
+
 ## POST /api/{session}/presence/{chat}/subscribe
 
 Asks WhatsApp to send presence updates for the chat.

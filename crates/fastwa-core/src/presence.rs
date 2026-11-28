@@ -1,47 +1,77 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::domain::{ChatId, SessionName};
 use crate::port::PresenceState;
 
-type Watched = HashMap<(SessionName, ChatId), Option<PresenceState>>;
+pub const CHATS_PER_SESSION: usize = 1000;
 
-#[derive(Default)]
+type Chats = VecDeque<(ChatId, Option<PresenceState>)>;
+
 pub struct PresenceBook {
-    watched: Mutex<Watched>,
+    watched: Mutex<HashMap<SessionName, Chats>>,
+    cap: usize,
+}
+
+impl Default for PresenceBook {
+    fn default() -> Self {
+        Self::with_cap(CHATS_PER_SESSION)
+    }
 }
 
 impl PresenceBook {
-    fn locked(&self) -> MutexGuard<'_, Watched> {
+    #[must_use]
+    pub fn with_cap(cap: usize) -> Self {
+        Self {
+            watched: Mutex::default(),
+            cap,
+        }
+    }
+
+    fn locked(&self) -> MutexGuard<'_, HashMap<SessionName, Chats>> {
         self.watched.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn watch(&self, session: &SessionName, chat: &ChatId) {
-        self.locked()
-            .entry((session.clone(), chat.clone()))
-            .or_default();
+        let mut watched = self.locked();
+        let chats = watched.entry(session.clone()).or_default();
+        let last = chats
+            .iter()
+            .position(|(watched, _)| watched == chat)
+            .and_then(|index| chats.remove(index))
+            .and_then(|(_, last)| last);
+        chats.push_back((chat.clone(), last));
+        if chats.len() > self.cap {
+            chats.pop_front();
+        }
     }
 
     pub fn record(&self, session: &SessionName, chat: &ChatId, state: PresenceState) {
-        if let Some(last) = self.locked().get_mut(&(session.clone(), chat.clone())) {
-            *last = Some(state);
+        if let Some(entry) = self
+            .locked()
+            .get_mut(session)
+            .and_then(|chats| chats.iter_mut().find(|(watched, _)| watched == chat))
+        {
+            entry.1 = Some(state);
         }
     }
 
     pub fn forget(&self, session: &SessionName) {
-        self.locked().retain(|(owner, _), _| owner != session);
+        self.locked().remove(session);
     }
 
     #[must_use]
     pub fn is_watched(&self, session: &SessionName, chat: &ChatId) -> bool {
-        self.locked().contains_key(&(session.clone(), chat.clone()))
+        self.locked()
+            .get(session)
+            .is_some_and(|chats| chats.iter().any(|(watched, _)| watched == chat))
     }
 
     #[must_use]
     pub fn last(&self, session: &SessionName, chat: &ChatId) -> Option<PresenceState> {
         self.locked()
-            .get(&(session.clone(), chat.clone()))
-            .copied()
-            .flatten()
+            .get(session)
+            .and_then(|chats| chats.iter().find(|(watched, _)| watched == chat))
+            .and_then(|(_, last)| *last)
     }
 }
