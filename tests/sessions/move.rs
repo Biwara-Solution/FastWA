@@ -1,11 +1,15 @@
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use fastwa_core::domain::SessionName;
 use fastwa_core::port::{Redacted, SessionStore, SignalState, StateOp};
+use fastwa_store::{MasterKey, SessionBundle, Store};
 use fastwa_tests::fakes::Call;
 use fastwa_tests::rig::{Rig, rig, rig_with};
 use serde_json::{Value, json};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 const TRANSFER_KEY: &str = "0202020202020202020202020202020202020202020202020202020202020202";
 const BIG_ROW: usize = 2 * 1024 * 1024;
@@ -293,4 +297,31 @@ async fn the_worker_makes_the_transfer_key_and_a_new_one_for_each_export() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     let (status, _) = import(&target, &first["bundle"], &first["transferKey"]).await;
     assert_eq!(status, StatusCode::CREATED);
+}
+
+fn wipes_on_drop<T: ZeroizeOnDrop>() {}
+
+#[tokio::test]
+async fn an_opened_bundle_wipes_its_key_material_and_its_type_wipes_on_drop() {
+    wipes_on_drop::<SessionBundle>();
+    let source = paired_source().await;
+    let transfer = MasterKey::from_bytes([2; 32]);
+    let sealed = source
+        .store
+        .export_session(&name("alpha"), &transfer)
+        .await
+        .unwrap();
+    let mut bundle = Store::open_session_bundle(&sealed, &transfer).unwrap();
+    let identity = STANDARD.encode(b"identity key bytes");
+    let prekey = STANDARD.encode(b"one time prekey");
+    let shown = serde_json::to_string(&bundle).unwrap();
+    assert!(shown.contains(&identity) && shown.contains(&prekey));
+
+    bundle.zeroize();
+
+    let wiped = serde_json::to_string(&bundle).unwrap();
+    assert!(
+        !wiped.contains(&identity) && !wiped.contains(&prekey),
+        "{wiped}"
+    );
 }

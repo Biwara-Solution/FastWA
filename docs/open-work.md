@@ -242,9 +242,10 @@
 - `fastwa-store` backup: the snapshot is staged as a file in the data directory before it streams, so
   a backup needs free disk equal to the database. `fastwa restore` needs the worker's environment
   (`WAHA_API_KEY` included) because it reads the config.
-- `fastwa-store` moves: an export bundle and the opened `SessionBundle` hold keys in ordinary `String`s
-  and `Vec`s that are not zeroized when freed, and the whole bundle is built in memory, so a session
-  with a very large key table costs that much RAM twice. The export hold is a row in `meta`, so a
+- `fastwa-store` moves: `SessionBundle` zeroizes its key material when dropped, and so do the transfer
+  key, the sealed bundle and its base64 text in the routes. The JSON body that carries `transferKey` to
+  the caller and the body of an import are not wiped, since axum owns those buffers. The whole bundle is
+  built in memory, so a session with a very large key table costs that much RAM twice. The export hold is a row in `meta`, so a
   session whose hold outlives its move (the caller died between export and confirm) needs an operator
   to call rollback with `confirmNotImported: true` or confirm. Pending webhook events of a confirmed session are dropped as delivered,
   like those of a deleted session.

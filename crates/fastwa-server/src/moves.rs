@@ -6,7 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fastwa_core::domain::SessionName;
 use fastwa_core::events::hex;
-use fastwa_core::port::SessionStore;
+use fastwa_core::port::{Redacted, SessionStore};
 use fastwa_store::{ApiKeyInfo, MasterKey, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -37,7 +37,7 @@ pub struct RollbackIn {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ImportIn {
     bundle: String,
-    transfer_key: String,
+    transfer_key: Redacted,
 }
 
 pub fn routes() -> Router<AppState> {
@@ -77,7 +77,8 @@ async fn export(
     let record = existing(&state, &name).await?;
     let mut tasks = state.running.lock(&record.name).await;
     halt(&state, &mut tasks, &record.name).await?;
-    let sealed = state.store.export_session(&record.name, &transfer).await?;
+    let sealed = Zeroizing::new(state.store.export_session(&record.name, &transfer).await?);
+    let bundle_text = Zeroizing::new(STANDARD.encode(&*sealed));
     state.store.hold_session(&record.name).await?;
     state
         .store
@@ -87,7 +88,7 @@ async fn export(
     Ok((
         StatusCode::OK,
         Json(json!({
-            "bundle": STANDARD.encode(sealed),
+            "bundle": bundle_text.as_str(),
             "transferKey": transfer_key_text.as_str(),
         })),
     ))
@@ -142,7 +143,7 @@ async fn import(
     if !state.capacity.accepting() {
         return Err(ApiError::AtCapacity);
     }
-    let transfer = transfer_key(&request.transfer_key)?;
+    let transfer = transfer_key(request.transfer_key.expose())?;
     let sealed = STANDARD
         .decode(&request.bundle)
         .map_err(|_| ApiError::Invalid("bundle must be base64".into()))?;

@@ -3,7 +3,7 @@ use base64::engine::general_purpose::STANDARD;
 use fastwa_core::domain::{SessionName, SessionStatus};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::crypto::{MasterKey, decrypt, encrypt};
 use crate::sessions::{HMAC_COLUMN, PROXY_COLUMN, network_columns, status_text};
@@ -20,6 +20,20 @@ struct SignalRow {
     value: String,
 }
 
+impl Zeroize for SignalRow {
+    fn zeroize(&mut self) {
+        self.kind.zeroize();
+        self.key.zeroize();
+        self.value.zeroize();
+    }
+}
+
+impl Drop for SignalRow {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct SessionBundle {
     name: SessionName,
@@ -29,6 +43,24 @@ pub struct SessionBundle {
     webhook_hmac_key: Option<String>,
     signal: Vec<SignalRow>,
 }
+
+impl Zeroize for SessionBundle {
+    fn zeroize(&mut self) {
+        self.config.zeroize();
+        self.proxy.zeroize();
+        self.webhook_url.zeroize();
+        self.webhook_hmac_key.zeroize();
+        self.signal.zeroize();
+    }
+}
+
+impl Drop for SessionBundle {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for SessionBundle {}
 
 impl SessionBundle {
     #[must_use]
@@ -111,7 +143,7 @@ impl Store {
         Ok(serde_json::from_slice(&plain)?)
     }
 
-    pub async fn import_session(&self, bundle: SessionBundle) -> Result<(), Error> {
+    pub async fn import_session(&self, mut bundle: SessionBundle) -> Result<(), Error> {
         let name = bundle.name.as_str().to_owned();
         let seal = |column: &str, value: Option<&String>| {
             value
@@ -120,20 +152,23 @@ impl Store {
         };
         let proxy = seal(PROXY_COLUMN, bundle.proxy.as_ref())?;
         let hmac_key = seal(HMAC_COLUMN, bundle.webhook_hmac_key.as_ref())?;
-        let signal = bundle
-            .signal
+        let signal = std::mem::take(&mut bundle.signal)
             .into_iter()
-            .map(|row| {
+            .map(|mut row| {
                 let plain =
                     Zeroizing::new(STANDARD.decode(&row.value).map_err(|_| Error::Tampered)?);
                 let sealed =
                     self.seal_secret(VALUE_COLUMN, &row_id(&name, &row.kind, &row.key), &plain)?;
-                Ok((row.kind, row.key, sealed))
+                Ok((
+                    std::mem::take(&mut row.kind),
+                    std::mem::take(&mut row.key),
+                    sealed,
+                ))
             })
             .collect::<Result<Vec<_>, Error>>()?;
         let status = status_text(SessionStatus::Stopped)?;
-        let config = bundle.config;
-        let webhook_url = bundle.webhook_url;
+        let config = std::mem::take(&mut bundle.config);
+        let webhook_url = bundle.webhook_url.take();
         let cleared = format!("{name}\0");
         self.write(move |conn| {
             conn.execute(
