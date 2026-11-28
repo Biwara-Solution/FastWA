@@ -162,9 +162,6 @@
   client (timeouts, refused connections, redirects). FastWA never emits them, so the fixtures cover
   what it does emit.
 
-- Image: no `HEALTHCHECK`. The runtime image has no `curl` and the design names no health command.
-  Add a `fastwa healthcheck` subcommand that calls `/healthz`, or set the check in the stack file,
-  when `deploy/wavely-stack.yml` is written.
 - Image: the ffmpeg build the design lists (LGPL, pinned by checksum) is added with task 2.5, which
   introduces the first caller. The runtime stage is `bookworm-slim`, so `dash` and `bash` remain in
   the image, as the design chose; the user has the `nologin` shell. Move to a distroless base if the

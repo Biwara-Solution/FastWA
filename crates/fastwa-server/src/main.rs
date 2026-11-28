@@ -14,7 +14,7 @@ use fastwa_server::resources::{LinuxStats, refresh_or_keep};
 use fastwa_server::serve::{serve, terminate_signal};
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_server::{
-    AppState, audit, hardening, logging, metrics, router, sandbox, sending, sessions,
+    AppState, audit, hardening, healthcheck, logging, metrics, router, sandbox, sending, sessions,
 };
 use fastwa_store::Store;
 use fastwa_whatsapp::{Inbound, WhatsappProtocol};
@@ -38,13 +38,11 @@ enum StartError {
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
-    if arguments
-        .next()
-        .is_some_and(|first| first == sandbox::ARGUMENT)
-    {
-        return sandbox::run(arguments);
+    match arguments.next() {
+        Some(first) if first == sandbox::ARGUMENT => sandbox::run(arguments),
+        Some(first) if first == "healthcheck" => healthcheck::run(),
+        _ => serve_forever(),
     }
-    serve_forever()
 }
 
 #[tokio::main]

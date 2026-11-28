@@ -13,6 +13,7 @@ pub mod dead_letters;
 pub mod error;
 pub mod files;
 pub mod hardening;
+pub mod healthcheck;
 pub mod json;
 pub mod keys;
 pub mod logging;

@@ -20,6 +20,8 @@ Errors: none.
 
 Liveness for a container health check. It answers `200` as long as the HTTP server runs, sealed or not.
 
+The image's `HEALTHCHECK` runs `fastwa healthcheck`. It sends this request over a plain TCP connection to `127.0.0.1` on the port of `FASTWA_BIND`, waits at most 3 seconds, and exits `0` on a `200` and `1` on anything else, with the reason on standard error. It needs no other variable, so it works on a worker that started sealed.
+
 Request: no body.
 
 Response `200`:

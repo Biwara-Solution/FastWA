@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 pub const CONNECTION_DRAIN: Duration = Duration::from_secs(30);
 pub const SESSION_CLOSE: Duration = Duration::from_secs(10);
 
-const DEFAULT_BIND: &str = "0.0.0.0:3000";
+pub const DEFAULT_BIND: &str = "0.0.0.0:3000";
 const DEFAULT_METRICS_BIND: &str = "0.0.0.0:9090";
 const DEFAULT_DATA_DIR: &str = "/data";
 const DEFAULT_MAX_BODY_BYTES: usize = 1_048_576;
