@@ -25,6 +25,7 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 | `FASTWA_CONCURRENT_STARTS` | `8` | WhatsApp handshakes allowed at the same time. |
 | `FASTWA_START_DEADLINE_SECONDS` | `60` | Seconds a starting session may go without a QR code or a connection before it is marked `FAILED` with reason `start_failed` and retried with backoff. The count starts when the handshake slot is taken. A session waiting for a scan is not subject to it. |
 | `FASTWA_RESEND_PENDING` | `false` | `true` or `false`. At start, and after the first `POST /api/v2/unseal` of a worker that started sealed, a send still `pending` from before a crash is sent once more under its own message id when `true`, and marked `unknown` when `false`. Keep `false` until spike S8 shows WhatsApp shows a resent id once. With `true`, the text of an in-flight send is kept encrypted in the store until the send settles. |
+| `FASTWA_AUDIT_RETENTION_DAYS` | `90` | Days the worker keeps audit rows. It deletes older ones once an hour. See [api/audit.md](api/audit.md). |
 | `FASTWA_LOG_LEVEL` | `info` | One of `error`, `warn`, `info`, `debug`, `trace`. |
 
 ## Webhook allowlist

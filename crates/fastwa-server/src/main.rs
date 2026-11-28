@@ -13,7 +13,9 @@ use fastwa_server::files::{self, Files, open_spool};
 use fastwa_server::resources::{LinuxStats, refresh_or_keep};
 use fastwa_server::serve::{serve, terminate_signal};
 use fastwa_server::webhooks::WebhookSender;
-use fastwa_server::{AppState, hardening, logging, metrics, router, sandbox, sending, sessions};
+use fastwa_server::{
+    AppState, audit, hardening, logging, metrics, router, sandbox, sending, sessions,
+};
 use fastwa_store::Store;
 use fastwa_whatsapp::{Inbound, WhatsappProtocol};
 use tokio::net::TcpListener;
@@ -147,6 +149,7 @@ async fn run(config: Config) -> Result<(), StartError> {
     }
     tokio::spawn(sending::maintain(state.messages.clone()));
     tokio::spawn(files::maintain(files));
+    audit::spawn_sweep(&state, clock.clone());
     let watcher = tokio::spawn({
         let capacity = capacity.clone();
         async move {

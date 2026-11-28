@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::missing_errors_doc)]
 
+mod audit;
 mod backup;
 mod cache;
 mod crypto;
@@ -25,6 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use rusqlite::Connection;
 use zeroize::Zeroizing;
 
+pub use audit::AuditRow;
 pub use crypto::MasterKey;
 pub use db::SCHEMA_VERSION;
 pub use dead::DeadLetter;

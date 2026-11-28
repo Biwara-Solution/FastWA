@@ -25,6 +25,8 @@ const DEFAULT_FFMPEG_PATH: &str = "/usr/local/bin/ffmpeg";
 const DEFAULT_SCRATCH_DIR: &str = "/scratch";
 const DEFAULT_RATE_PER_SECOND: u32 = 100;
 const DEFAULT_RATE_BURST: u32 = 200;
+const DEFAULT_AUDIT_RETENTION_DAYS: u64 = 90;
+const SECONDS_PER_DAY: u64 = 86_400;
 const MASTER_KEY_BYTES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -149,6 +151,7 @@ pub struct Config {
     pub rate_burst: u32,
     pub concurrent_starts: usize,
     pub start_deadline: Duration,
+    pub audit_retention: Duration,
     pub resend_pending: bool,
     pub worker_id: Option<String>,
     pub log_level: LevelFilter,
@@ -273,6 +276,14 @@ impl Config {
                 "FASTWA_START_DEADLINE_SECONDS",
                 &DEFAULT_START_DEADLINE.as_secs().to_string(),
             )?),
+            audit_retention: Duration::from_secs(
+                positive::<u64>(
+                    &lookup,
+                    "FASTWA_AUDIT_RETENTION_DAYS",
+                    &DEFAULT_AUDIT_RETENTION_DAYS.to_string(),
+                )?
+                .saturating_mul(SECONDS_PER_DAY),
+            ),
             resend_pending: parsed(&lookup, "FASTWA_RESEND_PENDING", "false")?,
             worker_id: non_empty("WAHA_WORKER_ID"),
             log_level: parsed(&lookup, "FASTWA_LOG_LEVEL", "info")?,

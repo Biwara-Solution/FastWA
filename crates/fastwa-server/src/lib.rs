@@ -2,6 +2,7 @@
 #![allow(clippy::missing_errors_doc)]
 
 pub mod access;
+pub mod audit;
 pub mod auth;
 pub mod backup;
 pub mod clock;
@@ -51,6 +52,7 @@ pub fn router(state: AppState) -> Router {
         .merge(shell::routes())
         .merge(unseal::routes())
         .merge(backup::routes())
+        .merge(audit::routes())
         .merge(moves::routes())
         .merge(keys::routes())
         .merge(dead_letters::routes())

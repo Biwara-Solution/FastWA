@@ -99,6 +99,10 @@ name = "backup"
 path = "backup/main.rs"
 
 [[test]]
+name = "audit"
+path = "audit/main.rs"
+
+[[test]]
 name = "mcp"
 path = "mcp/main.rs"
 

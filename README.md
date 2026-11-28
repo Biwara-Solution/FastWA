@@ -88,6 +88,7 @@ Every route except `/ping`, `/healthz` and `/readyz` needs an `X-Api-Key` header
 | [Presence](docs/api/presence.md) | subscribe and read |
 | [Webhooks](docs/api/webhooks.md) | the events FastWA sends, signing, retries, dead letters |
 | [Keys](docs/api/keys.md) | authentication, scoped keys, rotation, unseal, backup |
+| [Audit log](docs/api/audit.md) | the operator actions the worker records, and how to read them |
 
 Other pages: [operations and runbooks](docs/operations.md), [security](docs/security.md), [MCP server](docs/mcp.md).
 

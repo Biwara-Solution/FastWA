@@ -237,8 +237,6 @@
 - `fastwa-store` backup: the snapshot is staged as a file in the data directory before it streams, so
   a backup needs free disk equal to the database. `fastwa restore` needs the worker's environment
   (`WAHA_API_KEY` included) because it reads the config.
-- `fastwa-store` audit: the `audit` table is written by the backup and session-move routes and has no
-  reader and no retention. Add a listing route and a sweep with task 2.10.
 - `fastwa-store` moves: an export bundle and the opened `SessionBundle` hold keys in ordinary `String`s
   and `Vec`s that are not zeroized when freed, and the whole bundle is built in memory, so a session
   with a very large key table costs that much RAM twice. The export hold is a row in `meta`, so a
