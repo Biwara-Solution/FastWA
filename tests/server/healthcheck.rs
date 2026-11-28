@@ -1,8 +1,9 @@
 use std::io::{Read, Write};
+use std::net::SocketAddr;
 use std::net::TcpListener;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use fastwa_server::healthcheck::{HealthError, healthcheck};
+use fastwa_server::healthcheck::{HealthError, dial_address, healthcheck};
 use fastwa_server::serve::serve;
 use fastwa_tests::rig::rig;
 use tokio::task::spawn_blocking;
@@ -66,9 +67,61 @@ async fn a_sealed_worker_still_passes_through_the_real_router() {
         std::future::pending(),
         Duration::from_secs(1),
     ));
-    let outcome = spawn_blocking(move || healthcheck(&format!("[::]:{port}")))
+    let outcome = spawn_blocking(move || healthcheck(&format!("0.0.0.0:{port}")))
         .await
         .unwrap();
     server.abort();
     outcome.unwrap();
+}
+
+#[test]
+fn an_unspecified_bind_dials_loopback_of_its_own_family_and_any_other_bind_dials_itself() {
+    for (bind, dialed) in [
+        ("0.0.0.0:3000", "127.0.0.1:3000"),
+        ("[::]:3000", "[::1]:3000"),
+        ("10.1.2.3:3000", "10.1.2.3:3000"),
+        ("[fd00::5]:3000", "[fd00::5]:3000"),
+    ] {
+        let bind: SocketAddr = bind.parse().unwrap();
+        assert_eq!(dial_address(bind), dialed.parse::<SocketAddr>().unwrap());
+    }
+}
+
+#[test]
+fn a_bind_on_one_address_is_probed_on_that_address() {
+    let listener = TcpListener::bind("127.0.0.2:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0_u8; 512];
+        let read = stream.read(&mut request).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
+            .unwrap();
+        String::from_utf8_lossy(&request[..read]).into_owned()
+    });
+    healthcheck(&format!("127.0.0.2:{port}")).unwrap();
+    let request = server.join().unwrap();
+    assert!(request.contains("Host: 127.0.0.2:"), "{request}");
+}
+
+#[test]
+fn a_server_that_keeps_the_connection_open_after_its_headers_still_passes_at_once() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let bind = format!("0.0.0.0:{}", listener.local_addr().unwrap().port());
+    let (release, hold) = std::sync::mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0_u8; 512];
+        let _ = stream.read(&mut request).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n")
+            .unwrap();
+        let _ = hold.recv();
+    });
+    let started = Instant::now();
+    healthcheck(&bind).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    release.send(()).unwrap();
+    server.join().unwrap();
 }
