@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::probe::{CHAT, METHODS, guarded_paths, key_for, open_rig, probe};
 
+const SELF_PATH: &str = "/api/v2/keys/self";
 const OVERLAP_SECONDS: u64 = 2;
 const AFTER_OVERLAP: Duration = Duration::from_millis(3100);
 const ADMIN_ONLY: [&str; 4] = ["/api/v2/unseal", "/api/v2/keys", "webhook-key", "/export"];
@@ -17,7 +18,10 @@ const ADMIN_ONLY: [&str; 4] = ["/api/v2/unseal", "/api/v2/keys", "webhook-key", 
 #[tokio::test]
 async fn every_route_answers_to_at_most_one_scope_and_admin_routes_to_none() {
     let rig = open_rig().await;
-    let paths = guarded_paths(&rig);
+    let paths: Vec<String> = guarded_paths(&rig)
+        .into_iter()
+        .filter(|path| path != SELF_PATH)
+        .collect();
     assert!(paths.len() >= 20, "{paths:?}");
     let mut granted: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for scope in SCOPES {
@@ -419,4 +423,50 @@ async fn a_scoped_key_reads_a_send_only_for_its_session_and_recipients() {
         let reply = rig.send(Method::GET, path, Some(key), Vec::new()).await;
         assert_eq!(reply.status, expected, "{path}");
     }
+}
+
+#[tokio::test]
+async fn every_key_reads_its_own_limits_and_the_admin_key_says_admin() {
+    let rig = working_rig().await;
+    for scope in SCOPES {
+        let key = key_for(&rig, &[scope], &["alpha"], &["628000000001"], None).await;
+        let reply = rig
+            .send(Method::GET, SELF_PATH, Some(&key), Vec::new())
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{scope}");
+        assert_eq!(reply.body["scopes"], json!([scope]));
+        assert_eq!(reply.body["dailySendCap"], Value::Null);
+    }
+
+    let key = key_for(
+        &rig,
+        &["messages:send"],
+        &["alpha"],
+        &["628000000001"],
+        Some(5),
+    )
+    .await;
+    let body =
+        serde_json::to_vec(&json!({"session": "alpha", "chatId": CHAT, "text": "a"})).unwrap();
+    let first = rig
+        .send(Method::POST, "/api/sendText", Some(&key), body)
+        .await;
+    assert_eq!(first.status, StatusCode::CREATED);
+    let reply = rig
+        .send(Method::GET, SELF_PATH, Some(&key), Vec::new())
+        .await;
+    let secret = key.split_once('.').unwrap().1;
+    assert!(!reply.body.to_string().contains(secret));
+    assert_eq!(reply.body["id"], &key[4..key.find('.').unwrap()]);
+    assert_eq!(reply.body["sessions"], json!(["alpha"]));
+    assert_eq!(reply.body["recipients"], json!(["628000000001"]));
+    assert_eq!(reply.body["dailySendCap"], 5);
+    assert_eq!(reply.body["sentToday"], 1);
+
+    let (status, admin) = rig.get(SELF_PATH).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(admin, json!({"admin": true}));
+
+    let anonymous = rig.send(Method::GET, SELF_PATH, None, Vec::new()).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
 }

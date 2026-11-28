@@ -1,7 +1,7 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{delete, post};
-use axum::{Json, Router};
+use axum::routing::{delete, get, post};
+use axum::{Extension, Json, Router};
 use fastwa_core::domain::SessionName;
 use fastwa_core::port::Redacted;
 use fastwa_store::{ADMIN_ID, ApiKeyInfo, NewKey};
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::access::phone_digits;
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::scopes::{ALL_RECIPIENTS, SCOPES};
+use crate::scopes::{ALL_RECIPIENTS, SCOPES, is_admin};
 use crate::state::AppState;
 
 const MAX_OVERLAP_SECONDS: u64 = 604_800;
@@ -42,6 +42,7 @@ pub struct RotateIn {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v2/keys", post(create).get(list))
+        .route("/api/v2/keys/self", get(own))
         .route("/api/v2/keys/{id}", delete(revoke))
         .route("/api/v2/keys/{id}/rotate", post(rotate))
         .route(
@@ -119,6 +120,15 @@ async fn list(State(state): State<AppState>) -> Reply {
         .map(view)
         .collect();
     Ok((StatusCode::OK, Json(Value::Array(keys))))
+}
+
+async fn own(State(state): State<AppState>, Extension(caller): Extension<ApiKeyInfo>) -> Reply {
+    if is_admin(&caller) {
+        return Ok((StatusCode::OK, Json(json!({"admin": true}))));
+    }
+    let mut body = view(&caller);
+    body["sentToday"] = json!(state.store.sent_today(&caller.id).await?);
+    Ok((StatusCode::OK, Json(body)))
 }
 
 async fn revoke(

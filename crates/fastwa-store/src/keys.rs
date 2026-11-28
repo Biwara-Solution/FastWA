@@ -308,6 +308,19 @@ impl Store {
         Ok(changed.then_some(token))
     }
 
+    pub async fn sent_today(&self, key_id: &str) -> Result<u32, Error> {
+        let key_id = key_id.to_owned();
+        self.write(move |conn| {
+            let sent: i64 = conn.query_row(
+                "SELECT COALESCE((SELECT sent FROM key_sends WHERE key_id = ?1 AND day = ?2), 0)",
+                (&key_id, now_secs() / SECONDS_PER_DAY),
+                |row| row.get(0),
+            )?;
+            Ok(u32::try_from(sent).unwrap_or(u32::MAX))
+        })
+        .await
+    }
+
     pub async fn reserve_send(&self, key_id: &str, cap: u32) -> Result<(), Error> {
         let key_id = key_id.to_owned();
         self.write(move |conn| {

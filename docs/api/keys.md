@@ -26,7 +26,7 @@ A scoped key may call a route only when all of these hold:
 - For a route that acts on one session, that session is in the key's `sessions` list. The session is read from the path, from the `session` query field and from the `session` field of the JSON body. If a request names more than one session, every one must be listed.
 - For a request that names a chat in the path, in `chatId`, `phone` or `contactId` of the query or in `chatId` of the body, the number before `@` is in the key's `recipients` list, or the list holds `*`. `GET /api/contacts/check-exists` names its chat in `phone` and `GET /api/contacts/profile-picture` in `contactId`.
 
-An empty `sessions` list reaches no session, and an empty `recipients` list reaches no chat. A route that is not in the table below, and every `/api/v2/keys` route, `POST /api/sessions`, `POST /api/v2/unseal` and the webhook key route, answer only to the worker key: a scoped key gets `403`.
+An empty `sessions` list reaches no session, and an empty `recipients` list reaches no chat. A route that is not in the table below, and every `/api/v2/keys` route except `GET /api/v2/keys/self`, `POST /api/sessions`, `POST /api/v2/unseal` and the webhook key route, answer only to the worker key: a scoped key gets `403`.
 
 | Scope | Routes |
 | --- | --- |
@@ -38,6 +38,7 @@ An empty `sessions` list reaches no session, and an empty `recipients` list reac
 | `presence:read` | `POST /api/{session}/presence/{chat}/subscribe`, `GET /api/{session}/presence/{chat}` |
 | `server:read` | `GET /api/server/version`, `GET /api/v2/server/load` |
 | `backup:export` | `GET /api/v2/backup`. Reads every session, so the session list does not limit it. |
+| any valid key | `GET /api/v2/keys/self` |
 
 `GET /api/v2/sends/{key}` is a read of a send, and a send is what `messages:send` makes, so the scope is `messages:send`. The key must name a session it holds in the `session` query field. The send record keeps no session, so that field is the caller's claim. The worker also compares the chat inside the message id with the key's recipients: a key whose recipients do not include it gets `404`, the same answer as for a key that does not exist.
 
@@ -92,6 +93,35 @@ Response `201`:
 | --- | --- |
 | `403` | The caller is not the worker key. |
 | `422` | `scopes` is empty or names an unknown scope (the admin scope `*` cannot be requested), a session name or recipient is invalid, `dailySendCap` is 0, or a field is unknown. |
+
+## GET /api/v2/keys/self
+
+Tells the caller what its own key may do, so a client need not keep a copy of the scopes. Any valid key may call it, whatever its scopes. It never returns the secret.
+
+Request: no body.
+
+Response `200` for a scoped key:
+
+```json
+{
+  "id": "0f3a9c51d27be648",
+  "scopes": ["sessions:read", "messages:send"],
+  "sessions": ["alpha"],
+  "recipients": ["628000000001"],
+  "dailySendCap": 50,
+  "previousKeyValidUntil": null,
+  "sentToday": 3
+}
+```
+
+`dailySendCap` is `null` for a key without a cap. `sentToday` counts the sends the key started in the current UTC day, the number the cap is checked against. `previousKeyValidUntil` is a Unix time in seconds while a rotation overlap runs, and `null` otherwise.
+
+Response `200` for the worker key: `{"admin": true}`.
+
+| Status | When |
+| --- | --- |
+| `401` | `X-Api-Key` is missing or does not match a key. |
+| `429` | The key used more requests than its rate allows. |
 
 ## GET /api/v2/keys
 

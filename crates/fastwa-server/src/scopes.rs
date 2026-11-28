@@ -20,6 +20,7 @@ pub const SCOPES: [&str; 8] = [
     "backup:export",
 ];
 pub const ALL_RECIPIENTS: &str = "*";
+pub const ANY_KEY: &str = "";
 
 const SESSION_PARAMS: [&str; 2] = ["session", "name"];
 
@@ -68,6 +69,7 @@ const fn handled(scope: &'static str) -> Rule {
 }
 
 const RULES: &[(&str, &str, Rule)] = &[
+    ("GET", "/api/v2/keys/self", open(ANY_KEY)),
     ("GET", "/api/server/version", open("server:read")),
     ("GET", "/api/v2/server/load", open("server:read")),
     ("GET", "/api/v2/backup", open("backup:export")),
@@ -234,7 +236,7 @@ pub async fn authorize(
         .map(|path| path.as_str().to_owned())
         .ok_or(ApiError::Forbidden)?;
     let rule = rule_for(request.method(), &matched).ok_or(ApiError::Forbidden)?;
-    if !key.scopes.iter().any(|scope| scope == rule.scope) {
+    if rule.scope != ANY_KEY && !key.scopes.iter().any(|scope| scope == rule.scope) {
         return Err(ApiError::Forbidden);
     }
     if rule.checked_in_handler {
