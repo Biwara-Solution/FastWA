@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
@@ -44,6 +44,24 @@ struct AllowedHost {
     port: Option<u16>,
 }
 
+const METADATA_ADDRESSES: [IpAddr; 4] = [
+    IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
+    IpAddr::V4(Ipv4Addr::new(100, 100, 100, 200)),
+    IpAddr::V4(Ipv4Addr::new(192, 0, 0, 192)),
+    IpAddr::V6(Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)),
+];
+
+fn is_internal_only(ip: IpAddr) -> bool {
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || METADATA_ADDRESSES.contains(&ip)
+        || match ip {
+            IpAddr::V4(v4) => v4.is_link_local() || v4.is_broadcast(),
+            IpAddr::V6(v6) => v6.is_unicast_link_local(),
+        }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WebhookAllow(Vec<AllowedHost>);
 
@@ -74,6 +92,18 @@ impl WebhookAllow {
             });
         }
         Ok(Self(hosts))
+    }
+
+    #[must_use]
+    pub fn permits_address(&self, address: SocketAddr) -> bool {
+        let ip = address.ip().to_canonical();
+        if !is_internal_only(ip) {
+            return true;
+        }
+        let text = ip.to_string();
+        self.0.iter().any(|allowed| {
+            allowed.host == text && allowed.port.is_none_or(|port| port == address.port())
+        })
     }
 
     #[must_use]

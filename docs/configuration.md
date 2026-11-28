@@ -34,6 +34,8 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 - An entry with a port matches only that port. A URL without a port counts as 80 for `http` and 443 for `https`.
 - An entry without a port matches every port on that host.
 - Entries are hosts, not URL prefixes, because a prefix such as `http://channels` also matches `http://channels.evil.com`.
+- The sender resolves the host when it connects and dials only the addresses it checked. It drops loopback, unspecified, link-local, multicast and broadcast addresses, and the cloud metadata addresses `169.254.169.254`, `100.100.100.200`, `192.0.0.192` and `fd00:ec2::254`, unless an entry names that exact IP address (with or without a port). If no address is left, the attempt fails and is retried like any failed delivery. To deliver to a local service, list its IP, for example `127.0.0.1:9000`; listing the name `localhost` is not enough.
+- A name on the list may resolve to a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), because internal service names do. The operator vouches for the name; the resolver does not second-guess it.
 
 ## Ignored Wavely variables
 

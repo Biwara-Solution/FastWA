@@ -6,6 +6,7 @@ use fastwa_core::media::MediaKind;
 use fastwa_core::port::{AckLevel, MediaRef, PresenceState, ProtocolEvent, Redacted};
 use fastwa_core::sessions::Jitter;
 use fastwa_core::webhooks::sign;
+use fastwa_server::config::WebhookAllow;
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_tests::rig::{Rig, rig_with};
 use fastwa_tests::sink::{Recorded, WebhookServer};
@@ -195,6 +196,7 @@ async fn replay(fixture: &Fixture) -> Option<String> {
         rig.store.clone(),
         rig.clock.clone(),
         Arc::new(NoJitter),
+        WebhookAllow::parse("127.0.0.1").unwrap(),
     ));
     let task = tokio::spawn(Arc::clone(&sender).run());
     if json["event"].is_object() {

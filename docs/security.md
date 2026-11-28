@@ -39,7 +39,7 @@ The outbox, the dead-letter table and the recent-message table hold a keyed hash
 
 ## Webhook destinations
 
-A session's webhook URL must match `FASTWA_WEBHOOK_ALLOW`, a list of hosts. A URL that does not match is refused with `422`, on create and on update, so a session cannot send events to a host the operator did not name. The refusal does not repeat the URL. See [configuration.md](configuration.md#webhook-allowlist) for the matching rules.
+A session's webhook URL must match `FASTWA_WEBHOOK_ALLOW`, a list of hosts. A URL that does not match is refused with `422`, on create and on update, so a session cannot send events to a host the operator did not name. The refusal does not repeat the URL. The name check alone cannot stop a listed name that resolves to a loopback, link-local or metadata address, so the sender resolves the name itself, drops those addresses unless an entry names the exact IP, and connects only to the addresses it checked. A name that re-resolves between the check and the connect cannot change the target. See [configuration.md](configuration.md#webhook-allowlist) for the matching rules.
 
 A session name is checked against a fixed pattern before any lookup, so a name in a path cannot reach anything but a session.
 

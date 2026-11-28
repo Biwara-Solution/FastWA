@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
 use fastwa_core::port::{Clock, Outbox, OutboxEvent, Redacted, SessionRecord, SessionStore};
 use fastwa_core::sessions::Jitter;
+use fastwa_server::config::WebhookAllow;
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_store::SessionNetwork;
 use fastwa_tests::rig::{Rig, rig};
@@ -197,6 +198,7 @@ async fn a_replayed_event_that_is_a_day_old_is_delivered_and_keeps_its_place_in_
         rig.store.clone(),
         rig.clock.clone(),
         Arc::new(NoJitter),
+        WebhookAllow::parse("127.0.0.1").unwrap(),
     ));
     let task = tokio::spawn(sender.run());
     for _ in 0..200 {

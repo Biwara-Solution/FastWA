@@ -128,6 +128,7 @@ async fn run(config: Config) -> Result<(), StartError> {
         store.clone(),
         clock.clone(),
         Arc::new(SystemJitter),
+        config.webhook_allow.clone(),
     ));
     let delivery = tokio::spawn(sender.run());
     let mut state =

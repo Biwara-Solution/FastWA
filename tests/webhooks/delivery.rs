@@ -6,6 +6,7 @@ use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
 use fastwa_core::port::{Clock, Outbox, OutboxEvent, Redacted, SessionRecord, SessionStore};
 use fastwa_core::sessions::Jitter;
 use fastwa_core::webhooks::sign;
+use fastwa_server::config::WebhookAllow;
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_store::{MasterKey, SessionNetwork, Store};
 use fastwa_tests::fakes::FakeClock;
@@ -31,6 +32,7 @@ struct Rig {
     store: Arc<Store>,
     clock: Arc<FakeClock>,
     server: WebhookServer,
+    url: String,
     sender: Arc<WebhookSender>,
     task: JoinHandle<()>,
 }
@@ -65,7 +67,7 @@ fn event(session: &str, chat_number: u32, key: &str) -> OutboxEvent {
 async fn register(rig: &Rig, session: &str, events: &[&str]) {
     let config = json!({
         "metadata": {"link.id": "abc"},
-        "webhooks": [{"url": rig.server.url(), "events": events}],
+        "webhooks": [{"url": rig.url, "events": events}],
     });
     rig.store
         .put(&SessionRecord {
@@ -79,7 +81,7 @@ async fn register(rig: &Rig, session: &str, events: &[&str]) {
         .set_session_network(
             &name(session),
             &SessionNetwork {
-                webhook_url: Some(rig.server.url()),
+                webhook_url: Some(rig.url.clone()),
                 webhook_hmac_key: Some(Redacted::new(KEY.to_owned())),
                 ..SessionNetwork::default()
             },
@@ -89,6 +91,10 @@ async fn register(rig: &Rig, session: &str, events: &[&str]) {
 }
 
 async fn rig() -> Rig {
+    rig_allowing("127.0.0.1").await
+}
+
+async fn rig_allowing(allow: &str) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
     store.unseal(MasterKey::from_bytes([5; 32])).await.unwrap();
@@ -97,13 +103,16 @@ async fn rig() -> Rig {
         store.clone(),
         clock.clone(),
         Arc::new(NoJitter),
+        WebhookAllow::parse(allow).unwrap(),
     ));
     let task = tokio::spawn(Arc::clone(&sender).run());
+    let server = WebhookServer::start().await;
     Rig {
         dir,
         store,
         clock,
-        server: WebhookServer::start().await,
+        url: server.url(),
+        server,
         sender,
         task,
     }
@@ -360,4 +369,20 @@ async fn a_rotated_webhook_key_signs_with_both_keys_until_the_overlap_ends() {
         sign(NEW_KEY, seen[1].body.as_bytes())
     );
     assert!(!seen[1].headers.contains_key("x-webhook-hmac-previous"));
+}
+
+#[tokio::test]
+async fn a_name_that_resolves_to_loopback_is_dialed_only_when_its_address_is_allowed() {
+    let mut refused = rig_allowing("localhost").await;
+    refused.url = refused.server.url().replace("127.0.0.1", "localhost");
+    register(&refused, "alpha", &["message"]).await;
+    queue(&refused, vec![event("alpha", 1, "evt_1")]).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(refused.server.requests().is_empty());
+
+    let mut permitted = rig_allowing("localhost,127.0.0.1").await;
+    permitted.url = permitted.server.url().replace("127.0.0.1", "localhost");
+    register(&permitted, "alpha", &["message"]).await;
+    queue(&permitted, vec![event("alpha", 1, "evt_1")]).await;
+    assert_eq!(requests_reach(&permitted, 1).await.len(), 1);
 }

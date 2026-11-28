@@ -13,6 +13,10 @@ use fastwa_core::webhooks::{
 use fastwa_store::Store;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::DefaultConnector;
+
+use crate::config::WebhookAllow;
 
 const POLL: Duration = Duration::from_millis(200);
 const COMPACT_EVERY: Duration = Duration::from_mins(1);
@@ -25,6 +29,31 @@ enum Outcome {
     Delivered,
     Retry,
     DeadLetter,
+}
+
+#[derive(Debug)]
+struct CheckedResolver {
+    allow: WebhookAllow,
+}
+
+impl Resolver for CheckedResolver {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let found = DefaultResolver::default().resolve(uri, config, timeout)?;
+        let mut checked = self.empty();
+        for address in found.iter().filter(|a| self.allow.permits_address(**a)) {
+            checked.push(*address);
+        }
+        if checked.is_empty() {
+            Err(ureq::Error::HostNotFound)
+        } else {
+            Ok(checked)
+        }
+    }
 }
 
 struct Target {
@@ -85,7 +114,12 @@ pub struct WebhookSender {
 
 impl WebhookSender {
     #[must_use]
-    pub fn new(store: Arc<Store>, clock: Arc<dyn Clock>, jitter: Arc<dyn Jitter>) -> Self {
+    pub fn new(
+        store: Arc<Store>,
+        clock: Arc<dyn Clock>,
+        jitter: Arc<dyn Jitter>,
+        allow: WebhookAllow,
+    ) -> Self {
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
@@ -96,7 +130,11 @@ impl WebhookSender {
             store,
             clock,
             jitter,
-            agent: ureq::Agent::new_with_config(config),
+            agent: ureq::Agent::with_parts(
+                config,
+                DefaultConnector::default(),
+                CheckedResolver { allow },
+            ),
             slots: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             in_flight: Mutex::default(),
             buckets: Mutex::default(),
