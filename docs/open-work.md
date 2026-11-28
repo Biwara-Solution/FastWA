@@ -229,9 +229,6 @@
 - `fastwa-server` files: the token is bound to the session by an optional `session` query parameter on
   `GET /api/files/{token}`: a different session is `404`. Wavely does not send it, so it sees every file with
   the admin key. A key limited to some sessions sees only the files of those sessions.
-- `fastwa-server` files: a burst of inbound media counts against the 2 GiB spool quota for 24 hours plus
-  `WHATSAPP_FILES_LIFETIME` seconds, and a full spool leaves `media` null. Delivery does not shorten a
-  file's life. Shorten it to the delivery time plus the lifetime if the quota fills.
 - `fastwa-whatsapp` inbound media: only image, video, audio and document messages are mapped. Stickers,
   locations, contacts and polls carry no `media`, and a media message missing its path, key or hashes is
   treated as having none.

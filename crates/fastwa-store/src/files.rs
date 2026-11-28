@@ -137,6 +137,18 @@ impl Store {
         .await
     }
 
+    pub async fn shorten_inbound_file(&self, token: &str, expires_at: u64) -> Result<(), Error> {
+        let token_hash = self.keyed_hash(TOKEN_LABEL, token)?;
+        self.write(move |conn| {
+            conn.execute(
+                "UPDATE inbound_files SET expires_at = MIN(expires_at, ?2) WHERE token_hash = ?1",
+                (token_hash, signed(expires_at)),
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
     pub fn inbound_file_count(&self) -> Result<u64, Error> {
         let count: i64 =
             self.reader()

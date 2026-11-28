@@ -19,6 +19,7 @@ use fastwa_server::{
 use fastwa_store::Store;
 use fastwa_whatsapp::{Inbound, WhatsappProtocol};
 use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
 use tracing::level_filters::LevelFilter;
 
 const CAPACITY_REFRESH: Duration = Duration::from_secs(5);
@@ -87,6 +88,19 @@ fn restore(config: &Config, snapshot: Option<String>) -> Result<(), StartError> 
     Ok(())
 }
 
+fn start_delivery(store: &Arc<Store>, clock: &Arc<SystemClock>, config: &Config) -> JoinHandle<()> {
+    let sender = Arc::new(
+        WebhookSender::new(
+            store.clone(),
+            clock.clone(),
+            Arc::new(SystemJitter),
+            config.webhook_allow.clone(),
+        )
+        .with_file_lifetime(config.files_lifetime),
+    );
+    tokio::spawn(sender.run())
+}
+
 async fn run(config: Config) -> Result<(), StartError> {
     std::fs::create_dir_all(&config.data_dir).map_err(StartError::DataDir)?;
     let store = Arc::new(Store::open(&config.data_dir.join(DATABASE_FILE))?);
@@ -129,13 +143,7 @@ async fn run(config: Config) -> Result<(), StartError> {
         files: Some(files.clone()),
     };
     let protocol = Arc::new(WhatsappProtocol::new(store.clone()).with_inbound(inbound));
-    let sender = Arc::new(WebhookSender::new(
-        store.clone(),
-        clock.clone(),
-        Arc::new(SystemJitter),
-        config.webhook_allow.clone(),
-    ));
-    let delivery = tokio::spawn(sender.run());
+    let delivery = start_delivery(&store, &clock, &config);
     let mut state =
         AppState::with_files(config, store, protocol, clock.clone(), spool, files.clone()).await?;
     state.capacity = capacity.clone();

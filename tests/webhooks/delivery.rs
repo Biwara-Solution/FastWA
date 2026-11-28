@@ -5,10 +5,10 @@ use std::time::Duration;
 use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
 use fastwa_core::port::{Clock, Outbox, OutboxEvent, Redacted, SessionRecord, SessionStore};
 use fastwa_core::sessions::Jitter;
-use fastwa_core::webhooks::sign;
+use fastwa_core::webhooks::{RETRY_WINDOW, sign};
 use fastwa_server::config::WebhookAllow;
 use fastwa_server::webhooks::WebhookSender;
-use fastwa_store::{MasterKey, SessionNetwork, Store};
+use fastwa_store::{MasterKey, NewInboundFile, SessionNetwork, Store};
 use fastwa_tests::fakes::FakeClock;
 use fastwa_tests::sink::{Recorded, WebhookServer};
 use rusqlite::Connection;
@@ -18,6 +18,8 @@ use tokio::task::JoinHandle;
 
 const START: u64 = 1_790_000_000_000;
 const KEY: &str = "a-per-link-webhook-secret";
+const FILES_LIFETIME: Duration = Duration::from_secs(600);
+const FILE_TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
 struct NoJitter;
 
@@ -99,12 +101,15 @@ async fn rig_allowing(allow: &str) -> Rig {
     let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
     store.unseal(MasterKey::from_bytes([5; 32])).await.unwrap();
     let clock = Arc::new(FakeClock::new(START));
-    let sender = Arc::new(WebhookSender::new(
-        store.clone(),
-        clock.clone(),
-        Arc::new(NoJitter),
-        WebhookAllow::parse(allow).unwrap(),
-    ));
+    let sender = Arc::new(
+        WebhookSender::new(
+            store.clone(),
+            clock.clone(),
+            Arc::new(NoJitter),
+            WebhookAllow::parse(allow).unwrap(),
+        )
+        .with_file_lifetime(FILES_LIFETIME),
+    );
     let task = tokio::spawn(Arc::clone(&sender).run());
     let server = WebhookServer::start().await;
     Rig {
@@ -385,4 +390,77 @@ async fn a_name_that_resolves_to_loopback_is_dialed_only_when_its_address_is_all
     register(&permitted, "alpha", &["message"]).await;
     queue(&permitted, vec![event("alpha", 1, "evt_1")]).await;
     assert_eq!(requests_reach(&permitted, 1).await.len(), 1);
+}
+
+async fn keep_file(rig: &Rig) {
+    let window = u64::try_from(RETRY_WINDOW.as_millis()).unwrap();
+    let lifetime = u64::try_from(FILES_LIFETIME.as_millis()).unwrap();
+    rig.store
+        .put_inbound_file(NewInboundFile {
+            token: FILE_TOKEN,
+            session: &name("alpha"),
+            chat: chat(1).as_str(),
+            spool_id: 1,
+            key: &[7; 32],
+            mimetype: "image/jpeg",
+            length: 10,
+            expires_at: START + window + lifetime,
+        })
+        .await
+        .unwrap();
+}
+
+fn message_with_file(key: &str) -> OutboxEvent {
+    let mut message = event("alpha", 1, key);
+    message.body = Redacted::new(
+        json!({
+            "id": key,
+            "timestamp": START,
+            "event": "message",
+            "session": "alpha",
+            "payload": {"hasMedia": true, "media": {
+                "url": format!("http://localhost:3000/api/files/{FILE_TOKEN}"),
+                "mimetype": "image/jpeg",
+                "filename": null,
+            }},
+        })
+        .to_string(),
+    );
+    message
+}
+
+async fn file_lives_at(rig: &Rig, offset_millis: u64) -> bool {
+    rig.store
+        .inbound_file(FILE_TOKEN, START + offset_millis)
+        .await
+        .unwrap()
+        .is_some()
+}
+
+#[tokio::test]
+async fn a_delivered_message_shortens_its_file_to_the_lifetime_after_delivery() {
+    let rig = rig().await;
+    register(&rig, "alpha", &["message"]).await;
+    keep_file(&rig).await;
+
+    queue(&rig, vec![message_with_file("evt_1")]).await;
+    requests_reach(&rig, 1).await;
+    outbox_drains(&rig).await;
+
+    assert!(file_lives_at(&rig, 599_000).await);
+    assert!(!file_lives_at(&rig, 601_000).await);
+}
+
+#[tokio::test]
+async fn a_failed_delivery_leaves_the_file_its_full_life() {
+    let rig = rig().await;
+    register(&rig, "alpha", &["message"]).await;
+    keep_file(&rig).await;
+    rig.server.answer_next(&[503]);
+
+    queue(&rig, vec![message_with_file("evt_1")]).await;
+    requests_reach(&rig, 1).await;
+    nothing_more_than(&rig, 1).await;
+
+    assert!(file_lives_at(&rig, 601_000).await);
 }

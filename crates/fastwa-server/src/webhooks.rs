@@ -23,6 +23,7 @@ const COMPACT_EVERY: Duration = Duration::from_mins(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const STORE_RETRY: Duration = Duration::from_secs(5);
 const HMAC_ALGORITHM: &str = "sha512";
+const FILES_PATH: &str = "/api/files/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
@@ -79,6 +80,16 @@ fn classify(status: Option<u16>) -> Outcome {
     }
 }
 
+fn file_token(body: &str) -> Option<String> {
+    if !body.contains(FILES_PATH) {
+        return None;
+    }
+    let envelope: Value = serde_json::from_str(body).ok()?;
+    let url = envelope["payload"]["media"]["url"].as_str()?;
+    url.rsplit_once(FILES_PATH)
+        .map(|(_, token)| token.to_owned())
+}
+
 fn request_id() -> String {
     let mut bytes = [0_u8; 16];
     let _ = getrandom::fill(&mut bytes);
@@ -110,6 +121,7 @@ pub struct WebhookSender {
     in_flight: Mutex<HashSet<u64>>,
     buckets: Mutex<HashMap<SessionName, TokenBucket>>,
     wake: Notify,
+    file_lifetime: Option<Duration>,
 }
 
 impl WebhookSender {
@@ -139,7 +151,27 @@ impl WebhookSender {
             in_flight: Mutex::default(),
             buckets: Mutex::default(),
             wake: Notify::new(),
+            file_lifetime: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_file_lifetime(mut self, lifetime: Duration) -> Self {
+        self.file_lifetime = Some(lifetime);
+        self
+    }
+
+    async fn shorten_file(&self, entry: &OutboxEntry, now: UnixMillis) {
+        let Some(lifetime) = self.file_lifetime else {
+            return;
+        };
+        let Some(token) = file_token(entry.event.body.expose()) else {
+            return;
+        };
+        let _ = self
+            .store
+            .shorten_inbound_file(&token, now.saturating_add(millis(lifetime)))
+            .await;
     }
 
     pub fn wake(&self) {
@@ -279,7 +311,10 @@ impl WebhookSender {
             Ok(Some(target)) => classify(self.send(entry, &target, now).await),
         };
         let _ = match outcome {
-            Outcome::Delivered => self.store.delivered(entry.id, now).await,
+            Outcome::Delivered => {
+                self.shorten_file(entry, now).await;
+                self.store.delivered(entry.id, now).await
+            }
             Outcome::DeadLetter => self.store.dead_letter(entry.id).await,
             Outcome::Retry => {
                 let delay = retry_delay(entry.attempts.saturating_add(1), self.jitter.fraction());
