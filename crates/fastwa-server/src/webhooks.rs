@@ -162,9 +162,12 @@ impl WebhookSender {
                 Err(_) => 0,
             };
             if launched == 0 {
-                tokio::select! {
-                    () = self.wake.notified() => {}
-                    () = self.clock.sleep(POLL) => {}
+                let elapsed = Duration::from_millis(self.clock.now_millis().saturating_sub(now));
+                if let Some(remaining) = POLL.checked_sub(elapsed) {
+                    tokio::select! {
+                        () = self.wake.notified() => {}
+                        () = self.clock.sleep(remaining) => {}
+                    }
                 }
             }
         }
