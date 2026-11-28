@@ -31,8 +31,8 @@
   `ProtocolEvent::Qr` carries no timeout. WhatsApp's first code lasts 60 seconds and later ones 20,
   and the library sends a new event for each, so a stale code is only served if the library stalls.
   Carry the library's timeout on the event if that ever shows.
-- `Sessions::run` leaves cancellation to the caller: the server spawns it, aborts the task, then
-  calls `Sessions::stop`. A ban reaches the loop as `ProtocolEvent::LoggedOut`, so the adapter in
+- `Sessions::run` leaves cancellation to the caller: the server spawns it, aborts the task, waits up to 5
+  seconds for it to end, then calls `Sessions::stop`. A ban reaches the loop as `ProtocolEvent::LoggedOut`, so the adapter in
   task 1.8 must map a ban to that event with its reason.
 
 - `fastwa-whatsapp` buffers: `SessionTransport` sets the WebSocket frame size and flush threshold to 16 KB

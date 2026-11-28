@@ -35,6 +35,7 @@ fn millis(duration: Duration) -> u64 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Call {
     Start(SessionName),
+    StartDropped(SessionName),
     Stop(SessionName),
     Logout(SessionName),
     SendText {
@@ -223,6 +224,20 @@ impl FakeProtocol {
     }
 }
 
+struct StartWatch<'a> {
+    protocol: &'a FakeProtocol,
+    session: &'a SessionName,
+    finished: bool,
+}
+
+impl Drop for StartWatch<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            locked(&self.protocol.calls).push(Call::StartDropped(self.session.clone()));
+        }
+    }
+}
+
 #[async_trait]
 impl Protocol for FakeProtocol {
     async fn start(
@@ -233,7 +248,13 @@ impl Protocol for FakeProtocol {
         let in_flight = self.starts_in_flight.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak_starts_in_flight
             .fetch_max(in_flight, Ordering::SeqCst);
+        let mut waiting = StartWatch {
+            protocol: self,
+            session,
+            finished: false,
+        };
         let _ = self.start_gate.subscribe().wait_for(|open| *open).await;
+        waiting.finished = true;
         self.starts_in_flight.fetch_sub(1, Ordering::SeqCst);
         let (sender, receiver) = mpsc::channel(self.script.len().max(16));
         for event in &self.script {

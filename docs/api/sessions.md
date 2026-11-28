@@ -141,7 +141,7 @@ Response `201`: the session object, `STARTING` unless it has moved on already.
 
 ## POST /api/sessions/{name}/stop
 
-Stops the session and keeps its keys. The stored status becomes `STOPPED`, so the session does not resume after a restart; a graceful shutdown of the worker, unlike this route, leaves `WORKING` in place. Stopping a stopped session changes nothing.
+Stops the session and keeps its keys. The stored status becomes `STOPPED`, so the session does not resume after a restart; a graceful shutdown of the worker, unlike this route, leaves `WORKING` in place. Stopping a stopped session changes nothing. The route and a graceful shutdown first cancel the session's loop and wait up to 5 seconds for it to end, and only then close the WhatsApp client, so the loop cannot start a client again behind the close.
 
 Request: no body.
 

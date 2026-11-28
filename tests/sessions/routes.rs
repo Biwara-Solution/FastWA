@@ -436,3 +436,40 @@ async fn a_slow_stop_holds_up_its_own_session_and_no_other() {
     let (status, _) = stopping.await;
     assert_eq!(status, StatusCode::CREATED);
 }
+
+fn position(calls: &[Call], wanted: &Call) -> usize {
+    calls.iter().position(|call| call == wanted).unwrap()
+}
+
+#[tokio::test]
+async fn stopping_a_session_waits_for_its_loop_to_end_before_it_stops_the_client() {
+    let rig = rig(false).await;
+    rig.protocol.hold_starts();
+    let alpha = name("alpha");
+    created(&rig, "alpha", true).await;
+    wait_for_call(&rig, &Call::Start(alpha.clone())).await;
+
+    let (status, _) = rig.post("/api/sessions/alpha/stop", &json!({})).await;
+
+    assert_eq!(status, StatusCode::CREATED);
+    let calls = rig.protocol.calls();
+    assert!(
+        position(&calls, &Call::StartDropped(alpha.clone())) < position(&calls, &Call::Stop(alpha))
+    );
+}
+
+#[tokio::test]
+async fn shutdown_waits_for_each_loop_to_end_before_it_stops_the_client() {
+    let rig = rig(false).await;
+    rig.protocol.hold_starts();
+    let beta = name("beta");
+    created(&rig, "beta", true).await;
+    wait_for_call(&rig, &Call::Start(beta.clone())).await;
+
+    fastwa_server::sessions::stop_all(&rig.state).await;
+
+    let calls = rig.protocol.calls();
+    assert!(
+        position(&calls, &Call::StartDropped(beta.clone())) < position(&calls, &Call::Stop(beta))
+    );
+}

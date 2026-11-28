@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Extension, Path, Query, State};
@@ -13,6 +14,7 @@ use fastwa_store::{ApiKeyInfo, SessionNetwork};
 use fastwa_whatsapp::ProxyEndpoint;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::task::JoinHandle;
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
@@ -31,6 +33,7 @@ const WEBHOOK_EVENTS: [&str; 8] = [
     "session.status",
 ];
 const RETRY_POLICIES: [&str; 3] = ["linear", "exponential", "constant"];
+const SUPERVISOR_STOP_WAIT: Duration = Duration::from_secs(5);
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
 
@@ -227,6 +230,16 @@ async fn launch(state: &AppState, task: &mut Task, name: &SessionName) -> Result
     Ok(())
 }
 
+async fn reap(handle: JoinHandle<()>) {
+    handle.abort();
+    if tokio::time::timeout(SUPERVISOR_STOP_WAIT, handle)
+        .await
+        .is_err()
+    {
+        tracing::warn!("a session loop did not end after it was aborted");
+    }
+}
+
 pub(crate) async fn halt(
     state: &AppState,
     task: &mut Task,
@@ -234,7 +247,7 @@ pub(crate) async fn halt(
 ) -> Result<bool, ApiError> {
     let was_live = is_live(task);
     if let Some(handle) = task.take() {
-        handle.abort();
+        reap(handle).await;
     }
     state.sessions.stop(name).await?;
     Ok(was_live)
@@ -285,7 +298,7 @@ pub async fn stop_all(state: &AppState) {
     for name in state.running.names() {
         let mut task = state.running.lock(&name).await;
         if let Some(handle) = task.take() {
-            handle.abort();
+            reap(handle).await;
             if let Err(error) = state.protocol.stop(&name).await {
                 tracing::warn!(%error, "session did not stop cleanly");
             }
