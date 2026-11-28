@@ -75,6 +75,7 @@ One process holds every session on a single Tokio runtime; no session gets its o
 4. `WORKING`: connected; inbound events flow to the outbox.
 5. `FAILED`: the connection dropped; reconnects with jittered backoff from 2 s up to 5 min, through the same limiter.
 6. A logout from the phone or a ban moves it to `FAILED` with a reason and stops reconnecting.
+7. A graceful shutdown closes the sockets and keeps the stored status. At the next start `WORKING` and `STARTING` rows start again; a `SCAN_QR_CODE` row becomes `STOPPED`, because its QR code has expired. Only the stop route stores `STOPPED`.
 
 The status names match WAHA's, so Wavely's `session.status` handling needs no change.
 

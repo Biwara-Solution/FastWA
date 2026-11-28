@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
-use fastwa_core::domain::SessionName;
-use fastwa_core::port::{FailureReason, ProtocolEvent};
+use fastwa_core::domain::{SessionName, SessionStatus};
+use fastwa_core::port::{FailureReason, ProtocolEvent, SessionStore};
 use fastwa_tests::fakes::Call;
 use fastwa_tests::rig::{Rig, rig};
 use serde_json::{Value, json};
@@ -40,6 +40,10 @@ async fn status_of(rig: &Rig, session: &str) -> String {
     let (status, reply) = rig.get(&format!("/api/sessions/{session}")).await;
     assert_eq!(status, StatusCode::OK);
     reply["status"].as_str().unwrap().to_owned()
+}
+
+async fn stored_status(rig: &Rig, session: &str) -> SessionStatus {
+    rig.store.get(&name(session)).await.unwrap().unwrap().status
 }
 
 async fn wait_until(rig: &Rig, what: &str, done: impl Fn(&[Call]) -> bool) {
@@ -329,17 +333,27 @@ async fn capping_reports_no_cap() {
 }
 
 #[tokio::test]
-async fn shutdown_stops_every_running_session() {
+async fn shutdown_closes_every_running_session_and_keeps_its_status_in_the_store() {
     let rig = rig(false).await;
+    rig.working_session("alpha").await;
     rig.protocol.hold_starts();
-    created(&rig, "alpha", true).await;
     created(&rig, "beta", true).await;
     wait_for_starts(&rig, 2).await;
     fastwa_server::sessions::stop_all(&rig.state).await;
     let calls = rig.protocol.calls();
     assert!(calls.contains(&Call::Stop(name("alpha"))));
     assert!(calls.contains(&Call::Stop(name("beta"))));
-    assert_eq!(status_of(&rig, "alpha").await, "STOPPED");
+    assert_eq!(stored_status(&rig, "alpha").await, SessionStatus::Working);
+    assert_eq!(stored_status(&rig, "beta").await, SessionStatus::Starting);
+}
+
+#[tokio::test]
+async fn an_explicit_stop_stores_stopped() {
+    let rig = rig(false).await;
+    rig.working_session("alpha").await;
+    let (status, _) = rig.post("/api/sessions/alpha/stop", &json!({})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(stored_status(&rig, "alpha").await, SessionStatus::Stopped);
 }
 
 #[tokio::test]

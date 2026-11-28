@@ -113,11 +113,10 @@
 - `fastwa-server` presence: `PresenceBook` holds one entry per subscribed chat with no cap, and
   `lastSeen` is always `null` because `ProtocolEvent::Presence` carries no timestamp.
 
-- `fastwa-server` resume: `sessions::resume` starts stored sessions whose status is `WORKING`, at boot
-  when the store is unsealed and after `POST /api/v2/unseal`. A graceful shutdown runs `Sessions::stop`,
-  which writes `STOPPED`, so only a crash or `kill -9` leaves `WORKING` rows to resume. Task 1.26 decides
-  whether shutdown should keep the status, and whether `STARTING` and `SCAN_QR_CODE` rows resume too.
-  Resume starts every session at once; the start limiter in `Sessions` is the only throttle.
+- `fastwa-server` resume: `sessions::resume` starts every stored session that was `WORKING` or `STARTING`,
+  at boot when the store is unsealed and after `POST /api/v2/unseal`. Resume starts them all at once; the
+  start limiter in `Sessions` is the only throttle. A session that was `FAILED` and retrying with backoff
+  when the worker stopped stores `FAILED`, so it does not resume; start it again.
 - `fastwa-server` proxy: the update route accepts a proxy change while the session runs and applies it
   at the next start. A failed proxy lookup in the sealed store makes `Protocol::start` fail with
   `could not read the session proxy`, so the session retries with backoff instead of connecting.
@@ -189,9 +188,6 @@
 - Drills: nothing has run against a live container. The crash drill uses the messages route as the
   oracle for ids seen before a kill, which needs the inbound hook to record the person's own-chat
   messages there. If it does not, read the ids from a receiver that answers `503` first instead.
-- Drills: `docker restart` sends `SIGTERM`, which writes `STOPPED`, so the restart drill starts the
-  sessions itself. The resume-on-boot path is covered by the crash drill only. Decide whether shutdown
-  should keep `WORKING` so a plain restart resumes sessions, as the resume entry above asks.
 - `fastwa-whatsapp` media: a voice note is sent without `seconds` or a waveform, and a video without `seconds`,
   so WhatsApp shows `0:00` until the clip plays. Reading the Ogg page granule gives the length of an Opus
   note; a video needs its container header read.
@@ -303,8 +299,5 @@
   `tests/media/landlock.rs` enforced on the gate container's kernel (5.15, WSL2); it reports and passes where
   the kernel has no Landlock.
 
-- Canary findings, 2026-11-28: a graceful restart (`docker restart`) leaves every session `STOPPED`, so
-  a worker restarted by an operator comes back with no session running until something calls start;
-  only a kill resumes sessions by itself. Decide whether a graceful stop should keep `WORKING` in the
-  store. A sealed worker also stays down after any restart until the master key arrives, so the
-  canary needs the unseal call after every restart.
+- Canary findings, 2026-11-28: a sealed worker stays down after any restart until the master key
+  arrives, so the canary needs the unseal call after every restart.

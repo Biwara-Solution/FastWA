@@ -251,12 +251,23 @@ pub async fn resume(state: &AppState) {
         }
     };
     let mut tasks = state.running.lock().await;
-    for record in records
-        .iter()
-        .filter(|record| record.status == SessionStatus::Working)
-    {
-        if let Err(error) = launch(state, &mut tasks, &record.name).await {
-            tracing::warn!(%error, "session did not resume");
+    for record in &records {
+        match record.status {
+            SessionStatus::Working | SessionStatus::Starting => {
+                if let Err(error) = launch(state, &mut tasks, &record.name).await {
+                    tracing::warn!(%error, "session did not resume");
+                }
+            }
+            SessionStatus::ScanQrCode => {
+                if let Err(error) = state
+                    .store
+                    .set_status(&record.name, SessionStatus::Stopped)
+                    .await
+                {
+                    tracing::warn!(%error, "session waiting for a scan was not marked stopped");
+                }
+            }
+            SessionStatus::Stopped | SessionStatus::Failed => {}
         }
     }
 }
@@ -265,7 +276,7 @@ pub async fn stop_all(state: &AppState) {
     let mut tasks = state.running.lock().await;
     for (name, handle) in tasks.drain() {
         handle.abort();
-        if let Err(error) = state.sessions.stop(&name).await {
+        if let Err(error) = state.protocol.stop(&name).await {
             tracing::warn!(%error, "session did not stop cleanly");
         }
     }

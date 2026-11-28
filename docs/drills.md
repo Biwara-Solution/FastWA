@@ -71,7 +71,7 @@ Delivery is at least once, so a repeat of the same event id passes, within that 
 1. Lists the sessions that are `WORKING`. It stops when there are none.
 2. Samples `docker stats --no-stream` every 2 seconds in the background.
 3. Runs `docker restart` and waits for `/readyz`.
-4. Starts every session that is not `WORKING`. A graceful stop writes `STOPPED`, and only a crash leaves rows that resume on their own, so the drill starts them the way Wavely's reconcile does.
+4. Starts every session that is not `WORKING`. A graceful stop keeps the stored status, so sessions that were `WORKING` resume on their own; the drill starts any that did not, the way Wavely's reconcile does.
 5. Waits for every session to return to `WORKING`, then fails when the peak sample is over the limit.
 
 `docker stats` reports the container's cgroup memory minus page cache, which is the figure the memory budget is measured against.

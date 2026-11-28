@@ -47,6 +47,17 @@ async fn resume_starts_only_sessions_that_were_working() {
 }
 
 #[tokio::test]
+async fn resume_starts_starting_rows_and_stops_scan_qr_rows() {
+    let rig = rig(false).await;
+    stored(&rig, "alpha", SessionStatus::Starting).await;
+    stored(&rig, "beta", SessionStatus::ScanQrCode).await;
+    fastwa_server::sessions::resume(&rig.state).await;
+    assert_eq!(started(&rig).await, [name("alpha")]);
+    let beta = rig.store.get(&name("beta")).await.unwrap().unwrap();
+    assert_eq!(beta.status, SessionStatus::Stopped);
+}
+
+#[tokio::test]
 async fn a_sealed_worker_resumes_its_sessions_after_unseal() {
     let rig = rig(true).await;
     stored(&rig, "alpha", SessionStatus::Working).await;

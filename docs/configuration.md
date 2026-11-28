@@ -47,4 +47,6 @@ Logs are JSON on standard output. A run of eight or more digits, a run of 32 or 
 
 ## Shutdown
 
-On `SIGTERM` or Ctrl-C the worker stops accepting connections and gives requests in flight 30 seconds to finish. It then stops every running session, waiting up to 10 seconds. The total fits Wavely's 45-second grace period.
+On `SIGTERM` or Ctrl-C the worker stops accepting connections and gives requests in flight 30 seconds to finish. It then closes every running session, waiting up to 10 seconds. The total fits Wavely's 45-second grace period.
+
+A shutdown keeps each session's stored status, so the next start resumes it. A session that was `WORKING` or `STARTING` starts again on its own. A session that was `SCAN_QR_CODE` is marked `STOPPED` at the next start, because the QR code it showed has expired and nobody may be there to scan a new one; start it again to get a fresh code. A `FAILED` or `STOPPED` session stays as it is. Only `POST /api/sessions/{name}/stop` writes `STOPPED`.

@@ -141,7 +141,7 @@ Response `201`: the session object, `STARTING` unless it has moved on already.
 
 ## POST /api/sessions/{name}/stop
 
-Stops the session and keeps its keys. Stopping a stopped session changes nothing.
+Stops the session and keeps its keys. The stored status becomes `STOPPED`, so the session does not resume after a restart; a graceful shutdown of the worker, unlike this route, leaves `WORKING` in place. Stopping a stopped session changes nothing.
 
 Request: no body.
 
