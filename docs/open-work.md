@@ -122,10 +122,6 @@
 - `fastwa-server` proxy: the update route accepts a proxy change while the session runs and applies it
   at the next start. A failed proxy lookup in the sealed store makes `Protocol::start` fail with
   `could not read the session proxy`, so the session retries with backoff instead of connecting.
-- `fastwa-server` sessions: `PUT` reads the stored record and writes it back through
-  `SessionStore::put`, so a status change between the read and the write can leave a stale status in
-  the database. The in-memory state, which the routes report, is not affected. A `set_config` on the
-  store closes the gap.
 - `fastwa-server` sessions: `GET /api/sessions/{name}/capping` always reports `NONE` and no quota,
   and a deleted session keeps its entry in the in-memory state map until restart.
 - `fastwa-server` webhooks: a delivery waits for the whole HTTP call on a blocking thread, one per

@@ -249,6 +249,23 @@ impl SessionStore for Store {
         Ok(())
     }
 
+    async fn set_config(&self, name: &SessionName, config: &str) -> Result<(), StoreError> {
+        let name = name.as_str().to_owned();
+        let config = config.to_owned();
+        self.write(move |conn| {
+            let changed = conn.execute(
+                "UPDATE sessions SET config = ?2 WHERE name = ?1",
+                (name, config),
+            )?;
+            if changed == 0 {
+                return Err(Error::NoSuchSession);
+            }
+            Ok(())
+        })
+        .await?;
+        Ok(())
+    }
+
     async fn set_me(&self, name: &SessionName, me: Option<&Me>) -> Result<(), StoreError> {
         let sealed = me
             .map(|me| {

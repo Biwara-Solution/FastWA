@@ -226,3 +226,25 @@ async fn me_and_reason_are_sealed_and_survive_a_reopen() {
     store.set_reason(&name("alpha"), None).await.unwrap();
     assert_eq!(store.identity(&name("alpha")).await.unwrap(), (None, None));
 }
+
+#[tokio::test]
+async fn set_config_changes_the_config_and_leaves_the_status_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("fastwa.db")).unwrap();
+    store
+        .put(&record("alpha", SessionStatus::Stopped))
+        .await
+        .unwrap();
+    store
+        .set_status(&name("alpha"), SessionStatus::Working)
+        .await
+        .unwrap();
+    store
+        .set_config(&name("alpha"), r#"{"metadata":{"org":"1"}}"#)
+        .await
+        .unwrap();
+    let stored = store.get(&name("alpha")).await.unwrap().unwrap();
+    assert_eq!(stored.status, SessionStatus::Working);
+    assert_eq!(stored.config, r#"{"metadata":{"org":"1"}}"#);
+    assert!(store.set_config(&name("missing"), "{}").await.is_err());
+}

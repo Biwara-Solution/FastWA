@@ -367,7 +367,7 @@ async fn update(
     ensure_not_held(&state, &record.name)?;
     if let Some(prepared) = prepared {
         record.config = prepared.config_json;
-        state.store.put(&record).await?;
+        state.store.set_config(&record.name, &record.config).await?;
         state
             .store
             .set_session_network(&record.name, &prepared.network)

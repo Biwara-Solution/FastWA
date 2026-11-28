@@ -481,6 +481,16 @@ impl SessionStore for FakeSessionStore {
         }
     }
 
+    async fn set_config(&self, name: &SessionName, config: &str) -> Result<(), StoreError> {
+        match locked(&self.records).get_mut(name.as_str()) {
+            Some(record) => {
+                config.clone_into(&mut record.config);
+                Ok(())
+            }
+            None => Err(StoreError::Failed("no such session".into())),
+        }
+    }
+
     async fn set_me(&self, name: &SessionName, me: Option<&Me>) -> Result<(), StoreError> {
         locked(&self.identities)
             .entry(name.as_str().to_owned())
