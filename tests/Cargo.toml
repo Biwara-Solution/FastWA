@@ -1,0 +1,118 @@
+[package]
+name = "fastwa-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+fastwa-core = { path = "../crates/fastwa-core" }
+fastwa-store = { path = "../crates/fastwa-store" }
+fastwa-whatsapp = { path = "../crates/fastwa-whatsapp" }
+fastwa-server = { path = "../crates/fastwa-server" }
+fastwa-mcp = { path = "../crates/fastwa-mcp" }
+async-trait.workspace = true
+axum.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+whatsapp-rust.workspace = true
+tower.workspace = true
+png.workspace = true
+base64.workspace = true
+rustix.workspace = true
+zeroize.workspace = true
+tracing.workspace = true
+ureq.workspace = true
+sha2.workspace = true
+http-body-util.workspace = true
+futures-util.workspace = true
+image.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
+dhat = { workspace = true, optional = true }
+
+[features]
+dhat-heap = ["dep:dhat"]
+
+[lib]
+path = "lib.rs"
+
+[[test]]
+name = "support"
+path = "support/main.rs"
+
+[[test]]
+name = "sessions"
+path = "sessions/main.rs"
+
+[[test]]
+name = "store"
+path = "store/main.rs"
+
+[[test]]
+name = "security"
+path = "security/main.rs"
+
+[[test]]
+name = "server"
+path = "server/main.rs"
+
+[[test]]
+name = "pairing"
+path = "pairing/main.rs"
+
+[[test]]
+name = "webhooks"
+path = "webhooks/main.rs"
+
+[[test]]
+name = "sending"
+path = "sending/main.rs"
+
+[[test]]
+name = "messages"
+path = "messages/main.rs"
+
+[[test]]
+name = "contacts"
+path = "contacts/main.rs"
+
+[[test]]
+name = "presence"
+path = "presence/main.rs"
+
+[[test]]
+name = "capacity"
+path = "capacity/main.rs"
+
+[[test]]
+name = "compat"
+path = "compat/main.rs"
+
+[[test]]
+name = "drills"
+path = "drills/main.rs"
+
+[[test]]
+name = "media"
+path = "media/main.rs"
+
+[[test]]
+name = "backup"
+path = "backup/main.rs"
+
+[[test]]
+name = "audit"
+path = "audit/main.rs"
+
+[[test]]
+name = "request_id"
+path = "request_id/main.rs"
+
+[[test]]
+name = "mcp"
+path = "mcp/main.rs"
+
+[lints.rust]
+unsafe_code = "forbid"

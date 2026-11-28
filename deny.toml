@@ -1,0 +1,44 @@
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = ["RUSTSEC-2026-0543"]
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[[bans.features]]
+crate = "whatsapp-rust"
+deny = ["danger-skip-tls-verify", "danger-skip-cert-chain-verify", "tracing-pii"]
+
+[[bans.features]]
+crate = "whatsapp-rust-tokio-transport"
+deny = ["danger-skip-tls-verify"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

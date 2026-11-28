@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/sendText",
+    "body": {
+      "session": "ghost",
+      "chatId": "628000000001@c.us",
+      "text": "Nota siap"
+    }
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "error": "Not Found",
+      "message": "not found",
+      "statusCode": 404
+    }
+  }
+}

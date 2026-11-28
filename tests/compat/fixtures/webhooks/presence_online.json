@@ -1,0 +1,49 @@
+{
+  "event": {
+    "kind": "presence",
+    "chat": "628000000001@c.us",
+    "state": "online"
+  },
+  "reads": {
+    "/id": "string",
+    "/timestamp": "integer",
+    "/event": "string",
+    "/session": "string",
+    "/engine": "string",
+    "/metadata": "object",
+    "/payload/id": "string",
+    "/payload/presences": "array",
+    "/payload/presences/0/participant": "string?",
+    "/payload/presences/0/lastKnownPresence": "string",
+    "/me/id": "string",
+    "/me/pushName": "string"
+  },
+  "volatile": {
+    "/id": "evt_"
+  },
+  "envelope": {
+    "engine": "FASTWA",
+    "event": "presence.update",
+    "id": "evt_",
+    "metadata": {
+      "link.id": "l-1"
+    },
+    "payload": {
+      "id": "628000000001@c.us",
+      "presences": [
+        {
+          "lastKnownPresence": "online",
+          "lastSeen": null,
+          "participant": "628000000001@c.us"
+        }
+      ]
+    },
+    "sentAt": 1790000100000,
+    "session": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
+    "timestamp": 1790000100000,
+    "me": {
+      "id": "628000000001@c.us",
+      "pushName": "Toko Contoh"
+    }
+  }
+}

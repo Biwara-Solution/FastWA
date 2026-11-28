@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/sendText",
+    "body": {
+      "session": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
+      "chatId": "628000000001@c.us",
+      "text": "Nota siap"
+    },
+    "without_key": true
+  },
+  "response": {
+    "status": 401,
+    "body": {
+      "error": "Unauthorized",
+      "message": "Unauthorized",
+      "statusCode": 401
+    }
+  }
+}

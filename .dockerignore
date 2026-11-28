@@ -1,0 +1,11 @@
+target
+.git
+spikes
+docs
+*.db
+.env
+.env.*
+.github
+deploy
+Dockerfile
+.dockerignore

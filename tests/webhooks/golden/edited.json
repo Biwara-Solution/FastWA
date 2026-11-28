@@ -1,0 +1,17 @@
+{
+  "id": "evt_53d8cd59915d5a75a4645c374a",
+  "timestamp": 1790000020000,
+  "event": "message.edited",
+  "session": "wv_alpha",
+  "engine": "FASTWA",
+  "payload": {
+    "id": "false_628000000001@c.us_3EB0000000000001",
+    "timestamp": 1790000020,
+    "from": "628000000001@c.us",
+    "to": null,
+    "fromMe": false,
+    "body": "Pesanan siap jam 6",
+    "hasMedia": false,
+    "editedMessageId": "3EB0000000000001"
+  }
+}

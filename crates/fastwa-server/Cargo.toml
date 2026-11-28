@@ -1,0 +1,46 @@
+[package]
+name = "fastwa-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "fastwa"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+fastwa-core = { path = "../fastwa-core" }
+fastwa-store = { path = "../fastwa-store" }
+fastwa-whatsapp = { path = "../fastwa-whatsapp" }
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+qrcode.workspace = true
+png.workspace = true
+base64.workspace = true
+ureq.workspace = true
+getrandom.workspace = true
+aes-gcm.workspace = true
+http-body-util.workspace = true
+sha2.workspace = true
+rustix = { workspace = true, features = ["process"] }
+seccompiler.workspace = true
+landlock.workspace = true
+image.workspace = true
+futures-util.workspace = true
+libc.workspace = true
+zeroize.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tokio-util.workspace = true
+tokio = { workspace = true, features = ["fs", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }

@@ -1,0 +1,134 @@
+[package]
+name = "fastwa-fuzz"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+fastwa-server = { path = "../crates/fastwa-server" }
+libfuzzer-sys = "0.4"
+axum = { version = "0.8", default-features = false }
+serde = "1"
+serde_json = "1"
+futures-util = "0.3"
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+
+[workspace]
+
+[[bin]]
+name = "json_dead_letters_replay"
+path = "fuzz_targets/json_dead_letters_replay.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_keys_create"
+path = "fuzz_targets/json_keys_create.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_keys_rotate"
+path = "fuzz_targets/json_keys_rotate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_media_legacy"
+path = "fuzz_targets/json_media_legacy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_messages_edit"
+path = "fuzz_targets/json_messages_edit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_moves_import"
+path = "fuzz_targets/json_moves_import.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_pairing_code"
+path = "fuzz_targets/json_pairing_code.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_sending_text"
+path = "fuzz_targets/json_sending_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_sending_seen"
+path = "fuzz_targets/json_sending_seen.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_sending_chat"
+path = "fuzz_targets/json_sending_chat.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_sessions_create"
+path = "fuzz_targets/json_sessions_create.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_sessions_update"
+path = "fuzz_targets/json_sessions_update.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_unseal"
+path = "fuzz_targets/json_unseal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_media_streamed"
+path = "fuzz_targets/json_media_streamed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "multipart_parts"
+path = "fuzz_targets/multipart_parts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "multipart_boundary"
+path = "fuzz_targets/multipart_boundary.rs"
+test = false
+doc = false
+bench = false

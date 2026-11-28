@@ -1,0 +1,16 @@
+{
+  "arrange": [
+    {
+      "op": "working_session",
+      "name": "wv_0a1b2c3d_99887766_AbCdEfGh-_1"
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/wv_0a1b2c3d_99887766_AbCdEfGh-_1/presence/628000000001@c.us/subscribe"
+  },
+  "response": {
+    "status": 201,
+    "body": null
+  }
+}

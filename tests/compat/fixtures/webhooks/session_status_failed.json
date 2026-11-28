@@ -1,0 +1,48 @@
+{
+  "event": {
+    "kind": "disconnected",
+    "reason": "proxy_unreachable"
+  },
+  "select": {
+    "/payload/status": "FAILED"
+  },
+  "reads": {
+    "/id": "string",
+    "/timestamp": "integer",
+    "/event": "string",
+    "/session": "string",
+    "/engine": "string",
+    "/metadata": "object",
+    "/payload/name": "string",
+    "/payload/status": "string",
+    "/payload/statuses": "array",
+    "/payload/statuses/0/status": "string",
+    "/payload/statuses/0/timestamp": "integer",
+    "/payload/reason": "string?"
+  },
+  "volatile": {
+    "/id": "evt_"
+  },
+  "envelope": {
+    "engine": "FASTWA",
+    "event": "session.status",
+    "id": "evt_",
+    "metadata": {
+      "link.id": "l-1"
+    },
+    "payload": {
+      "name": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
+      "reason": "proxy_unreachable",
+      "status": "FAILED",
+      "statuses": [
+        {
+          "status": "FAILED",
+          "timestamp": 1790000100000
+        }
+      ]
+    },
+    "sentAt": 1790000100000,
+    "session": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
+    "timestamp": 1790000100000
+  }
+}

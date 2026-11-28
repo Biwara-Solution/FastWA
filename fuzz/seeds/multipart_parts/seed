@@ -1,0 +1,10 @@
+--fuzzboundary
+Content-Disposition: form-data; name="json"
+
+{"size":3}
+--fuzzboundary
+Content-Disposition: form-data; name="file"; filename="a.bin"
+Content-Type: application/octet-stream
+
+abc
+--fuzzboundary--

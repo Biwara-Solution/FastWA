@@ -1,0 +1,51 @@
+{
+  "arrange": [
+    {
+      "op": "create_session",
+      "name": "a"
+    },
+    {
+      "op": "working_session",
+      "name": "b"
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/sessions?all=true"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "assignedWorker": null,
+        "config": {
+          "metadata": {},
+          "webhooks": []
+        },
+        "name": "a",
+        "presence": null,
+        "status": "STOPPED",
+        "timestamps": {
+          "activity": null
+        }
+      },
+      {
+        "assignedWorker": null,
+        "config": {
+          "metadata": {},
+          "webhooks": []
+        },
+        "name": "b",
+        "presence": null,
+        "status": "WORKING",
+        "timestamps": {
+          "activity": null
+        },
+        "me": {
+          "id": "628000000001@c.us",
+          "pushName": "Toko Contoh"
+        }
+      }
+    ]
+  }
+}

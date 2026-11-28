@@ -1,0 +1,54 @@
+{
+  "event": {
+    "kind": "revoked",
+    "id": "3EB0000000000003",
+    "chat": "628000000001@c.us",
+    "from_me": true,
+    "timestamp": 1790000031
+  },
+  "reads": {
+    "/id": "string",
+    "/timestamp": "integer",
+    "/event": "string",
+    "/session": "string",
+    "/engine": "string",
+    "/metadata": "object",
+    "/payload/after/id": "string",
+    "/payload/after/fromMe": "boolean",
+    "/payload/revokedMessageId": "string",
+    "/me/id": "string",
+    "/me/pushName": "string"
+  },
+  "volatile": {
+    "/id": "evt_"
+  },
+  "envelope": {
+    "engine": "FASTWA",
+    "event": "message.revoked",
+    "id": "evt_",
+    "metadata": {
+      "link.id": "l-1"
+    },
+    "payload": {
+      "after": {
+        "body": "",
+        "from": "628000000001@c.us",
+        "fromMe": true,
+        "hasMedia": false,
+        "id": "true_628000000001@c.us_3EB0000000000003",
+        "source": "app",
+        "timestamp": 1790000031,
+        "to": "628000000001@c.us"
+      },
+      "before": null,
+      "revokedMessageId": "3EB0000000000003"
+    },
+    "sentAt": 1790000100000,
+    "session": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
+    "timestamp": 1790000031000,
+    "me": {
+      "id": "628000000001@c.us",
+      "pushName": "Toko Contoh"
+    }
+  }
+}

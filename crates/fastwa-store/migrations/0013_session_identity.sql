@@ -1,0 +1,2 @@
+ALTER TABLE sessions ADD COLUMN me BLOB;
+ALTER TABLE sessions ADD COLUMN reason BLOB;

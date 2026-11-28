@@ -1,0 +1,144 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use fastwa_core::capacity::Capacity;
+use fastwa_core::domain::SessionName;
+use fastwa_core::messages::Messages;
+use fastwa_core::port::{Clock, Converter, Idempotency, MessageStore, Protocol, SessionStore};
+use fastwa_core::sessions::{Sessions, SystemJitter};
+use fastwa_store::Store;
+use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::task::JoinHandle;
+
+use crate::auth::AuthState;
+use crate::config::Config;
+use crate::convert::{FfmpegConverter, Launch};
+use crate::files::{Files, open_spool};
+use crate::media::MediaJobs;
+use crate::resources::LinuxStats;
+use crate::spool::FileSpool;
+
+pub type Task = Option<JoinHandle<()>>;
+
+#[derive(Default)]
+pub struct RunningSessions {
+    slots: std::sync::Mutex<HashMap<SessionName, Arc<Mutex<Task>>>>,
+}
+
+impl RunningSessions {
+    pub async fn lock(&self, name: &SessionName) -> OwnedMutexGuard<Task> {
+        let slot = self
+            .slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(name.clone())
+            .or_default()
+            .clone();
+        slot.lock_owned().await
+    }
+
+    pub fn names(&self) -> Vec<SessionName> {
+        self.slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect()
+    }
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<Config>,
+    pub store: Arc<Store>,
+    pub auth: Arc<AuthState>,
+    pub protocol: Arc<dyn Protocol>,
+    pub sessions: Arc<Sessions>,
+    pub messages: Arc<Messages>,
+    pub running: Arc<RunningSessions>,
+    pub capacity: Arc<Capacity>,
+    pub spool: Arc<FileSpool>,
+    pub converter: Arc<dyn Converter>,
+    pub media_jobs: Arc<MediaJobs>,
+    pub files: Arc<Files>,
+    pub clock: Arc<dyn Clock>,
+}
+
+impl AppState {
+    pub async fn new(
+        config: Config,
+        store: Arc<Store>,
+        protocol: Arc<dyn Protocol>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, fastwa_store::Error> {
+        let spool = Arc::new(open_spool(&store, &config, &*clock));
+        let files = Arc::new(Files::new(
+            spool.clone(),
+            store.clone(),
+            clock.clone(),
+            config.files_lifetime,
+            config.base_url.clone(),
+        ));
+        Self::with_files(config, store, protocol, clock, spool, files).await
+    }
+
+    pub async fn with_files(
+        config: Config,
+        store: Arc<Store>,
+        protocol: Arc<dyn Protocol>,
+        clock: Arc<dyn Clock>,
+        spool: Arc<FileSpool>,
+        files: Arc<Files>,
+    ) -> Result<Self, fastwa_store::Error> {
+        store.bootstrap_admin_key(&config.admin_key).await?;
+        let auth = Arc::new(AuthState::new(config.rate_per_second, config.rate_burst));
+        let session_store: Arc<dyn SessionStore> = store.clone();
+        let ledger: Arc<dyn Idempotency> = store.clone();
+        let recent: Arc<dyn MessageStore> = store.clone();
+        let messages = Arc::new(Messages::new(
+            protocol.clone(),
+            ledger,
+            recent,
+            clock.clone(),
+            config.resend_pending,
+        ));
+        let sessions = Arc::new(
+            Sessions::new(
+                protocol.clone(),
+                session_store,
+                clock.clone(),
+                Arc::new(SystemJitter),
+                config.concurrent_starts,
+            )
+            .with_start_deadline(config.start_deadline)
+            .with_outbox(store.clone())
+            .with_intake(files.clone()),
+        );
+        let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(
+            config.data_dir.clone(),
+        ))));
+        let converter = Arc::new(FfmpegConverter::new(
+            spool.clone(),
+            Launch::Sandboxed {
+                ffmpeg: config.ffmpeg_path.clone(),
+                helper: None,
+            },
+            config.scratch_dir.clone(),
+        ));
+        Ok(Self {
+            config: Arc::new(config),
+            store,
+            auth,
+            protocol,
+            sessions,
+            messages,
+            running: Arc::default(),
+            capacity,
+            spool,
+            converter,
+            media_jobs: Arc::new(MediaJobs::default()),
+            files,
+            clock,
+        })
+    }
+}

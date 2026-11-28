@@ -1,0 +1,20 @@
+{
+  "id": "evt_bd82b8edd40f03a3fe3ff00d84",
+  "timestamp": 1790000030000,
+  "event": "message.revoked",
+  "session": "wv_alpha",
+  "engine": "FASTWA",
+  "payload": {
+    "after": {
+      "id": "false_628000000001@c.us_3EB0000000000001",
+      "timestamp": 1790000030,
+      "from": "628000000001@c.us",
+      "to": null,
+      "fromMe": false,
+      "body": "",
+      "hasMedia": false
+    },
+    "before": null,
+    "revokedMessageId": "3EB0000000000001"
+  }
+}

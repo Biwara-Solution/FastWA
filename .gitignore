@@ -1,0 +1,10 @@
+/target
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+/spikes/**/data
+/spikes/target
+/.claude
+/spikes/out

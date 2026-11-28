@@ -1,0 +1,54 @@
+{
+  "event": {
+    "kind": "message",
+    "id": "3EB0000000000001",
+    "chat": "628000000001@c.us",
+    "from_me": false,
+    "timestamp": 1790000008,
+    "text": "BERHENTI"
+  },
+  "reads": {
+    "/id": "string",
+    "/timestamp": "integer",
+    "/event": "string",
+    "/session": "string",
+    "/engine": "string",
+    "/metadata": "object",
+    "/payload/id": "string",
+    "/payload/from": "string?",
+    "/payload/to": "string?",
+    "/payload/fromMe": "boolean",
+    "/payload/body": "string",
+    "/payload/timestamp": "integer",
+    "/payload/hasMedia": "boolean",
+    "/me/id": "string",
+    "/me/pushName": "string"
+  },
+  "volatile": {
+    "/id": "evt_"
+  },
+  "envelope": {
+    "engine": "FASTWA",
+    "event": "message.any",
+    "id": "evt_",
+    "metadata": {
+      "link.id": "l-1"
+    },
+    "payload": {
+      "body": "BERHENTI",
+      "from": "628000000001@c.us",
+      "fromMe": false,
+      "hasMedia": false,
+      "id": "false_628000000001@c.us_3EB0000000000001",
+      "timestamp": 1790000008,
+      "to": "628000000001@c.us"
+    },
+    "sentAt": 1790000100000,
+    "session": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
+    "timestamp": 1790000008000,
+    "me": {
+      "id": "628000000001@c.us",
+      "pushName": "Toko Contoh"
+    }
+  }
+}

@@ -1,0 +1,68 @@
+[workspace]
+resolver = "3"
+exclude = ["fuzz"]
+members = [
+    "crates/fastwa-core",
+    "crates/fastwa-store",
+    "crates/fastwa-whatsapp",
+    "crates/fastwa-server",
+    "crates/fastwa-mcp",
+    "tests",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+async-trait = "0.1"
+tokio = { version = "1", default-features = false }
+rusqlite = { version = "0.43", features = ["bundled", "backup"] }
+tempfile = "3"
+aes-gcm = { version = "0.11", features = ["zeroize"] }
+zeroize = "1"
+getrandom = "0.4"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+subtle = "2"
+sha2 = { version = "0.11", default-features = false }
+hmac = "0.13"
+whatsapp-rust = { version = "=0.7.0", default-features = false, features = ["tokio-runtime", "tokio-transport", "ureq-client"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
+tower = { version = "0.5", features = ["util"] }
+qrcode = { version = "0.15", default-features = false }
+png = "0.18"
+base64 = "0.22"
+rustix = { version = "1", default-features = false, features = ["fs", "process", "std"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std"] }
+tokio-websockets = { version = "0.13", default-features = false, features = ["client", "rustls-bring-your-own-connector", "rand", "ring"] }
+http = "1"
+http-body-util = "0.1"
+futures-util = "0.3"
+seccompiler = "0.5"
+landlock = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+libc = "0.2"
+tokio-util = { version = "0.7", default-features = false, features = ["io"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "socks-proxy"] }
+dhat = "0.3"

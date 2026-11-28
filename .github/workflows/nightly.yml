@@ -1,0 +1,45 @@
+name: nightly
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - json_dead_letters_replay
+          - json_keys_create
+          - json_keys_rotate
+          - json_media_legacy
+          - json_media_streamed
+          - json_messages_edit
+          - json_moves_import
+          - json_pairing_code
+          - json_sending_chat
+          - json_sending_seen
+          - json_sending_text
+          - json_sessions_create
+          - json_sessions_update
+          - json_unseal
+          - multipart_boundary
+          - multipart_parts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - run: cargo +nightly install cargo-fuzz --version 0.13.2 --locked
+      - run: |
+          mkdir -p fuzz/corpus/${{ matrix.target }}
+          cargo +nightly fuzz run ${{ matrix.target }} fuzz/corpus/${{ matrix.target }} fuzz/seeds/${{ matrix.target }} -- -max_total_time=600
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: crash-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
