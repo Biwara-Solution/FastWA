@@ -7,11 +7,13 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `WAHA_API_KEY` | none, required | The worker's admin API key. `WHATSAPP_API_KEY` is read when this is empty. It is hashed into the store at every start, so changing it rotates the key. |
+| `WAHA_API_KEY_FILE` | empty | Path of a file that holds the admin API key. When set, FastWA reads the key from the file, drops trailing whitespace and ignores `WAHA_API_KEY` and `WHATSAPP_API_KEY`. See [Secrets from files](#secrets-from-files). |
 | `WAHA_WORKER_ID` | empty | Reported as `worker.id` by `GET /api/server/version`. |
 | `FASTWA_BIND` | `0.0.0.0:3000` | Address and port to listen on. |
 | `FASTWA_METRICS_BIND` | `0.0.0.0:9090` | Address and port of the `/metrics` listener. It has no key, so keep it on the private network. |
 | `FASTWA_DATA_DIR` | `/data` | Directory that holds `fastwa.db` and the `spool` folder. The only writable path in the container. |
 | `FASTWA_MASTER_KEY` | empty | 64 hex characters. When set, the store unseals at start. When empty, the worker starts sealed and `/readyz` answers `503` until the key arrives. |
+| `FASTWA_MASTER_KEY_FILE` | empty | Path of a file that holds the master key. When set, it replaces `FASTWA_MASTER_KEY` the same way. |
 | `FASTWA_WEBHOOK_ALLOW` | empty | Comma-separated hosts that a session's webhook URL may point to. Empty refuses every webhook URL. See below. |
 | `FASTWA_MAX_BODY_BYTES` | `1048576` | Largest JSON request body. A bigger body gets `413`. |
 | `FASTWA_MAX_MEDIA_BYTES` | `26214400` | Largest media file, 25 MiB. A media send declaring more, or streaming more than it declared, gets `413`. |
@@ -27,6 +29,15 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 | `FASTWA_RESEND_PENDING` | `false` | `true` or `false`. At start, and after the first `POST /api/v2/unseal` of a worker that started sealed, a send still `pending` from before a crash is sent once more under its own message id when `true`, and marked `unknown` when `false`. Keep `false` until spike S8 shows WhatsApp shows a resent id once. With `true`, the text of an in-flight send is kept encrypted in the store until the send settles. |
 | `FASTWA_AUDIT_RETENTION_DAYS` | `90` | Days the worker keeps audit rows. It deletes older ones once an hour. See [api/audit.md](api/audit.md). |
 | `FASTWA_LOG_LEVEL` | `info` | One of `error`, `warn`, `info`, `debug`, `trace`. |
+
+## Secrets from files
+
+`WAHA_API_KEY_FILE` and `FASTWA_MASTER_KEY_FILE` let a Docker Swarm or Kubernetes secret reach the worker without a shell entrypoint: point the variable at the mounted file, for example `/run/secrets/fastwa_master_key`. The file is read once at start. Trailing whitespace, such as the newline an editor adds, is dropped.
+
+- A `*_FILE` variable that is set wins over the plain variable of the same key. The plain variable is not read at all.
+- A file that is missing, unreadable or empty stops the start. The log line names the `*_FILE` variable and never the path or the content.
+- The master key from a file must be 64 hex characters, like `FASTWA_MASTER_KEY`.
+- An empty `*_FILE` variable counts as unset.
 
 ## Webhook allowlist
 

@@ -196,16 +196,43 @@ fn positive<T: FromStr + Default + PartialEq>(
     Ok(value)
 }
 
+fn secret(
+    lookup: &impl Fn(&str) -> Option<String>,
+    names: &[&str],
+    file_name: &'static str,
+) -> Result<Option<Zeroizing<String>>, ConfigError> {
+    let invalid = |reason| ConfigError::Invalid {
+        name: file_name,
+        reason,
+    };
+    if let Some(path) = lookup(file_name).filter(|path| !path.trim().is_empty()) {
+        let text = Zeroizing::new(
+            std::fs::read_to_string(path.trim()).map_err(|_| invalid("the file cannot be read"))?,
+        );
+        let value = text.trim_end();
+        if value.is_empty() {
+            return Err(invalid("the file is empty"));
+        }
+        return Ok(Some(Zeroizing::new(value.to_owned())));
+    }
+    Ok(names
+        .iter()
+        .find_map(|name| lookup(name).filter(|value| !value.trim().is_empty()))
+        .map(Zeroizing::new))
+}
+
 impl Config {
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let non_empty = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
-        let admin_key = non_empty("WAHA_API_KEY")
-            .or_else(|| non_empty("WHATSAPP_API_KEY"))
-            .map(Zeroizing::new)
-            .ok_or(ConfigError::Missing {
-                name: "WAHA_API_KEY",
-            })?;
-        let master_key = non_empty("FASTWA_MASTER_KEY").map(Zeroizing::new);
+        let admin_key = secret(
+            &lookup,
+            &["WAHA_API_KEY", "WHATSAPP_API_KEY"],
+            "WAHA_API_KEY_FILE",
+        )?
+        .ok_or(ConfigError::Missing {
+            name: "WAHA_API_KEY",
+        })?;
+        let master_key = secret(&lookup, &["FASTWA_MASTER_KEY"], "FASTWA_MASTER_KEY_FILE")?;
         if let Some(text) = &master_key
             && master_key_from_hex(text.trim()).is_none()
         {
