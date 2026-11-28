@@ -260,8 +260,6 @@
 
 - `fastwa-mcp` HTTP: the transport has no session id and no server-sent stream, and it answers one
   message per `POST`. Add them if a client needs notifications from the server.
-- `fastwa-mcp` logs: the tool line goes to standard error with `eprintln`, without the structured JSON
-  the server writes. The request id in it is the JSON-RPC id, not a FastWA request id.
 
 - `fastwa-core` sessions: the logout code and the length of a temporary ban are not carried anywhere,
   because library text and numbers stay out of the reason; the operator reads the phone for them. `me`

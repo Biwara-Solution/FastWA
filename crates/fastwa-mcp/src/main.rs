@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use fastwa_mcp::config::Config;
 use fastwa_mcp::rpc::Server;
-use fastwa_mcp::{http, stdio};
+use fastwa_mcp::{http, logging, stdio};
 
 #[tokio::main(flavor = "current_thread")]
 async fn serve_http(server: Arc<Server>, config: &Config) -> std::io::Result<()> {
@@ -14,21 +14,22 @@ async fn serve_http(server: Arc<Server>, config: &Config) -> std::io::Result<()>
 }
 
 fn main() -> ExitCode {
+    logging::init();
     let config = match Config::from_env() {
         Ok(config) => config,
         Err(error) => {
-            eprintln!("fastwa-mcp: {error}");
+            tracing::error!(%error, "configuration is not valid");
             return ExitCode::from(2);
         }
     };
     let mode = std::env::args().nth(1);
     if !matches!(mode.as_deref(), None | Some("stdio" | "http")) {
-        eprintln!("usage: fastwa-mcp [stdio|http]");
+        tracing::error!("usage: fastwa-mcp [stdio|http]");
         return ExitCode::from(2);
     }
     let server = Arc::new(Server::new(config.clone()));
     if let Err(error) = server.refresh() {
-        eprintln!("fastwa-mcp: the key could not be read, retrying on the next call: {error}");
+        tracing::warn!(%error, "the key could not be read, retrying on the next call");
     }
     let outcome = match mode.as_deref() {
         Some("http") => serve_http(server, &config),
@@ -37,7 +38,7 @@ fn main() -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("fastwa-mcp: {error}");
+            tracing::error!(%error, "stopped");
             ExitCode::FAILURE
         }
     }

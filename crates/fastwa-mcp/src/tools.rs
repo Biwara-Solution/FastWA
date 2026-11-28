@@ -365,7 +365,9 @@ impl Tools {
     }
 
     pub fn list(&self) -> Vec<Value> {
-        let _ = self.refresh();
+        if self.refresh().is_err() {
+            tracing::warn!("the key could not be read, listing the last known tools");
+        }
         let Some(identity) = self.remembered() else {
             return Vec::new();
         };

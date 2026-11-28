@@ -111,10 +111,13 @@ impl Server {
         if matches!(outcome, Err(ToolError::Unknown)) {
             return failure(id, -32602, "unknown tool");
         }
-        eprintln!(
-            "tool={name} request={id} outcome={}",
-            if outcome.is_ok() { "ok" } else { "error" }
-        );
+        match &outcome {
+            Ok(_) => tracing::info!(tool = name, outcome = "ok"),
+            Err(ToolError::Refused { status, .. }) => {
+                tracing::warn!(tool = name, outcome = "error", status = *status);
+            }
+            Err(_) => tracing::warn!(tool = name, outcome = "error"),
+        }
         ok(
             id,
             match outcome {

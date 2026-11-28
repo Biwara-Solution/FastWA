@@ -76,7 +76,7 @@ The server reads the key's scopes and recipients from `GET /api/v2/keys/self` wh
 - **Paths.** `send_media` reads a file only when `FASTWA_MCP_MEDIA_DIR` is set, and only inside it. A path that resolves outside it, by `..` or a link, is refused.
 - **Input.** Session names, chat ids, phone numbers and keys are checked against their allowed characters before they enter a URL, so an argument cannot change the route.
 - **Rate.** FastWA limits requests per key and answers `429`; the tool reports it as an error.
-- **Logs.** Each tool call writes one line to standard error with the tool name, the JSON-RPC request id and `ok` or `error`. Message bodies, numbers, keys and QR values are never logged.
+- **Logs.** Logs are JSON lines on standard error, in the same shape as the worker's: `timestamp`, `level`, `fields` and `target`. A tool call writes one line whose `fields` hold `tool`, `outcome` (`ok` or `error`) and, when FastWA refused the call, its `status`. Start-up and failures write a line with a `message`. Message bodies, numbers, keys, QR values and the JSON-RPC request id are never logged, because the id is chosen by the client.
 
 ## Results
 
