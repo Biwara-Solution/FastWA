@@ -303,3 +303,7 @@
   filesystem is read-only and SQLite's temporary files for a large delete had nowhere to go. A delete
   that touches many large rows now holds its statement journal in memory. `clear` of a session with
   tens of thousands of keys is the largest case; delete it in chunks if a drill shows the peak.
+- Canary retired, 2026-11-28: its container ran v0.1.0, whose logout stopped the client before the
+  unlink request, so the test number's linked device could not be removed from the worker. Its master
+  key was never stored on the node, so the store cannot be opened again. Remove that device from the
+  phone (Linked devices). The volume `fastwa1-data` on node-b is kept and holds only sealed rows.

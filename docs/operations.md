@@ -137,7 +137,7 @@ Migrations run when the worker opens the store. Two of them delete rows because 
 
 ## Soak
 
-The soak in `tests/drills/soak.rs` ([drills](drills.md#soak)) runs 300 sessions in one worker process against the fake `Protocol`. It measures what FastWA itself holds per session. The whatsapp-rust per-client caches are not in these numbers, because the fake replaces the library. They come from the canary `fastwa1`.
+The soak in `tests/drills/soak.rs` ([drills](drills.md#soak)) runs 300 sessions in one worker process against the fake `Protocol`. It measures what FastWA itself holds per session. The whatsapp-rust per-client caches are not in these numbers, because the fake replaces the library. They come from the production workers `wavely_fastwa1` and `wavely_fastwa2`; the standalone canary was retired on 2026-11-28.
 
 Setup of the runs below: the gate container's Linux on Docker Desktop, `docker run --memory 1g --cpus 2`, a release build without LTO, 20 inbound messages and 5 API sends per second across the 300 sessions, webhooks to a receiver in the test.
 
@@ -170,7 +170,7 @@ All 71,384 inbound events reached the receiver once. All 16,946 sends answered 2
 
 ### Per-session memory
 
-Before the fixes, with sessions up, RSS minus the 1.9 MB start was 25.9 MB, or 88 KB per session. About 19.5 MB of that was one Argon2 block, so FastWA's own state was about 20 KB per session. After the fixes the block is gone: sessions up is 9.9 MB, 7.9 MB over the 2.0 MB start, or 27 KB per session. The heap profile of the earlier run agrees: 4.5 MB live at the end, 15 KB per session. The design budgets 3 MB per session. The gap is the library, which the canary has to size.
+Before the fixes, with sessions up, RSS minus the 1.9 MB start was 25.9 MB, or 88 KB per session. About 19.5 MB of that was one Argon2 block, so FastWA's own state was about 20 KB per session. After the fixes the block is gone: sessions up is 9.9 MB, 7.9 MB over the 2.0 MB start, or 27 KB per session. The heap profile of the earlier run agrees: 4.5 MB live at the end, 15 KB per session. The design budgets 3 MB per session. The gap is the library, which the production workers have to size.
 
 ### Owners of the bytes
 
