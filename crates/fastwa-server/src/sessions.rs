@@ -267,7 +267,18 @@ pub async fn resume(state: &AppState) {
                     tracing::warn!(%error, "session waiting for a scan was not marked stopped");
                 }
             }
-            SessionStatus::Stopped | SessionStatus::Failed => {}
+            SessionStatus::Failed => match state.store.identity(&record.name).await {
+                Ok((me, reason)) => state.sessions.adopt(
+                    &record.name,
+                    SessionState {
+                        status: SessionStatus::Failed,
+                        reason,
+                        me,
+                    },
+                ),
+                Err(error) => tracing::warn!(%error, "could not read why a session failed"),
+            },
+            SessionStatus::Stopped => {}
         }
     }
 }

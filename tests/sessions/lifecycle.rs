@@ -417,3 +417,33 @@ async fn a_qr_code_or_a_connection_ends_the_deadline() {
         runner.abort();
     }
 }
+
+#[tokio::test]
+async fn me_and_reason_follow_the_state_into_the_store() {
+    let rig = rig(vec![ProtocolEvent::Connected(Some(fixture_me()))], 0.5, 8);
+    rig.protocol.keep_events_open();
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = run_in_background(&rig, &session);
+    settle().await;
+    assert_eq!(
+        rig.store.identity(&session).await.unwrap(),
+        (Some(fixture_me()), None)
+    );
+    rig.protocol
+        .emit(
+            &session,
+            ProtocolEvent::Disconnected {
+                reason: FailureReason::ConnectionLost,
+            },
+        )
+        .await;
+    settle().await;
+    assert_eq!(
+        rig.store.identity(&session).await.unwrap(),
+        (None, Some(FailureReason::ConnectionLost))
+    );
+    runner.abort();
+    rig.sessions.stop(&session).await.unwrap();
+    assert_eq!(rig.store.identity(&session).await.unwrap(), (None, None));
+}

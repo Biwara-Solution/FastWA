@@ -130,10 +130,6 @@
   store closes the gap.
 - `fastwa-server` sessions: `GET /api/sessions/{name}/capping` always reports `NONE` and no quota,
   and a deleted session keeps its entry in the in-memory state map until restart.
-- `fastwa-core` sessions: `me` lives in the in-memory session state only, set from `ProtocolEvent::Connected`
-  and cleared on any other status. A session record has no column for it, so after a restart the
-  session reports no `me` until it connects again, and WAHA's `me.lid` and `me.jid` are not sent. Add a
-  sealed column and a `set_me` on `SessionStore` if a reader needs it while the session is down.
 - `fastwa-server` webhooks: a delivery waits for the whole HTTP call on a blocking thread, one per
   request in flight, so the 32-request cap is also a cap of 32 blocked threads. A timeout is 10 seconds
   for the whole request. `config.webhooks[0].retries` is accepted and stored but ignored: every session
@@ -280,10 +276,12 @@
 - `fastwa-mcp` logs: the tool line goes to standard error with `eprintln`, without the structured JSON
   the server writes. The request id in it is the JSON-RPC id, not a FastWA request id.
 
-- `fastwa-core` sessions: `reason` is a fixed value kept in the in-memory state, so a restart drops it
-  and a `FAILED` session read from the store alone has none. The logout code and the length of a
-  temporary ban are no longer carried anywhere, because library text and numbers stay out of the
-  reason; the operator reads the phone for them.
+- `fastwa-core` sessions: the logout code and the length of a temporary ban are not carried anywhere,
+  because library text and numbers stay out of the reason; the operator reads the phone for them. `me`
+  and `reason` are stored sealed and mirror the in-memory state, so `me` is only ever non-null in the store
+  while the status is `WORKING`. A worker that starts sealed shows a `FAILED` session as `STOPPED` until
+  `POST /api/v2/unseal`, because the reason cannot be read before that. WAHA's `me.lid` and `me.jid` are
+  still not sent.
 - `docs/api` parity: `tests/server/docs_parity.rs` checks that each route has a heading, a request, a
   `Response 2xx` and an errors table or line. It cannot check that the error list is complete; that stays
   a review item.

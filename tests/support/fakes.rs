@@ -8,10 +8,10 @@ use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::media::MediaKind;
 use fastwa_core::port::{
-    Clock, ConvertError, Converter, Idempotency, Me, MediaRef, OutboundMedia, Outbox, OutboxEntry,
-    OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted, Reservation, ResourceStats,
-    ResourceUsage, SendRecord, SendState, SessionRecord, SessionStore, Spool, SpoolError, SpoolId,
-    StateOp, StatsError, StoreError, UnixMillis,
+    Clock, ConvertError, Converter, FailureReason, Idempotency, Me, MediaRef, OutboundMedia,
+    Outbox, OutboxEntry, OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted,
+    Reservation, ResourceStats, ResourceUsage, SendRecord, SendState, SessionRecord, SessionStore,
+    Spool, SpoolError, SpoolId, StateOp, StatsError, StoreError, UnixMillis,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -423,9 +423,12 @@ impl Protocol for FakeProtocol {
     }
 }
 
+type Identity = (Option<Me>, Option<FailureReason>);
+
 #[derive(Default)]
 pub struct FakeSessionStore {
     records: Mutex<BTreeMap<String, SessionRecord>>,
+    identities: Mutex<BTreeMap<String, Identity>>,
     status_history: Mutex<Vec<SessionStatus>>,
 }
 
@@ -466,8 +469,39 @@ impl SessionStore for FakeSessionStore {
         }
     }
 
+    async fn set_me(&self, name: &SessionName, me: Option<&Me>) -> Result<(), StoreError> {
+        locked(&self.identities)
+            .entry(name.as_str().to_owned())
+            .or_default()
+            .0 = me.cloned();
+        Ok(())
+    }
+
+    async fn set_reason(
+        &self,
+        name: &SessionName,
+        reason: Option<FailureReason>,
+    ) -> Result<(), StoreError> {
+        locked(&self.identities)
+            .entry(name.as_str().to_owned())
+            .or_default()
+            .1 = reason;
+        Ok(())
+    }
+
+    async fn identity(
+        &self,
+        name: &SessionName,
+    ) -> Result<(Option<Me>, Option<FailureReason>), StoreError> {
+        Ok(locked(&self.identities)
+            .get(name.as_str())
+            .cloned()
+            .unwrap_or_default())
+    }
+
     async fn delete(&self, name: &SessionName) -> Result<(), StoreError> {
         locked(&self.records).remove(name.as_str());
+        locked(&self.identities).remove(name.as_str());
         Ok(())
     }
 }

@@ -172,6 +172,14 @@ impl Sessions {
             .unwrap_or_default()
     }
 
+    pub fn adopt(&self, name: &SessionName, state: SessionState) {
+        self.states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(name.clone())
+            .or_insert(state);
+    }
+
     #[must_use]
     pub fn qr(&self, name: &SessionName) -> Option<Redacted> {
         self.qr_slots.current(name, self.clock.now_millis())
@@ -279,6 +287,8 @@ impl Sessions {
             self.presence.forget(name);
         }
         self.store.set_status(name, updated).await?;
+        self.store.set_me(name, me.as_ref()).await?;
+        self.store.set_reason(name, reason).await?;
         let now = self.clock.now_millis();
         self.queue(
             name,

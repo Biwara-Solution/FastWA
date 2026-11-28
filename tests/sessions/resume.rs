@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use fastwa_core::domain::{SessionName, SessionStatus};
-use fastwa_core::port::{SessionRecord, SessionStore};
+use fastwa_core::port::{FailureReason, SessionRecord, SessionStore};
 use fastwa_tests::fakes::Call;
 use fastwa_tests::rig::{MASTER_KEY_HEX, Rig, rig};
 use serde_json::json;
@@ -55,6 +55,23 @@ async fn resume_starts_starting_rows_and_stops_scan_qr_rows() {
     assert_eq!(started(&rig).await, [name("alpha")]);
     let beta = rig.store.get(&name("beta")).await.unwrap().unwrap();
     assert_eq!(beta.status, SessionStatus::Stopped);
+}
+
+#[tokio::test]
+async fn a_failed_session_keeps_its_reason_after_a_restart() {
+    let rig = rig(false).await;
+    stored(&rig, "alpha", SessionStatus::Failed).await;
+    rig.store
+        .set_reason(&name("alpha"), Some(FailureReason::Banned))
+        .await
+        .unwrap();
+    fastwa_server::sessions::resume(&rig.state).await;
+    let (_, shown) = rig.get("/api/sessions/alpha").await;
+    assert_eq!(shown["status"], "FAILED");
+    assert_eq!(shown["reason"], "banned");
+    let (_, listed) = rig.get("/api/sessions").await;
+    assert_eq!(listed[0]["reason"], "banned");
+    assert_eq!(started(&rig).await, []);
 }
 
 #[tokio::test]

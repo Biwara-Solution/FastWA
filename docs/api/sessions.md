@@ -29,9 +29,9 @@ Every route that returns a session returns this shape.
 }
 ```
 
-`status` is one of `STOPPED`, `STARTING`, `SCAN_QR_CODE`, `WORKING` and `FAILED`. The HMAC key and the proxy are stored encrypted and never returned. `me` is the linked account: `id` is its number as `<number>@c.us` and `pushName` is its WhatsApp display name, which is empty when the account has none. It is present while `status` is `WORKING` and left out in every other status. It is not stored: after a restart it returns when the session connects again.
+`status` is one of `STOPPED`, `STARTING`, `SCAN_QR_CODE`, `WORKING` and `FAILED`. The HMAC key and the proxy are stored encrypted and never returned. `me` is the linked account: `id` is its number as `<number>@c.us` and `pushName` is its WhatsApp display name, which is empty when the account has none. It is present while `status` is `WORKING` and left out in every other status. The worker also keeps it in the store, encrypted, and clears it when the session leaves `WORKING`.
 
-`reason` says why the session is `FAILED`. It is one of the fixed values below, present only while `status` is `FAILED`, and left out in every other status. A logout from the phone, a ban and a lock end in `FAILED` too, so the reason is there and the session does not reconnect. A session you stop or log out yourself has no reason. The `session.status` webhook carries the same field in its payload, see [webhooks.md](webhooks.md). FastWA never puts library error text, a number or a chat id in it. It is not stored: after a restart it is gone.
+`reason` says why the session is `FAILED`. It is one of the fixed values below, present only while `status` is `FAILED`, and left out in every other status. A logout from the phone, a ban and a lock end in `FAILED` too, so the reason is there and the session does not reconnect. A session you stop or log out yourself has no reason. The `session.status` webhook carries the same field in its payload, see [webhooks.md](webhooks.md). FastWA never puts library error text, a number or a chat id in it. The worker keeps the reason in the store, encrypted, so a session that was `FAILED` when the worker stopped is still `FAILED` with its reason after the next start, and `GET /api/sessions` without `all=true` lists it.
 
 | `reason` | When |
 | --- | --- |

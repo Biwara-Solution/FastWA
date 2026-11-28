@@ -300,6 +300,16 @@ pub trait SessionStore: Send + Sync {
     async fn list(&self) -> Result<Vec<SessionRecord>, StoreError>;
     async fn set_status(&self, name: &SessionName, status: SessionStatus)
     -> Result<(), StoreError>;
+    async fn set_me(&self, name: &SessionName, me: Option<&Me>) -> Result<(), StoreError>;
+    async fn set_reason(
+        &self,
+        name: &SessionName,
+        reason: Option<FailureReason>,
+    ) -> Result<(), StoreError>;
+    async fn identity(
+        &self,
+        name: &SessionName,
+    ) -> Result<(Option<Me>, Option<FailureReason>), StoreError>;
     async fn delete(&self, name: &SessionName) -> Result<(), StoreError>;
 }
 

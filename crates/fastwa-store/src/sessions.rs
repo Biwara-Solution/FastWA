@@ -1,14 +1,18 @@
 use async_trait::async_trait;
-use fastwa_core::domain::{SessionName, SessionStatus};
-use fastwa_core::port::{Redacted, SessionProxies, SessionRecord, SessionStore, StoreError};
+use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
+use fastwa_core::port::{
+    FailureReason, Me, Redacted, SessionProxies, SessionRecord, SessionStore, StoreError,
+};
 use rusqlite::{OptionalExtension, Row};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::keys::now_secs;
 use crate::{Error, Store};
 
 pub(crate) const PROXY_COLUMN: &str = "sessions.proxy";
 pub(crate) const HMAC_COLUMN: &str = "sessions.webhook_hmac_key";
+const ME_COLUMN: &str = "sessions.me";
+const REASON_COLUMN: &str = "sessions.reason";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionNetwork {
@@ -78,6 +82,27 @@ impl Store {
             Ok(())
         })
         .await
+    }
+
+    async fn set_identity_column(
+        &self,
+        column: &'static str,
+        name: &SessionName,
+        sealed: Option<Vec<u8>>,
+    ) -> Result<(), StoreError> {
+        let name = name.as_str().to_owned();
+        self.write(move |conn| {
+            let changed = conn.execute(
+                &format!("UPDATE sessions SET {column} = ?2 WHERE name = ?1"),
+                (name, sealed),
+            )?;
+            if changed == 0 {
+                return Err(Error::NoSuchSession);
+            }
+            Ok(())
+        })
+        .await?;
+        Ok(())
     }
 
     pub fn session_network(&self, name: &SessionName) -> Result<Option<SessionNetwork>, Error> {
@@ -222,6 +247,67 @@ impl SessionStore for Store {
         })
         .await?;
         Ok(())
+    }
+
+    async fn set_me(&self, name: &SessionName, me: Option<&Me>) -> Result<(), StoreError> {
+        let sealed = me
+            .map(|me| {
+                let plain = json!({"id": me.id.as_str(), "pushName": me.push_name.expose()});
+                self.seal_secret(ME_COLUMN, name.as_str(), plain.to_string().as_bytes())
+            })
+            .transpose()?;
+        self.set_identity_column("me", name, sealed).await
+    }
+
+    async fn set_reason(
+        &self,
+        name: &SessionName,
+        reason: Option<FailureReason>,
+    ) -> Result<(), StoreError> {
+        let sealed = reason
+            .map(|reason| {
+                let plain = serde_json::to_vec(&reason).map_err(Error::from)?;
+                self.seal_secret(REASON_COLUMN, name.as_str(), &plain)
+            })
+            .transpose()?;
+        self.set_identity_column("reason", name, sealed).await
+    }
+
+    async fn identity(
+        &self,
+        name: &SessionName,
+    ) -> Result<(Option<Me>, Option<FailureReason>), StoreError> {
+        let row: Option<(Option<Vec<u8>>, Option<Vec<u8>>)> = self
+            .reader()
+            .query_row(
+                "SELECT me, reason FROM sessions WHERE name = ?1",
+                [name.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(Error::from)?;
+        let Some((me, reason)) = row else {
+            return Ok((None, None));
+        };
+        let me = me
+            .map(|sealed| {
+                let plain = self.open_secret(ME_COLUMN, name.as_str(), &sealed)?;
+                let value: Value = serde_json::from_slice(&plain)?;
+                let id = value["id"].as_str().ok_or(Error::Tampered)?;
+                let push_name = value["pushName"].as_str().ok_or(Error::Tampered)?;
+                Ok::<_, Error>(Me {
+                    id: ChatId::try_from(id)?,
+                    push_name: Redacted::new(push_name.to_owned()),
+                })
+            })
+            .transpose()?;
+        let reason = reason
+            .map(|sealed| {
+                let plain = self.open_secret(REASON_COLUMN, name.as_str(), &sealed)?;
+                Ok::<_, Error>(serde_json::from_slice(&plain)?)
+            })
+            .transpose()?;
+        Ok((me, reason))
     }
 
     async fn delete(&self, name: &SessionName) -> Result<(), StoreError> {

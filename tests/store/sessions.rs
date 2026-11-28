@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use fastwa_core::domain::{SessionName, SessionStatus};
-use fastwa_core::port::{Redacted, SessionRecord, SessionStore};
+use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
+use fastwa_core::port::{FailureReason, Me, Redacted, SessionRecord, SessionStore};
 use fastwa_store::{Error, MasterKey, SessionNetwork, Store};
 use rusqlite::Connection;
 
@@ -168,4 +168,61 @@ async fn a_secret_copied_to_another_session_row_fails_to_open() {
         store.session_network(&name("beta")),
         Err(Error::Tampered)
     ));
+}
+
+fn me() -> Me {
+    Me {
+        id: ChatId::try_from("628000000001@c.us").unwrap(),
+        push_name: Redacted::new("Toko Contoh".into()),
+    }
+}
+
+#[tokio::test]
+async fn me_and_reason_are_sealed_and_survive_a_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fastwa.db");
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .put(&record("alpha", SessionStatus::Failed))
+            .await
+            .unwrap();
+        assert_eq!(store.identity(&name("alpha")).await.unwrap(), (None, None));
+        assert!(store.set_me(&name("alpha"), Some(&me())).await.is_err());
+        assert!(
+            store
+                .set_reason(&name("alpha"), Some(FailureReason::Banned))
+                .await
+                .is_err()
+        );
+        store.unseal(MasterKey::from_bytes([7; 32])).await.unwrap();
+        store.set_me(&name("alpha"), Some(&me())).await.unwrap();
+        store
+            .set_reason(&name("alpha"), Some(FailureReason::Banned))
+            .await
+            .unwrap();
+        assert!(store.set_me(&name("missing"), Some(&me())).await.is_err());
+    }
+    for file in fs::read_dir(dir.path()).unwrap() {
+        let bytes = fs::read(file.unwrap().path()).unwrap();
+        for secret in ["Toko Contoh", "628000000001", "banned"] {
+            assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()));
+        }
+    }
+    let store = unsealed(&path).await;
+    assert_eq!(
+        store.identity(&name("alpha")).await.unwrap(),
+        (Some(me()), Some(FailureReason::Banned))
+    );
+    store
+        .put(&record("alpha", SessionStatus::Working))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.identity(&name("alpha")).await.unwrap(),
+        (Some(me()), Some(FailureReason::Banned))
+    );
+    store.set_me(&name("alpha"), None).await.unwrap();
+    store.set_reason(&name("alpha"), None).await.unwrap();
+    assert_eq!(store.identity(&name("alpha")).await.unwrap(), (None, None));
 }
