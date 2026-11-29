@@ -434,3 +434,18 @@ async fn a_download_cut_short_leaves_no_spool_file() {
     assert!(cut.is_err());
     assert_eq!(rig.state.spool.files(), 0);
 }
+
+#[tokio::test]
+async fn serving_a_file_queues_no_write() {
+    let rig = working_rig().await;
+    rig.protocol.serve_media("/v/t/one", PICTURE);
+    let payload =
+        payload_of_received(&rig, message(image_ref("/v/t/one"), "3EB0000000000009")).await;
+    let path = path_of(payload["media"]["url"].as_str().unwrap());
+    let before = rig.store.commit_count();
+
+    let served = fetch(&rig, &path).await;
+
+    assert_eq!(served.status, StatusCode::OK);
+    assert_eq!(rig.store.commit_count(), before);
+}

@@ -112,7 +112,6 @@ impl Files {
         token: &str,
         permits: impl Fn(&InboundFile) -> bool,
     ) -> Option<(SpoolId, String, u64)> {
-        self.sweep().await;
         let entry = self
             .store
             .inbound_file(token, self.clock.now_millis())
