@@ -532,3 +532,17 @@ async fn every_key_reads_its_own_limits_and_the_admin_key_says_admin() {
     let anonymous = rig.send(Method::GET, SELF_PATH, None, Vec::new()).await;
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn a_session_write_key_cannot_point_the_proxy_at_the_worker_itself() {
+    let rig = fastwa_tests::rig::working_rig().await;
+    let key = crate::probe::key_for(&rig, &["sessions:write"], &["alpha"], &["*"], None).await;
+    for server in ["127.0.0.1:5432", "169.254.169.254:80", "[::1]:5432"] {
+        let body = serde_json::to_vec(&serde_json::json!({"config": {"proxy": {"server": server}}}))
+            .unwrap();
+        let reply = rig
+            .send(axum::http::Method::PUT, "/api/sessions/alpha", Some(&key), body)
+            .await;
+        assert_eq!(reply.status, axum::http::StatusCode::UNPROCESSABLE_ENTITY, "{server}");
+    }
+}

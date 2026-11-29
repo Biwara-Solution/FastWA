@@ -9,6 +9,7 @@ use fastwa_core::capacity::{Capacity, signal_cache_bytes};
 use fastwa_core::port::{Clock, ResourceStats};
 use fastwa_core::sessions::SystemJitter;
 use fastwa_server::clock::SystemClock;
+use fastwa_server::dial::CheckedDialer;
 use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_from_hex};
 use fastwa_server::files::{self, Files, open_spool};
 use fastwa_server::resources::{LinuxStats, refresh_or_keep};
@@ -182,7 +183,10 @@ async fn run(config: Config) -> Result<(), StartError> {
         download_timeout: config.media_download_timeout,
         downloads: DownloadSlots::default(),
     };
-    let protocol = Arc::new(WhatsappProtocol::new(store.clone()).with_inbound(inbound));
+    let protocol = Arc::new(
+        WhatsappProtocol::new(store.clone())
+            .with_dialer(Arc::new(CheckedDialer::new(config.webhook_allow.clone())))
+            .with_inbound(inbound));
     let delivery = start_delivery(&store, &clock, &config).await;
     let mut state =
         AppState::with_files(config, store, protocol, clock.clone(), spool, files.clone()).await?;

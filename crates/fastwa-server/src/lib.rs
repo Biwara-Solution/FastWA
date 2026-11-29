@@ -10,6 +10,7 @@ pub mod config;
 pub mod contacts;
 pub mod convert;
 pub mod dead_letters;
+pub mod dial;
 pub mod error;
 pub mod files;
 pub mod hardening;

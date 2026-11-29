@@ -161,9 +161,19 @@ fn prepare(state: &AppState, config: ConfigIn) -> Result<Prepared, ApiError> {
             return Err(invalid("proxy.server is required"));
         }
         let text = serde_json::to_string(&proxy).map_err(|_| ApiError::Internal)?;
-        ProxyEndpoint::parse(&text).map_err(|_| {
+        let endpoint = ProxyEndpoint::parse(&text).map_err(|_| {
             invalid("proxy.server must be host:port, optionally behind socks5:// or http://")
         })?;
+        if let Ok(ip) = endpoint.host().trim_matches(['[', ']']).parse::<std::net::IpAddr>()
+            && !state
+                .config
+                .webhook_allow
+                .permits_address(std::net::SocketAddr::new(ip, endpoint.port()))
+        {
+            return Err(invalid(
+                "proxy.server points at a loopback, link-local or metadata address",
+            ));
+        }
         network.proxy = Some(Redacted::new(text));
     }
     Ok(Prepared {
