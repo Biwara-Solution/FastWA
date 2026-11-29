@@ -155,6 +155,15 @@ async fn run(config: Config) -> Result<(), StartError> {
     {
         store.unseal(master).await?;
     }
+    tokio::spawn({
+        let store = store.clone();
+        async move {
+            match store.verify_integrity().await {
+                Ok(()) => tracing::info!("the store passed its full integrity check"),
+                Err(error) => tracing::error!(%error, "the store failed its full integrity check"),
+            }
+        }
+    });
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(StartError::Listener)?;

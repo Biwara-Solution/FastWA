@@ -135,3 +135,9 @@ The test prints lines starting `SOAK` with the RSS at each stage, the megabytes 
 ### Heap profile
 
 Build with `--features dhat-heap` and `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`. That installs `dhat` as the global allocator of the `drills` test target only, which needs no unsafe code. When the traffic stops, the test writes `dhat-heap.json`, then groups the bytes still live by the innermost stack frame in our own code and prints the top 15 owners, also in `soak-heap-owners.csv`. dhat slows the process several times over and adds its own bookkeeping, so take RSS from a run without it and the owners from a run with it, at a lower rate and for a few minutes.
+
+## Start time on a large store
+
+The worker opens its store with `PRAGMA quick_check(1)`, which reads the database header and the first page only, and runs the full `PRAGMA integrity_check` in a background task after the listeners are up (a failure is logged at `error` as `the store failed its full integrity check`). `fastwa restore` still runs the full check before it replaces a store.
+
+Drill: take a snapshot from a worker that has run the soak for 7 days, or grow a test store to the size of one (a few GB of `recent_messages`, `sends` and a full outbox), restore it onto a scratch volume and time the start with `time docker run ... fastwa` until `/healthz` answers. The start must stay inside the design's 10 minutes; the log line above arrives later and says whether the file is sound. Record the file size and the time here when the drill is run on a real worker's snapshot.

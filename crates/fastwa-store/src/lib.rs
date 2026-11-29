@@ -126,6 +126,21 @@ impl Store {
         self.writer.write(work).await
     }
 
+    pub async fn verify_integrity(&self) -> Result<(), Error> {
+        let verdict: String = self
+            .read(|conn| {
+                Ok(conn
+                    .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+                    .map_err(db::classify)?)
+            })
+            .await?;
+        if verdict == "ok" {
+            Ok(())
+        } else {
+            Err(Error::StoreCorrupt(verdict))
+        }
+    }
+
     #[must_use]
     pub fn writer_alive(&self) -> bool {
         self.writer.alive()

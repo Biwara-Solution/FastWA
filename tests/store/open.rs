@@ -64,3 +64,10 @@ fn a_schema_from_a_newer_build_is_refused() {
         Err(Error::SchemaTooNew { found: 99, .. })
     ));
 }
+
+#[tokio::test]
+async fn the_full_integrity_check_runs_after_open_and_passes_on_a_clean_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&db_path(&dir)).unwrap();
+    store.verify_integrity().await.unwrap();
+}

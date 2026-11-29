@@ -46,7 +46,7 @@ pub fn open(path: &Path) -> Result<Connection, Error> {
     conn.pragma_update(None, "synchronous", "FULL")?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
     let verdict: String = conn
-        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
         .map_err(classify)?;
     if verdict != "ok" {
         return Err(Error::StoreCorrupt(verdict));
