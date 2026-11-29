@@ -546,3 +546,43 @@ async fn a_session_write_key_cannot_point_the_proxy_at_the_worker_itself() {
         assert_eq!(reply.status, axum::http::StatusCode::UNPROCESSABLE_ENTITY, "{server}");
     }
 }
+
+#[tokio::test]
+async fn every_route_has_a_scope_row_or_is_named_admin_only_and_every_row_is_live() {
+    use fastwa_server::auth::PUBLIC_PATHS;
+    use fastwa_server::scopes::{ADMIN_ONLY as ADMIN_ROUTES, rules};
+    let rig = open_rig().await;
+    let live = fastwa_tests::rig::route_pairs(&rig.router);
+    let mut gaps = Vec::new();
+    for (method, path) in &live {
+        if PUBLIC_PATHS.contains(&path.as_str()) {
+            continue;
+        }
+        let ruled = rules().any(|(m, p)| m == method && p == path);
+        let admin = ADMIN_ROUTES.iter().any(|(m, p)| m == method && p == path);
+        if ruled == admin {
+            gaps.push(format!("{method} {path}: ruled {ruled}, admin only {admin}"));
+        }
+    }
+    for (method, path) in rules().chain(ADMIN_ROUTES.iter().copied()) {
+        if !live.contains(&(method.to_owned(), path.to_owned())) {
+            gaps.push(format!("{method} {path} names no live route"));
+        }
+    }
+    assert!(gaps.is_empty(), "{gaps:#?}");
+}
+
+#[tokio::test]
+async fn an_admin_only_route_refuses_every_scoped_key() {
+    use fastwa_server::scopes::ADMIN_ONLY as ADMIN_ROUTES;
+    let rig = open_rig().await;
+    rig.post("/api/sessions", &json!({"name": "alpha"})).await;
+    for scope in SCOPES {
+        let key = key_for(&rig, &[scope], &["alpha"], &["*"], None).await;
+        for (method, path) in ADMIN_ROUTES {
+            let method = Method::from_bytes(method.as_bytes()).unwrap();
+            let reply = probe(&rig, &method, path, "alpha", &key).await;
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path} {scope}");
+        }
+    }
+}

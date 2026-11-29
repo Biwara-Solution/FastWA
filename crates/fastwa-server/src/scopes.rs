@@ -149,6 +149,29 @@ const RULES: &[(&str, &str, Rule)] = &[
     ),
 ];
 
+pub const ADMIN_ONLY: &[(&str, &str)] = &[
+    ("POST", "/api/sessions"),
+    ("POST", "/api/v2/unseal"),
+    ("POST", "/api/v2/master-key/rotate"),
+    ("GET", "/api/v2/keys"),
+    ("POST", "/api/v2/keys"),
+    ("DELETE", "/api/v2/keys/{id}"),
+    ("POST", "/api/v2/keys/{id}/rotate"),
+    ("POST", "/api/v2/sessions/{name}/webhook-key/rotate"),
+    ("GET", "/api/v2/audit"),
+    ("GET", "/api/v2/webhooks/dead"),
+    ("POST", "/api/v2/webhooks/dead/replay"),
+    ("POST", "/api/v2/sessions/{name}/export"),
+    ("POST", "/api/v2/sessions/{name}/export/confirm"),
+    ("POST", "/api/v2/sessions/{name}/export/rollback"),
+    ("POST", "/api/v2/sessions/import"),
+];
+
+#[must_use]
+pub fn rules() -> impl Iterator<Item = (&'static str, &'static str)> {
+    RULES.iter().map(|(method, path, _)| (*method, *path))
+}
+
 #[must_use]
 pub fn rule_for(method: &Method, matched_path: &str) -> Option<Rule> {
     RULES

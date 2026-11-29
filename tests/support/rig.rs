@@ -228,6 +228,37 @@ impl Rig {
     }
 }
 
+pub fn route_pairs(router: &Router) -> std::collections::BTreeSet<(String, String)> {
+    const FIELDS: [(&str, &str); 5] = [
+        ("get", "GET"),
+        ("post", "POST"),
+        ("put", "PUT"),
+        ("delete", "DELETE"),
+        ("patch", "PATCH"),
+    ];
+    let shown = format!("{router:?}");
+    let (method_table, path_table) = shown.split_once("node: Node").unwrap();
+    let mut paths: HashMap<&str, &str> = HashMap::new();
+    for chunk in path_table.split("RouteId(").skip(1) {
+        if let Some((id, rest)) = chunk.split_once("): \"") {
+            paths
+                .entry(id)
+                .or_insert_with(|| rest.split('"').next().unwrap());
+        }
+    }
+    let mut found = std::collections::BTreeSet::new();
+    for chunk in method_table.split("RouteId(").skip(1) {
+        let id = chunk.split(')').next().unwrap();
+        let path = paths[id];
+        for (field, method) in FIELDS {
+            if chunk.contains(&format!(" {field}: Route")) {
+                found.insert((method.to_owned(), path.to_owned()));
+            }
+        }
+    }
+    found
+}
+
 pub fn route_paths(router: &Router) -> Vec<String> {
     let shown = format!("{router:?}");
     let mut paths: Vec<String> = shown
