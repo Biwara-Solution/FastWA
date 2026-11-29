@@ -166,8 +166,8 @@ async fn working_sessions_are_counted_by_status() {
 }
 
 #[tokio::test]
-async fn the_alert_file_has_eight_rules_that_read_only_series_the_worker_emits() {
-    assert_eq!(ALERTS.matches("- alert: ").count(), 8);
+async fn the_alert_file_has_thirteen_rules_that_read_only_series_the_worker_emits() {
+    assert_eq!(ALERTS.matches("- alert: ").count(), 13);
     let rig = rig(false).await;
     let body = scrape(&rig).await;
     let series: Vec<&str> = body
@@ -199,5 +199,80 @@ async fn the_signal_cache_is_visible_on_the_metrics_page() {
             page.lines().any(|line| line.starts_with(&format!("{name} "))),
             "{name}"
         );
+    }
+}
+
+const OPERATIONS: &str = include_str!("../../docs/operations.md");
+
+fn rules() -> Vec<&'static str> {
+    ALERTS.split("      - alert: ").skip(1).collect()
+}
+
+fn slug(heading: &str) -> String {
+    heading
+        .trim_start_matches('#')
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '-')
+        .map(|c| if c == ' ' { '-' } else { c })
+        .collect()
+}
+
+#[test]
+fn every_alert_names_a_runbook_heading_that_exists() {
+    let headings: Vec<String> = OPERATIONS
+        .lines()
+        .filter(|line| line.starts_with('#'))
+        .map(slug)
+        .collect();
+    for rule in rules() {
+        let name = rule.lines().next().unwrap();
+        let runbook = rule
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("runbook: \"docs/operations.md#"))
+            .unwrap_or_else(|| panic!("{name} has no runbook"));
+        let anchor = runbook.trim_end_matches('"');
+        assert!(headings.iter().any(|heading| heading == anchor), "{name}: {anchor}");
+    }
+}
+
+#[test]
+fn every_alert_expression_is_balanced_and_has_a_severity() {
+    for rule in rules() {
+        let name = rule.lines().next().unwrap();
+        let expression: String = rule
+            .lines()
+            .skip_while(|line| !line.trim_start().starts_with("expr:"))
+            .skip(1)
+            .take_while(|line| line.starts_with("          "))
+            .collect::<Vec<_>>()
+            .join(" ")
+            + rule
+                .lines()
+                .find(|line| line.trim_start().starts_with("expr:"))
+                .map_or("", |line| line.trim_start().trim_start_matches("expr:"));
+        for (open, close) in [('(', ')'), ('[', ']'), ('{', '}')] {
+            assert_eq!(
+                expression.matches(open).count(),
+                expression.matches(close).count(),
+                "{name} has unbalanced {open}{close}"
+            );
+        }
+        assert!(rule.contains("severity: "), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn failed_sessions_sends_and_scrape_errors_are_labelled_on_the_page() {
+    let rig = rig(false).await;
+    let page = scrape(&rig).await;
+    for line in [
+        "fastwa_sessions_failed{reason=\"client_outdated\"} 0",
+        "fastwa_session_failures_total{reason=\"client_outdated\"} 0",
+        "fastwa_sends_total{kind=\"text\",outcome=\"refused\"} 0",
+        "fastwa_scrape_errors_total{series=\"dead_letters\"} 0",
+    ] {
+        assert!(has_sample(&page, line), "{line}");
     }
 }

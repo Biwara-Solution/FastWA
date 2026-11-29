@@ -11,6 +11,7 @@ groups:
           severity: page
         annotations:
           summary: "More than 5% of the sessions on {{ $labels.instance }} are not WORKING."
+          runbook: "docs/operations.md#bulk-logouts"
 
       - alert: FastwaOutboxStalled
         expr: fastwa_outbox_oldest_pending_seconds > 300
@@ -19,6 +20,7 @@ groups:
           severity: page
         annotations:
           summary: "The oldest event on {{ $labels.instance }} has waited more than 5 minutes for delivery."
+          runbook: "docs/operations.md#outbox-growing"
 
       - alert: FastwaDeadLetters
         expr: fastwa_webhook_dead_letters > 0
@@ -26,6 +28,7 @@ groups:
           severity: warn
         annotations:
           summary: "{{ $labels.instance }} holds dead-lettered webhook events. List them with GET /api/v2/webhooks/dead."
+          runbook: "docs/operations.md#outbox-growing"
 
       - alert: FastwaMemoryHigh
         expr: fastwa_rss_bytes / fastwa_memory_limit_bytes > 0.8
@@ -34,6 +37,7 @@ groups:
           severity: page
         annotations:
           summary: "{{ $labels.instance }} uses more than 80% of its memory limit."
+          runbook: "docs/operations.md#memory-high"
 
       - alert: FastwaDiskHigh
         expr: fastwa_disk_used_bytes / fastwa_disk_total_bytes > 0.85
@@ -42,6 +46,7 @@ groups:
           severity: page
         annotations:
           summary: "The data volume of {{ $labels.instance }} is more than 85% full."
+          runbook: "docs/operations.md#disk-full"
 
       - alert: FastwaSealed
         expr: fastwa_sealed == 1
@@ -50,6 +55,7 @@ groups:
           severity: page
         annotations:
           summary: "{{ $labels.instance }} has waited more than 2 minutes for its master key."
+          runbook: "docs/operations.md#worker-will-not-unseal"
 
       - alert: FastwaBackupStale
         expr: >
@@ -59,6 +65,7 @@ groups:
           severity: page
         annotations:
           summary: "No backup of {{ $labels.instance }} was taken in the last 2 hours."
+          runbook: "docs/operations.md#backups"
 
       - alert: FastwaClockDrift
         expr: abs(fastwa_time_seconds - timestamp(fastwa_time_seconds)) > 2
@@ -67,3 +74,50 @@ groups:
           severity: warn
         annotations:
           summary: "The clock of {{ $labels.instance }} differs from the Prometheus server by more than 2 seconds."
+          runbook: "docs/operations.md#clock-drift"
+
+      - alert: FastwaDown
+        expr: up{job="fastwa"} == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "{{ $labels.instance }} does not answer its metrics scrape."
+          runbook: "docs/operations.md#worker-down"
+
+      - alert: FastwaSeriesMissing
+        expr: absent(fastwa_webhook_dead_letters) or absent(fastwa_last_backup_timestamp_seconds)
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "A series the other alerts read has gone missing from the FastWA metrics page."
+          runbook: "docs/operations.md#worker-down"
+
+      - alert: FastwaScrapeErrors
+        expr: increase(fastwa_scrape_errors_total[15m]) > 0
+        labels:
+          severity: warn
+        annotations:
+          summary: "{{ $labels.instance }} could not read {{ $labels.series }} for its metrics page and served the last good value."
+          runbook: "docs/operations.md#worker-down"
+
+      - alert: FastwaClientOutdated
+        expr: sum by (instance) (fastwa_sessions_failed{reason="client_outdated"}) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: "Sessions on {{ $labels.instance }} are refused for an outdated client version."
+          runbook: "docs/operations.md#client-version-retired"
+
+      - alert: FastwaSendsFailing
+        expr: >
+          (sum by (instance) (rate(fastwa_sends_total{outcome!="sent"}[10m]))
+            / sum by (instance) (rate(fastwa_sends_total[10m])) > 0.05)
+          and (sum by (instance) (rate(fastwa_sends_total[10m])) > 0.1)
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "More than 5% of the sends on {{ $labels.instance }} did not reach WhatsApp."
+          runbook: "docs/operations.md#sends-failing"

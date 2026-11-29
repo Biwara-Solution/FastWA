@@ -429,3 +429,18 @@ async fn an_accepted_send_is_answered_as_sent_even_when_the_ledger_never_recover
     assert!(sent.is_ok(), "{sent:?}");
     assert_eq!(fixture.sends().len(), 1);
 }
+
+#[tokio::test]
+async fn a_refused_send_moves_the_refused_counter() {
+    let fixture = Fixture::new().await;
+    fixture.protocol.refuse_every_call_with(463);
+    let messages = fixture.messages(false);
+
+    let _ = messages
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-7:1"))
+        .await;
+
+    let stats = messages.stats();
+    assert_eq!(stats.count(0, 1), 1);
+    assert_eq!(stats.count(0, 0), 0);
+}

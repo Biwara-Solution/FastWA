@@ -1,7 +1,8 @@
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::domain::{ChatId, DomainError, MessageId, SessionName};
 use crate::port::{
@@ -89,12 +90,76 @@ enum Payload<'a> {
     Media(&'a OutboundMedia),
 }
 
+impl Payload<'_> {
+    fn kind(&self) -> usize {
+        match self {
+            Payload::Text(_) => 0,
+            Payload::Media(_) => 1,
+        }
+    }
+}
+
+pub const SEND_KINDS: [&str; 2] = ["text", "media"];
+pub const SEND_OUTCOMES: [&str; 4] = ["sent", "refused", "not_connected", "unknown"];
+pub const SEND_BUCKETS: [f64; 8] = [0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0];
+
+#[derive(Default)]
+pub struct SendStats {
+    outcomes: [[AtomicU64; 4]; 2],
+    buckets: [AtomicU64; 9],
+    micros: AtomicU64,
+}
+
+impl SendStats {
+    fn record(&self, kind: usize, state: &SendState, took: Duration) {
+        let outcome = match state {
+            SendState::Sent | SendState::Pending => 0,
+            SendState::Failed { code: NOT_SENT_CODE } => 2,
+            SendState::Failed { .. } => 1,
+            SendState::Unknown => 3,
+        };
+        self.outcomes[kind][outcome].fetch_add(1, Ordering::Relaxed);
+        let seconds = took.as_secs_f64();
+        let bucket = SEND_BUCKETS
+            .iter()
+            .position(|bound| seconds <= *bound)
+            .unwrap_or(SEND_BUCKETS.len());
+        self.buckets[bucket].fetch_add(1, Ordering::Relaxed);
+        self.micros.fetch_add(
+            u64::try_from(took.as_micros()).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
+    }
+
+    #[must_use]
+    pub fn count(&self, kind: usize, outcome: usize) -> u64 {
+        self.outcomes[kind][outcome].load(Ordering::Relaxed)
+    }
+
+    #[must_use]
+    pub fn cumulative_buckets(&self) -> [u64; 9] {
+        let mut total = 0;
+        let mut out = [0; 9];
+        for (slot, bucket) in out.iter_mut().zip(&self.buckets) {
+            total += bucket.load(Ordering::Relaxed);
+            *slot = total;
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn duration_sum_seconds(&self) -> f64 {
+        Duration::from_micros(self.micros.load(Ordering::Relaxed)).as_secs_f64()
+    }
+}
+
 pub struct Messages {
     protocol: Arc<dyn Protocol>,
     ledger: Arc<dyn Idempotency>,
     recent: Arc<dyn MessageStore>,
     clock: Arc<dyn Clock>,
     resend_pending: bool,
+    stats: Arc<SendStats>,
 }
 
 impl Messages {
@@ -112,7 +177,13 @@ impl Messages {
             recent,
             clock,
             resend_pending,
+            stats: Arc::default(),
         }
+    }
+
+    #[must_use]
+    pub fn stats(&self) -> &Arc<SendStats> {
+        &self.stats
     }
 
     pub async fn send_text(
@@ -160,6 +231,7 @@ impl Messages {
         key_id: &str,
         key: Option<&str>,
     ) -> Result<Sent, MessageError> {
+        let started = Instant::now();
         let now = self.clock.now_millis();
         let bare = MessageId::try_from(new_bare_id())?;
         let id = MessageId::try_from(format!("true_{chat}_{bare}"))?;
@@ -168,7 +240,10 @@ impl Messages {
             session: session.clone(),
             key: key.to_owned(),
         }) else {
-            self.dispatch(session, chat, &bare, payload).await?;
+            let outcome = self.dispatch(session, chat, &bare, payload).await;
+            self.stats
+                .record(payload.kind(), &outcome_state(&outcome), started.elapsed());
+            outcome?;
             self.remember_sent(session, chat, bare, now).await;
             return Ok(Sent { id, at_millis: now });
         };
@@ -184,7 +259,9 @@ impl Messages {
             return replay(record);
         }
         let outcome = self.dispatch(session, chat, &bare, payload).await;
-        let settled = self.settle(&key, outcome_state(&outcome)).await;
+        let state = outcome_state(&outcome);
+        self.stats.record(payload.kind(), &state, started.elapsed());
+        let settled = self.settle(&key, state).await;
         if outcome.is_ok() {
             if let Err(error) = settled {
                 tracing::warn!(%error, "an accepted send could not be settled in the ledger");

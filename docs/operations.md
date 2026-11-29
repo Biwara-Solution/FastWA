@@ -64,7 +64,9 @@ Then start the worker with the master key that sealed the snapshot. A different 
 | `fastwa_last_backup_timestamp_seconds` | When `GET /api/v2/backup` last answered, 0 when never. |
 | `fastwa_start_time_seconds`, `fastwa_time_seconds` | Process start and the worker's wall clock. |
 
-`deploy/alerts.yml` is a Prometheus rule file with the eight alerts of the design:
+`deploy/alerts.yml` is a Prometheus rule file with the thirteen alerts below. Each carries a `runbook` annotation that names the heading of this page that explains it; a test holds the two together.
+
+Objectives: 99% of sends settle `sent` over any hour, and the oldest pending event is never older than 5 minutes. `FastwaSendsFailing` and `FastwaOutboxStalled` are the alerts for them.
 
 | Alert | Fires when |
 | --- | --- |
@@ -76,6 +78,11 @@ Then start the worker with the master key that sealed the snapshot. A different 
 | `FastwaSealed` | The worker has waited more than 2 minutes for its master key. |
 | `FastwaBackupStale` | The last backup is more than 2 hours old and the process has run for more than 2 hours. |
 | `FastwaClockDrift` | The worker's clock and the Prometheus server's differ by more than 2 seconds, for 2 minutes. |
+| `FastwaDown` | Prometheus cannot scrape the worker, for 2 minutes. |
+| `FastwaSeriesMissing` | `fastwa_webhook_dead_letters` or `fastwa_last_backup_timestamp_seconds` is absent, for 10 minutes. A page that drops a series would otherwise silence the alerts that read it. |
+| `FastwaScrapeErrors` | The metrics page could not read a series and served the last good value. `fastwa_scrape_errors_total{series}` names it. |
+| `FastwaClientOutdated` | Any session is `FAILED` with reason `client_outdated`. |
+| `FastwaSendsFailing` | More than 5% of the sends over 10 minutes did not end `sent`, for 10 minutes, with traffic above one send in ten seconds. |
 
 Load the file through `rule_files` in the Prometheus config and route the `severity` label in Alertmanager. The clock alert needs NTP on the Prometheus host too.
 
@@ -124,6 +131,26 @@ Signs: `FastwaOutboxStalled` fires when the oldest pending event is older than 5
 4. An event still undelivered after 24 hours moves to dead letters. List them with `GET /api/v2/webhooks/dead` and replay them with `POST /api/v2/webhooks/dead/replay`; see [api/webhooks.md](api/webhooks.md#dead-letters). Replay only after the receiver is healthy, or the events fail again.
 5. A healthy receiver that rejects every event with `4xx` usually checks the signature or the event age. Compare the worker's clock with the receiver's (`FastwaClockDrift`) and the receiver's HMAC key with the session's `hmac.key`. Replay once fixed.
 6. If the volume fills first, follow [Disk full](#disk-full).
+
+## Memory high
+
+Process memory above 80% of the container limit. The worker stops taking sessions at the same mark. Read `fastwa_signal_cache_bytes` against its budget and `fastwa_sessions` for the session count. [Container size](configuration.md#container-size) says how many sessions a limit holds; if the count is above it, move sessions to another worker or raise the limit. A restart frees the key cache but brings every session back at once, so do it in a quiet hour.
+
+## Clock drift
+
+The worker's `fastwa_time_seconds` differs from the Prometheus server's clock. Webhook signatures carry a timestamp the receiver checks, so a drifting worker clock gets its events refused. Fix NTP on the node first, then on the Prometheus host.
+
+## Worker down
+
+`FastwaDown`, `FastwaSeriesMissing` or `FastwaScrapeErrors`. Open `/healthz` on the worker: `503` names the writer thread or the background task that ended, and the container restarts on its own. If `/healthz` answers `200` and the metrics port does not, check the `FASTWA_METRICS_BIND` network path. `fastwa_scrape_errors_total{series}` rising means the store answered a read with an error; look for a full disk or a failing volume.
+
+## Client version retired
+
+`FastwaClientOutdated` fires when WhatsApp refuses the library's client version. Leave the sessions alone: restarting them in bulk only repeats the refusal. Ship an image whose whatsapp-rust version is current, then roll it one worker at a time. The version is compiled in; there is no setting that changes it without a rebuild.
+
+## Sends failing
+
+`FastwaSendsFailing`. Read `fastwa_sends_total{kind,outcome}`: `refused` is WhatsApp answering with a code (a blocked recipient or an account restriction), `not_connected` is a session that is not `WORKING`, `unknown` is a send whose answer never came. `not_connected` for many sessions points at [Bulk logouts](#bulk-logouts); `unknown` points at the network path of the worker or its proxies. Look up one send with `GET /api/v2/sends/{key}`.
 
 ## Disk full
 

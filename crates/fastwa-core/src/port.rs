@@ -97,6 +97,46 @@ impl fmt::Debug for MediaRef {
     }
 }
 
+impl FailureReason {
+    pub const ALL: [FailureReason; 11] = [
+        FailureReason::ProxyUnreachable,
+        FailureReason::StartFailed,
+        FailureReason::ConnectionLost,
+        FailureReason::ConnectRefused,
+        FailureReason::ClientOutdated,
+        FailureReason::StreamReplaced,
+        FailureReason::PairFailed,
+        FailureReason::QrExpired,
+        FailureReason::LoggedOut,
+        FailureReason::Banned,
+        FailureReason::AccountLocked,
+    ];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            FailureReason::ProxyUnreachable => "proxy_unreachable",
+            FailureReason::StartFailed => "start_failed",
+            FailureReason::ConnectionLost => "connection_lost",
+            FailureReason::ConnectRefused => "connect_refused",
+            FailureReason::ClientOutdated => "client_outdated",
+            FailureReason::StreamReplaced => "stream_replaced",
+            FailureReason::PairFailed => "pair_failed",
+            FailureReason::QrExpired => "qr_expired",
+            FailureReason::LoggedOut => "logged_out",
+            FailureReason::Banned => "banned",
+            FailureReason::AccountLocked => "account_locked",
+        }
+    }
+
+    pub(crate) fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|candidate| *candidate == self)
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureReason {

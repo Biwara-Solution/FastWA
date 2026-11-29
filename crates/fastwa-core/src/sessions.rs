@@ -125,6 +125,7 @@ pub struct Sessions {
     turns: Mutex<HashMap<SessionName, Arc<AsyncMutex<()>>>>,
     changed: Notify,
     queue_failures: AtomicU64,
+    failures: [AtomicU64; 11],
 }
 
 impl Sessions {
@@ -151,7 +152,31 @@ impl Sessions {
             turns: Mutex::new(HashMap::new()),
             changed: Notify::new(),
             queue_failures: AtomicU64::new(0),
+            failures: Default::default(),
         }
+    }
+
+    #[must_use]
+    pub fn failure_counts(&self) -> [u64; 11] {
+        std::array::from_fn(|index| self.failures[index].load(Ordering::Relaxed))
+    }
+
+    #[must_use]
+    pub fn failed_by_reason(&self) -> [u64; 11] {
+        let mut counts = [0; 11];
+        for state in self
+            .states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+        {
+            if state.status == S::Failed
+                && let Some(reason) = state.reason
+            {
+                counts[reason.index()] += 1;
+            }
+        }
+        counts
     }
 
     #[must_use]
@@ -395,6 +420,12 @@ impl Sessions {
         }
         if matches!(status, S::Stopped | S::Failed) {
             self.presence.forget(name);
+        }
+        if status == S::Failed
+            && let Some(reason) = reason
+        {
+            self.failures[reason.index()].fetch_add(1, Ordering::Relaxed);
+            tracing::warn!(session = %name, reason = reason.name(), "session failed");
         }
         Ok(())
     }
