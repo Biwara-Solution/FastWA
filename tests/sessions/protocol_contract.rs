@@ -5,8 +5,10 @@ use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::port::{Protocol, ProtocolError, ProtocolEvent};
 use fastwa_store::{MasterKey, Store};
 use fastwa_tests::fakes::FakeProtocol;
-use fastwa_whatsapp::WhatsappProtocol;
+use fastwa_whatsapp::{SessionBackend, WhatsappProtocol};
 use tokio::time::timeout;
+use whatsapp_rust::store::DeviceStore;
+use whatsapp_rust::wacore::store::Device;
 
 const MOCK_URL_VARIABLE: &str = "FASTWA_MOCK_WS_URL";
 const WAIT: Duration = Duration::from_secs(30);
@@ -76,4 +78,27 @@ async fn adapter_stops_a_session_that_never_started() {
     let (_dir, protocol) = adapter().await;
     protocol.stop(&session()).await.unwrap();
     protocol.logout(&session()).await.unwrap();
+}
+
+#[tokio::test]
+async fn adapter_refuses_to_log_out_a_paired_session_it_cannot_reach() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
+    store.unseal(MasterKey::from_bytes([7; 32])).await.unwrap();
+    let mut device = Device::new();
+    device.pn = Some("628000000001@s.whatsapp.net".parse().unwrap());
+    SessionBackend::new(store.clone(), session())
+        .save(&device)
+        .await
+        .unwrap();
+    let protocol = WhatsappProtocol::new(store.clone())
+        .with_websocket_url("ws://127.0.0.1:1".to_owned())
+        .with_unlink_wait(Duration::from_millis(300));
+    let _events = protocol.start(&session()).await.unwrap();
+
+    let outcome = timeout(WAIT, protocol.logout(&session())).await.unwrap();
+
+    assert!(matches!(outcome, Err(ProtocolError::Failed(_))));
+    let kept = SessionBackend::new(store, session()).load().await.unwrap();
+    assert!(kept.and_then(|device| device.pn).is_some());
 }

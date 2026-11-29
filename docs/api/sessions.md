@@ -170,7 +170,7 @@ Response `201`: the session object, `STARTING`.
 
 ## POST /api/sessions/{name}/logout
 
-Unlinks the device and deletes the session's stored keys. A linked session that is connected first asks WhatsApp to remove the device and keeps its keys until WhatsApp confirms. A session that is stopped or not connected cannot ask, so it only deletes its keys and the phone keeps listing the device until you remove it there. A session that was running starts again and waits for a new QR scan. A stopped session stays stopped.
+Unlinks the device and deletes the session's stored keys. A linked session that is running first asks WhatsApp to remove the device and keeps its keys until WhatsApp confirms. If it is reconnecting, it waits up to 10 seconds for the connection before it asks. A stopped session cannot ask, so it only deletes its keys and the phone keeps listing the device until you remove it there; start it before the logout to unlink the device too. A session that was running starts again and waits for a new QR scan. A stopped session stays stopped.
 
 Request: no body.
 
@@ -180,7 +180,7 @@ Response `201`: the session object.
 | --- | --- |
 | `404` | No session has this name. |
 | `409` | An export of this session waits for a confirm or a rollback. |
-| `502` | WhatsApp did not confirm the unlink, or the worker could not delete the keys. The keys stay and a session that was running reconnects with them; call logout again. The cause is in the worker's log at `warn`. |
+| `502` | The session could not reach WhatsApp within 10 seconds, WhatsApp did not confirm the unlink, or the worker could not delete the keys. The keys stay and a session that was running reconnects with them; call logout again. The cause is in the worker's log at `warn`. |
 
 ## GET /api/sessions/{name}/capping
 
