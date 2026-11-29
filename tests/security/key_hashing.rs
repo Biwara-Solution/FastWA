@@ -112,3 +112,14 @@ fn the_failed_peer_map_never_grows_past_its_cap() {
     }
     assert!(auth.tracked_peers() <= 4096, "{}", auth.tracked_peers());
 }
+
+#[test]
+fn one_sessions_send_budget_does_not_drain_another_sessions() {
+    let auth = AuthState::new(100, 200).with_send_limit(1, 3);
+    for _ in 0..3 {
+        assert!(auth.take_send_token("key", "alpha").is_ok());
+    }
+    assert!(auth.take_send_token("key", "alpha").is_err());
+    assert!(auth.take_send_token("key", "beta").is_ok());
+    assert!(auth.take_send_token("other", "alpha").is_ok());
+}

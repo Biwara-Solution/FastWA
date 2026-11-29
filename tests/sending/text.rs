@@ -275,3 +275,18 @@ async fn the_status_lookup_needs_an_api_key() {
         .await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn a_hundred_and_one_message_ids_in_a_read_receipt_are_refused_with_400() {
+    let rig = fastwa_tests::rig::working_rig().await;
+    let ids: Vec<String> = (0..101).map(|number| format!("3EB000000000{number:04}")).collect();
+
+    let (status, _) = rig
+        .post(
+            "/api/sendSeen",
+            &serde_json::json!({"session": "alpha", "chatId": "628000000001@c.us", "messageIds": ids}),
+        )
+        .await;
+
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+}

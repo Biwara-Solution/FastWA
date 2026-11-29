@@ -18,6 +18,7 @@ use crate::scopes::holds_session;
 use crate::state::AppState;
 
 const IDEMPOTENCY_KEY_MAX: usize = 256;
+const MAX_SEEN_IDS: usize = 100;
 const WORKING_WAIT: Duration = Duration::from_secs(10);
 const SWEEP_INTERVAL: Duration = Duration::from_hours(1);
 
@@ -122,6 +123,10 @@ async fn send_text(
         return Err(ApiError::Invalid("text is required".into()));
     }
     let session = working_session(&state, &request.session).await?;
+    state
+        .auth
+        .take_send_token(&caller.id, session.as_str())
+        .map_err(ApiError::RateLimited)?;
     let key = idempotency_key(&headers)?;
     let sent = state
         .messages
@@ -139,8 +144,21 @@ async fn send_text(
     ))
 }
 
-async fn send_seen(State(state): State<AppState>, ApiJson(request): ApiJson<SeenIn>) -> Reply {
+async fn send_seen(
+    State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
+    ApiJson(request): ApiJson<SeenIn>,
+) -> Reply {
+    if request.message_ids.len() > MAX_SEEN_IDS {
+        return Err(ApiError::BadRequest(format!(
+            "messageIds holds at most {MAX_SEEN_IDS} ids"
+        )));
+    }
     let session = working_session_within_wait(&state, &request.session).await?;
+    state
+        .auth
+        .take_send_token(&caller.id, session.as_str())
+        .map_err(ApiError::RateLimited)?;
     state
         .messages
         .mark_seen(&session, &request.chat_id, &request.message_ids)

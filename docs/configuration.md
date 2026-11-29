@@ -25,6 +25,8 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 | `FASTWA_SCRATCH_DIR` | `/scratch` | Where a conversion writes its plaintext input and output. It must be a tmpfs, for example `--tmpfs /scratch:size=128m,uid=10001,mode=0700`; on any other filesystem a conversion is refused. |
 | `FASTWA_RATE_LIMIT_PER_SECOND` | `100` | Requests per second each API key may sustain. |
 | `FASTWA_RATE_LIMIT_BURST` | `200` | Requests a key may make at once before the limit bites. |
+| `FASTWA_SEND_RATE_PER_SECOND` | `5` | Sends per second one key may make to one session (`sendText`, `sendSeen` and the media sends). One session's burst answers `429` for that session only; the key's own bucket above stays the ceiling for all of them. |
+| `FASTWA_SEND_BURST` | `20` | Sends one key may make to one session at once before the per-session limit bites. |
 | `FASTWA_CONCURRENT_STARTS` | `8` | WhatsApp handshakes allowed at the same time. |
 | `FASTWA_START_DEADLINE_SECONDS` | `60` | Seconds a starting session may go without a QR code or a connection before it is marked `FAILED` with reason `start_failed` and retried with backoff. The count starts when the handshake slot is taken. A session waiting for a scan is not subject to it. |
 | `FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS` | `120` | Seconds an inbound photo, video, voice note or document may take to download and decrypt. When it passes, the event is delivered with `media` `null`; see [api/webhooks.md](api/webhooks.md). |

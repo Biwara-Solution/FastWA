@@ -222,7 +222,7 @@ A FastWA worker is reachable only from `cmd/channels` on the private `wa-workers
 | Webhook integrity | HMAC-SHA512 over the body, per-session key from Wavely, plus `X-Webhook-Request-Id` and `X-Webhook-Timestamp` |
 | Input | body caps (1 MB JSON, 25 MB media, configurable), JSON depth limit, strict schemas that reject unknown fields on v2, chat id and session name validated by pattern, path traversal impossible because files are served by token, not by name |
 | SSRF | the engine never fetches a URL a request supplies; media arrives as a stream. The only outbound calls are WhatsApp, the webhook URL and an optional proxy |
-| Abuse | per-key rate limits; per-session send pacing as a backstop to Wavely's dispatcher; 463 and 475 from WhatsApp surface unchanged |
+| Abuse | per-key rate limits; a per-(key, session) send bucket as a backstop to Wavely's dispatcher (`FASTWA_SEND_RATE_PER_SECOND` and `FASTWA_SEND_BURST`); 463 and 475 from WhatsApp surface unchanged |
 | Container | non-root user 10001, read-only root filesystem, `/data` the only writable volume, `cap_drop: ALL`, `no-new-privileges`, PID limit 256, default seccomp, memory limit set by the provisioner |
 | Code | Rust with `#![forbid(unsafe_code)]` in every FastWA crate, `cargo deny` for licences and advisories, `cargo audit` in CI, fuzz targets for every request decoder |
 | Supply chain | pinned base image by digest, SBOM and SLSA provenance attached, image signed with cosign keyless, Trivy scan blocks a release on HIGH or CRITICAL |

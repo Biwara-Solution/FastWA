@@ -264,6 +264,10 @@ async fn send_streamed(
     authorize_media_send(&state, &caller, &meta.session, meta.chat_id.as_str()).await?;
     check_size(meta.size, max_bytes).map_err(|_| ApiError::PayloadTooLarge)?;
     let session = working_session(&state, &meta.session).await?;
+    state
+        .auth
+        .take_send_token(&caller.id, session.as_str())
+        .map_err(ApiError::RateLimited)?;
     let _share = state.media_jobs.claim(&session)?;
     let file_name = clean_file_name(meta.file_name)?;
 
@@ -438,6 +442,10 @@ async fn send_legacy(
     }
     let _admitted = state.media_jobs.admit().await?;
     let session = working_session(&state, &request.session).await?;
+    state
+        .auth
+        .take_send_token(&caller.id, session.as_str())
+        .map_err(ApiError::RateLimited)?;
     let _share = state.media_jobs.claim(&session)?;
     let file_name = clean_file_name(request.file.filename)?;
     let mut files = SpoolFiles::new(state.spool.clone());

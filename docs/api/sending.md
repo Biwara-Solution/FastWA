@@ -61,7 +61,7 @@ Response `201`:
 
 Marks messages as read.
 
-Request: `messageIds` is optional.
+Request: `messageIds` is optional and holds at most 100 ids.
 
 ```json
 {"session": "alpha", "chatId": "628000000000@c.us", "messageIds": ["false_628000000000@c.us_3EB0A1B2C3D4E5F60718"]}
@@ -71,8 +71,10 @@ Response `201`: `{}`. Without `messageIds` the messages the session received in 
 
 | Status | When |
 | --- | --- |
+| `400` | `messageIds` holds more than 100 ids. |
 | `404` | The session does not exist or is `STOPPED`. |
 | `422` | `session` or `chatId` is missing or not valid, a message id is not valid, or the session is not `WORKING` after the wait. |
+| `429` | The key sent more than its share to this session. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
 ## POST /api/startTyping and POST /api/stopTyping

@@ -118,7 +118,8 @@ impl AppState {
         files: Arc<Files>,
     ) -> Result<Self, fastwa_store::Error> {
         store.bootstrap_admin_key(&config.admin_key).await?;
-        let auth = Arc::new(AuthState::new(config.rate_per_second, config.rate_burst));
+        let auth = Arc::new(AuthState::new(config.rate_per_second, config.rate_burst)
+                .with_send_limit(config.send_rate_per_second, config.send_burst));
         let session_store: Arc<dyn SessionStore> = store.clone();
         let ledger: Arc<dyn Idempotency> = store.clone();
         let recent: Arc<dyn MessageStore> = store.clone();

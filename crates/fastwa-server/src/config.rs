@@ -158,6 +158,8 @@ pub struct Config {
     pub scratch_dir: PathBuf,
     pub rate_per_second: u32,
     pub rate_burst: u32,
+    pub send_rate_per_second: u32,
+    pub send_burst: u32,
     pub concurrent_starts: usize,
     pub start_deadline: Duration,
     pub media_download_timeout: Duration,
@@ -355,6 +357,8 @@ impl Config {
                 "FASTWA_RATE_LIMIT_BURST",
                 &DEFAULT_RATE_BURST.to_string(),
             )?,
+            send_rate_per_second: positive(&lookup, "FASTWA_SEND_RATE_PER_SECOND", "5")?,
+            send_burst: positive(&lookup, "FASTWA_SEND_BURST", "20")?,
             concurrent_starts: positive(
                 &lookup,
                 "FASTWA_CONCURRENT_STARTS",
