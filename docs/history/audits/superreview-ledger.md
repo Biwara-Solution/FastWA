@@ -44,14 +44,14 @@ Sweep 1 · 2026-11-29 16:20 · `98e1543` on `development` · tree `docs/history/
 | `G1:deny.toml:bans` | open | 2026-11-29 `98e1543` | medium | `deny.toml:30-35` | G-04 · The crate import rules have no guard |
 | `G1:claude.md:no-comments` | open | 2026-11-29 `98e1543` | medium | `CLAUDE.md "No comments in source"; `crates/`, `tests/`, `fuz` | G-05 · The no-comments rule has no guard |
 | `T7:crates/fastwa-store/src/lib.rs:rotate_master_key` | fixed cb977a1 | 2026-11-29 `98e1543` | medium | `crates/fastwa-store/src/lib.rs:148-152` | K-02 · Master-key rotation is promised by the design and built, but nothing can call it |
-| `K3:docs/plan.md:status-line` | open | 2026-11-29 `98e1543` | medium | `docs/plan.md:6` | K-03 · plan.md says nothing is built, and CLAUDE.md sends agents to it as a live worklist |
+| `K3:docs/plan.md:status-line` | fixed 1dcd2b7 | 2026-11-29 `98e1543` | medium | `docs/plan.md:6` | K-03 · plan.md says nothing is built, and CLAUDE.md sends agents to it as a live worklist |
 | `O10:docs/operations.md:upgrades` | fixed 47891cc | 2026-11-29 `98e1543` | medium | `crates/fastwa-store/src/db.rs:41-55` | K-04 · No upgrade or rollback runbook, and the old image refuses a migrated store |
 | `K2:docs/operations.md:bulk-logouts-step-4` | fixed c331548 | 2026-11-29 `98e1543` | medium | `docs/operations.md:100` | K-05 · The bulk-logout runbook says logout leaves SCAN_QR_CODE; the code leaves STOPPED and the QR call... |
-| `K5:docs/design.md:r4-resend` | open | 2026-11-29 `98e1543` | medium | `docs/design.md:143` | K-06 · design.md says a pending send is resent once after a crash; its own S8 row, the config default and... |
-| `K4:docs/design.md:memory-model-and-r15` | open | 2026-11-29 `98e1543` | medium | `docs/design.md:225` | K-07 · The design names mechanisms the code does not have: send pacing, writer fairness, bounded queues... |
-| `K2:docs/design.md:build-ci` | open | 2026-11-29 `98e1543` | medium | `docs/design.md:345` | K-08 · design.md's build and CI section describes gates and files that do not exist |
-| `K3:docs/open-work.md:closed-entries` | open | 2026-11-29 `98e1543` | medium | `docs/open-work.md:169-171` | K-09 · open-work.md lists closed work as open |
-| `K8:readme.md:docker-run-tag` | open | 2026-11-29 `98e1543` | medium | `README.md:20` | K-10 · README and mcp.md tell operators to run image 0.1.0, the build whose logout cannot unlink a device |
+| `K5:docs/design.md:r4-resend` | fixed 1dcd2b7 | 2026-11-29 `98e1543` | medium | `docs/design.md:143` | K-06 · design.md says a pending send is resent once after a crash; its own S8 row, the config default and... |
+| `K4:docs/design.md:memory-model-and-r15` | fixed 1dcd2b7 | 2026-11-29 `98e1543` | medium | `docs/design.md:225` | K-07 · The design names mechanisms the code does not have: send pacing, writer fairness, bounded queues... |
+| `K2:docs/design.md:build-ci` | fixed 1dcd2b7 | 2026-11-29 `98e1543` | medium | `docs/design.md:345` | K-08 · design.md's build and CI section describes gates and files that do not exist |
+| `K3:docs/open-work.md:closed-entries` | fixed 1dcd2b7 | 2026-11-29 `98e1543` | medium | `docs/open-work.md:169-171` | K-09 · open-work.md lists closed work as open |
+| `K8:readme.md:docker-run-tag` | fixed 1dcd2b7 | 2026-11-29 `98e1543` | medium | `README.md:20` | K-10 · README and mcp.md tell operators to run image 0.1.0, the build whose logout cannot unlink a device |
 | `O2:crates/fastwa-server/src/sessions.rs:launch` | fixed 606348c | 2026-11-29 `98e1543` | medium | `crates/fastwa-server/src/sessions.rs:223-227` | K-11 · Session log lines carry no session name, and a session that fails, is banned or logs out writes no line |
 | `O11:deploy/alerts.yml:client-outdated` | fixed e699c92 | 2026-11-29 `98e1543` | medium | `docs/design.md:407` | K-12 · Failed sessions are not counted by reason, and the version-refusal alert the design promises does... |
 | `B3:.github/workflows/checks.yml:no-locked` | fixed 162a870 | 2026-11-29 `98e1543` | medium | `.github/workflows/checks.yml:18-19` | B-01 · CI resolves without `--locked`, the image build with it |
