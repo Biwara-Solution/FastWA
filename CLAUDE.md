@@ -46,8 +46,8 @@ Wavely's adapter fixtures and must stay byte-compatible. `tests/drills` is ignor
 
 ```
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic
-cargo test --workspace
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -W clippy::pedantic
+cargo test --workspace --locked
 cargo deny check
 ```
 

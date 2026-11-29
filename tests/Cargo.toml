@@ -26,7 +26,6 @@ zeroize.workspace = true
 tracing.workspace = true
 ureq.workspace = true
 sha2.workspace = true
-http-body-util.workspace = true
 futures-util.workspace = true
 image.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
@@ -81,6 +80,10 @@ path = "contacts/main.rs"
 [[test]]
 name = "presence"
 path = "presence/main.rs"
+
+[[test]]
+name = "ci"
+path = "ci/main.rs"
 
 [[test]]
 name = "capacity"
