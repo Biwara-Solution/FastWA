@@ -72,6 +72,36 @@ impl Watched {
 }
 
 #[derive(Clone)]
+pub struct Wiring {
+    pub spool: Arc<FileSpool>,
+    pub files: Arc<Files>,
+    pub capacity: Arc<Capacity>,
+    pub webhook_stats: Arc<crate::webhook_stats::WebhookStats>,
+}
+
+impl Wiring {
+    #[must_use]
+    pub fn standard(config: &Config, store: &Arc<Store>, clock: &Arc<dyn Clock>) -> Self {
+        let spool = Arc::new(open_spool(store, config, &**clock));
+        let files = Arc::new(Files::new(
+            spool.clone(),
+            store.clone(),
+            clock.clone(),
+            config.files_lifetime,
+            config.base_url.clone(),
+        ));
+        Self {
+            spool,
+            files,
+            capacity: Arc::new(Capacity::new(Arc::new(LinuxStats::new(
+                config.data_dir.clone(),
+            )))),
+            webhook_stats: Arc::default(),
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
     pub store: Arc<Store>,
@@ -107,25 +137,23 @@ impl AppState {
         protocol: Arc<dyn Protocol>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, fastwa_store::Error> {
-        let spool = Arc::new(open_spool(&store, &config, &*clock));
-        let files = Arc::new(Files::new(
-            spool.clone(),
-            store.clone(),
-            clock.clone(),
-            config.files_lifetime,
-            config.base_url.clone(),
-        ));
-        Self::with_files(config, store, protocol, clock, spool, files).await
+        let wiring = Wiring::standard(&config, &store, &clock);
+        Self::assemble(config, store, protocol, clock, wiring).await
     }
 
-    pub async fn with_files(
+    pub async fn assemble(
         config: Config,
         store: Arc<Store>,
         protocol: Arc<dyn Protocol>,
         clock: Arc<dyn Clock>,
-        spool: Arc<FileSpool>,
-        files: Arc<Files>,
+        wiring: Wiring,
     ) -> Result<Self, fastwa_store::Error> {
+        let Wiring {
+            spool,
+            files,
+            capacity,
+            webhook_stats,
+        } = wiring;
         store.bootstrap_admin_key(&config.admin_key).await?;
         let auth = Arc::new(AuthState::new(config.rate_per_second, config.rate_burst)
                 .with_send_limit(config.send_rate_per_second, config.send_burst));
@@ -151,9 +179,6 @@ impl AppState {
             .with_outbox(store.clone())
             .with_intake(files.clone()),
         );
-        let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(
-            config.data_dir.clone(),
-        ))));
         let converter = Arc::new(ConversionLane::new(
             Arc::new(FfmpegConverter::new(
                 spool.clone(),
@@ -178,7 +203,7 @@ impl AppState {
             converter,
             media_jobs: Arc::new(MediaJobs::default()),
             watched: Arc::default(),
-            webhook_stats: Arc::default(),
+            webhook_stats,
             backup_slot: Arc::new(tokio::sync::Semaphore::new(1)),
             files,
             clock,

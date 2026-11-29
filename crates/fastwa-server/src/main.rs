@@ -5,15 +5,16 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fastwa_core::capacity::{Capacity, signal_cache_bytes};
+use fastwa_core::capacity::signal_cache_bytes;
 use fastwa_core::port::{Clock, ResourceStats};
 use fastwa_core::sessions::SystemJitter;
 use fastwa_server::clock::SystemClock;
 use fastwa_server::dial::CheckedDialer;
 use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_from_hex};
-use fastwa_server::files::{self, Files, open_spool};
+use fastwa_server::files;
 use fastwa_server::resources::{LinuxStats, refresh_or_keep};
 use fastwa_server::serve::{serve, terminate_signal};
+use fastwa_server::state::Wiring;
 use fastwa_server::webhook_stats::WebhookStats;
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_server::{
@@ -167,17 +168,10 @@ async fn run(config: Config) -> Result<(), StartError> {
     }
     tracing::info!("fastwa listening");
     let clock = Arc::new(SystemClock);
-    let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(
-        config.data_dir.clone(),
-    ))));
-    let spool = Arc::new(open_spool(&store, &config, &*clock));
-    let files = Arc::new(Files::new(
-        spool.clone(),
-        store.clone(),
-        clock.clone(),
-        config.files_lifetime,
-        config.base_url.clone(),
-    ));
+    let wiring = Wiring::standard(&config, &store, &(clock.clone() as Arc<dyn Clock>));
+    let capacity = wiring.capacity.clone();
+    let files = wiring.files.clone();
+    let webhook_stats = wiring.webhook_stats.clone();
     let inbound = Inbound {
         outbox: store.clone(),
         clock: clock.clone(),
@@ -190,12 +184,9 @@ async fn run(config: Config) -> Result<(), StartError> {
         WhatsappProtocol::new(store.clone())
             .with_dialer(Arc::new(CheckedDialer::new(config.webhook_allow.clone())))
             .with_inbound(inbound));
-    let webhook_stats = Arc::new(WebhookStats::default());
     let delivery = start_delivery(&store, &clock, &config, &webhook_stats).await;
-    let mut state =
-        AppState::with_files(config, store, protocol, clock.clone(), spool, files.clone()).await?;
-    state.capacity = capacity.clone();
-    state.webhook_stats = webhook_stats;
+    let state =
+        AppState::assemble(config, store, protocol, clock.clone(), wiring).await?;
     state.watched.watch("webhook sender", delivery.abort_handle());
     if !state.store.is_sealed() {
         sessions::resume(&state).await;

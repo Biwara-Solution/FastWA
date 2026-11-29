@@ -292,3 +292,19 @@ fn an_admin_key_shorter_than_32_characters_is_refused_at_start() {
     let exact = "x".repeat(32);
     assert!(lookup(&[("WAHA_API_KEY", exact.as_str())]).is_ok());
 }
+
+#[test]
+fn the_server_sources_assign_no_field_of_the_state_after_it_is_built() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/fastwa-server/src");
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for field in ["capacity", "webhook_stats", "converter", "media_jobs", "spool", "files"] {
+            assert!(
+                !text.contains(&format!("state.{field} =")),
+                "{} assigns state.{field} after construction",
+                path.display()
+            );
+        }
+    }
+}

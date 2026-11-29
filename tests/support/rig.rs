@@ -83,15 +83,15 @@ pub async fn rig_on(
     let protocol = Arc::new(FakeProtocol::new(script));
     let clock = Arc::new(FakeClock::new(0));
     let fake_usage = Arc::new(FakeStats::default());
-    let mut state = AppState::new(
-        config(&settings),
-        store.clone(),
-        protocol.clone(),
-        clock.clone(),
-    )
-    .await
-    .unwrap();
-    state.capacity = Arc::new(Capacity::new(fake_usage.clone()));
+    let config = config(&settings);
+    let shared_clock: Arc<dyn fastwa_core::port::Clock> = clock.clone();
+    let wiring = fastwa_server::state::Wiring {
+        capacity: Arc::new(Capacity::new(fake_usage.clone())),
+        ..fastwa_server::state::Wiring::standard(&config, &store, &shared_clock)
+    };
+    let state = AppState::assemble(config, store.clone(), protocol.clone(), shared_clock, wiring)
+        .await
+        .unwrap();
     Rig {
         dir,
         store,
