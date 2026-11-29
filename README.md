@@ -92,6 +92,8 @@ Every route except `/ping`, `/healthz` and `/readyz` needs an `X-Api-Key` header
 
 Other pages: [operations and runbooks](docs/operations.md), [security](docs/security.md), [MCP server](docs/mcp.md).
 
+Technical-debt sweep of 2026-11-29: [docs/history/audits/2026-11-29-1620-superreview/00-INDEX.md](docs/history/audits/2026-11-29-1620-superreview/00-INDEX.md).
+
 ## How it differs from WAHA
 
 - It implements only the routes Wavely uses. Groups, channels, status posts, labels and calls are not there, and group events are never sent. There is no dashboard and no Swagger page.
