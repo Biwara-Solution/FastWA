@@ -102,3 +102,13 @@ fn a_check_that_began_before_a_revoke_is_not_remembered_after_it() {
     auth.remember("fwk_new", &info, auth.generation());
     assert_eq!(auth.verified("fwk_new"), Some(info));
 }
+
+#[test]
+fn the_failed_peer_map_never_grows_past_its_cap() {
+    let auth = AuthState::new(100, 200);
+    for number in 0..5_000_u32 {
+        let peer = std::net::IpAddr::from(std::net::Ipv4Addr::from(number + 1));
+        auth.record_failure(peer);
+    }
+    assert!(auth.tracked_peers() <= 4096, "{}", auth.tracked_peers());
+}

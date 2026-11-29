@@ -114,10 +114,17 @@ impl AuthState {
         (entry.count >= PEER_FAILURE_LIMIT).then_some(remaining)
     }
 
-    fn record_failure(&self, peer: IpAddr) {
+    pub fn tracked_peers(&self) -> usize {
+        locked(&self.failures).len()
+    }
+
+    pub fn record_failure(&self, peer: IpAddr) {
         let mut failures = locked(&self.failures);
         if failures.len() >= PEER_CAPACITY {
             failures.retain(|_, entry| entry.since.elapsed() < PEER_FAILURE_WINDOW);
+            if failures.len() >= PEER_CAPACITY && !failures.contains_key(&peer) {
+                return;
+            }
         }
         let entry = failures.entry(peer).or_insert(Failures {
             count: 0,
