@@ -11,16 +11,34 @@ pub enum ConfigError {
     Invalid(&'static str),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Config {
     pub base_url: String,
     pub api_key: String,
+    pub bearer: Option<String>,
     pub scopes: HashSet<String>,
     pub allowed_recipients: Option<HashSet<String>>,
     pub media_dir: Option<PathBuf>,
     pub max_media_bytes: u64,
     pub bind: String,
     pub allowed_origin_hosts: Vec<String>,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Config")
+            .field("base_url", &self.base_url)
+            .field("api_key", &"<redacted>")
+            .field("bearer", &self.bearer.as_ref().map(|_| "<redacted>"))
+            .field("scopes", &self.scopes)
+            .field("allowed_recipients", &self.allowed_recipients)
+            .field("media_dir", &self.media_dir)
+            .field("max_media_bytes", &self.max_media_bytes)
+            .field("bind", &self.bind)
+            .field("allowed_origin_hosts", &self.allowed_origin_hosts)
+            .finish()
+    }
 }
 
 fn list(value: &str) -> impl Iterator<Item = String> + '_ {
@@ -53,12 +71,18 @@ impl Config {
             .into_iter()
             .chain(list(&var("FASTWA_MCP_ALLOWED_ORIGINS").unwrap_or_default()))
             .collect();
+        let api_key = var("FASTWA_API_KEY").ok_or(ConfigError::Missing("FASTWA_API_KEY"))?;
+        let bearer = var("FASTWA_MCP_BEARER");
+        if bearer.as_deref() == Some(api_key.as_str()) {
+            return Err(ConfigError::Invalid("FASTWA_MCP_BEARER"));
+        }
         Ok(Self {
             base_url: var("FASTWA_URL")
                 .unwrap_or_else(|| "http://127.0.0.1:3000".to_owned())
                 .trim_end_matches('/')
                 .to_owned(),
-            api_key: var("FASTWA_API_KEY").ok_or(ConfigError::Missing("FASTWA_API_KEY"))?,
+            api_key,
+            bearer,
             scopes: list(
                 &var("FASTWA_MCP_SCOPES").ok_or(ConfigError::Missing("FASTWA_MCP_SCOPES"))?,
             )

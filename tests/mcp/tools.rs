@@ -526,3 +526,32 @@ fn the_scopes_variable_is_required() {
         ["sessions:read", "messages:send"].map(str::to_owned).into()
     );
 }
+
+#[test]
+fn the_bearer_must_differ_from_the_upstream_key() {
+    let lookup = |bearer: Option<&'static str>| {
+        Config::from_lookup(move |name| match name {
+            "FASTWA_API_KEY" => Some(API_KEY.to_owned()),
+            "FASTWA_MCP_SCOPES" => Some("admin".to_owned()),
+            "FASTWA_MCP_BEARER" => bearer.map(str::to_owned),
+            _ => None,
+        })
+    };
+    assert!(matches!(
+        lookup(Some(API_KEY)),
+        Err(ConfigError::Invalid("FASTWA_MCP_BEARER"))
+    ));
+    assert_eq!(
+        lookup(Some("another-secret")).unwrap().bearer.as_deref(),
+        Some("another-secret")
+    );
+    assert!(lookup(None).unwrap().bearer.is_none());
+}
+
+#[test]
+fn the_debug_form_of_the_config_never_shows_a_key() {
+    let config = crate::rig::config("http://127.0.0.1:1");
+    let text = format!("{config:?}");
+    assert!(!text.contains(API_KEY));
+    assert!(!text.contains(crate::rig::BEARER));
+}

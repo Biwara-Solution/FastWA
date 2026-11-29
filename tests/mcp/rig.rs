@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 pub const API_KEY: &str = "fixture-key";
+pub const BEARER: &str = "fixture-bearer";
 
 #[derive(Debug, Clone)]
 pub struct Seen {
@@ -158,6 +159,7 @@ pub fn config(base_url: &str) -> Config {
     Config {
         base_url: base_url.to_owned(),
         api_key: API_KEY.to_owned(),
+        bearer: Some(BEARER.to_owned()),
         scopes: ["admin".to_owned()].into(),
         allowed_recipients: None,
         media_dir: None,

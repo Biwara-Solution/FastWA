@@ -23,7 +23,8 @@ docker run --rm -i --entrypoint fastwa-mcp \
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `FASTWA_URL` | `http://127.0.0.1:3000` | The worker to call. |
-| `FASTWA_API_KEY` | none, required | The key sent as `X-Api-Key`. The HTTP transport also takes it as the bearer token. |
+| `FASTWA_API_KEY` | none, required | The key sent as `X-Api-Key` to FastWA. The HTTP transport does not accept it as a bearer token. |
+| `FASTWA_MCP_BEARER` | unset | The token HTTP clients present. Required in `http` mode, where the process refuses to start without it. It must differ from `FASTWA_API_KEY`: a client of this server then never holds a key that reaches FastWA directly. |
 | `FASTWA_MCP_SCOPES` | none, required | Comma-separated scopes the agent may use. A tool is listed only when the key and this list both allow it, so the list can only narrow the key. `admin` allows every tool the key allows. The process refuses to start when it is unset, so an agent never gets every tool the key holds by leaving it out. |
 | `FASTWA_MCP_ALLOWED_RECIPIENTS` | unset | Optional. Comma-separated numbers or chat ids that narrow the key's recipients: a recipient must be on both lists. A suffix such as `@c.us` is ignored. Set it with the worker key to limit who the agent may message. |
 | `FASTWA_MCP_MEDIA_DIR` | unset | Directory that `send_media` may read files from. Unset turns file paths off; base64 `data` still works. |
@@ -38,7 +39,7 @@ A value that cannot be read stops the process before it serves, and the message 
 ## HTTP transport
 
 - It binds to localhost by default. Binding elsewhere is the operator's choice, and the bearer key still applies.
-- Every request needs `Authorization: Bearer <FASTWA_API_KEY>`, compared in constant time. A missing or wrong key answers `401`.
+- Every request needs `Authorization: Bearer <FASTWA_MCP_BEARER>`, compared in constant time. A missing or wrong token answers `401`, and so does the FastWA key.
 - A request with an `Origin` header whose host is not on the allowlist answers `403`, so a web page the operator visits cannot drive the server. A request without `Origin`, as from a local agent, passes.
 - Invalid JSON answers `400` with a JSON-RPC parse error.
 
