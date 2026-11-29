@@ -15,6 +15,7 @@ use fastwa_core::events::hex;
 use fastwa_core::port::{
     Clock, MediaDownloader, MediaIntake, MediaRef, Spool, SpoolId, UnixMillis,
 };
+use fastwa_core::sync::millis;
 use fastwa_core::webhooks::RETRY_WINDOW;
 use fastwa_store::{ApiKeyInfo, InboundFile, NewInboundFile, Store};
 use futures_util::stream;
@@ -64,10 +65,6 @@ pub fn open_spool(store: &Store, config: &Config, clock: &dyn Clock) -> FileSpoo
         config.spool_quota_bytes,
         &keep,
     )
-}
-
-fn millis(duration: Duration) -> UnixMillis {
-    UnixMillis::try_from(duration.as_millis()).unwrap_or(UnixMillis::MAX)
 }
 
 impl Files {

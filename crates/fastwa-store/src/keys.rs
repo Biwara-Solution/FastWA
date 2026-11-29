@@ -1,9 +1,9 @@
-use std::fmt::Write;
 use std::sync::{MutexGuard, PoisonError};
 
 use aes_gcm::KeyInit;
 use argon2::Argon2;
 use fastwa_core::domain::SessionName;
+use fastwa_core::events::hex;
 use fastwa_core::port::Redacted;
 use hmac::{Hmac, Mac};
 use rusqlite::{Connection, OptionalExtension, Row};
@@ -53,13 +53,6 @@ type HashColumns = (Vec<u8>, Option<Vec<u8>>);
 pub(crate) struct AdminDigests {
     current: Option<[u8; HASH_BYTES]>,
     previous: Option<[u8; HASH_BYTES]>,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
 }
 
 fn split_token(token: &str) -> Option<(&str, &str)> {

@@ -11,4 +11,5 @@ pub mod pairing;
 pub mod port;
 pub mod presence;
 pub mod sessions;
+pub mod sync;
 pub mod webhooks;

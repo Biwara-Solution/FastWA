@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::error::Error;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::media::SpoolFiles;
+use fastwa_core::sync::locked;
 use fastwa_core::port::{
     FailureReason, Me, MediaDownloader, MediaRef, OutboundMedia, Protocol, ProtocolError,
     ProtocolEvent, Redacted, SessionProxies, SignalState, Spool, SpoolId,
@@ -59,10 +60,6 @@ const WATCHED: [EventKind; 16] = [
     EventKind::ConnectFailure,
     EventKind::StreamReplaced,
 ];
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 fn classify(error: &(dyn Error + 'static)) -> Option<ProtocolError> {
     if let Some(IqError::ServerError { code, .. }) = error.downcast_ref() {

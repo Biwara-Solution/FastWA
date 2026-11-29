@@ -1,9 +1,10 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fastwa_core::domain::SessionName;
 use fastwa_core::events::hex;
+use fastwa_core::sync::{locked, millis};
 use fastwa_core::port::{Clock, OutboxEntry, OutboxQueue, SessionStore, StoreError, UnixMillis};
 use fastwa_core::sessions::Jitter;
 use fastwa_core::webhooks::{
@@ -76,14 +77,6 @@ impl Target {
 }
 
 type CachedTarget = (Instant, Option<Arc<Target>>);
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn millis(duration: Duration) -> UnixMillis {
-    UnixMillis::try_from(duration.as_millis()).unwrap_or(UnixMillis::MAX)
-}
 
 fn classify(result: Result<u16, Failure>) -> (Outcome, Option<Failure>) {
     match result {

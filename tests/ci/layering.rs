@@ -79,3 +79,31 @@ fn the_sources_import_only_what_their_crate_may() {
         }
     }
 }
+
+fn crate_sources(krate: &str) -> Vec<(PathBuf, String)> {
+    let mut found = Vec::new();
+    let mut stack = vec![root().join("crates").join(krate).join("src")];
+    while let Some(directory) = stack.pop() {
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
+                found.push((path, text));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn the_shared_helpers_are_written_once() {
+    for krate in ["fastwa-store", "fastwa-whatsapp", "fastwa-server"] {
+        for (path, text) in crate_sources(krate) {
+            for copy in ["fn hex(", "fn locked<", "fn millis(duration"] {
+                assert!(!text.contains(copy), "{} carries its own {copy}", path.display());
+            }
+        }
+    }
+}
