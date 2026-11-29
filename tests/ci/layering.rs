@@ -107,3 +107,12 @@ fn the_shared_helpers_are_written_once() {
         }
     }
 }
+
+#[test]
+fn no_port_file_passes_two_hundred_lines() {
+    for (path, text) in crate_sources("fastwa-core") {
+        if path.components().any(|part| part.as_os_str() == "port") {
+            assert!(text.lines().count() <= 200, "{} is too long", path.display());
+        }
+    }
+}
