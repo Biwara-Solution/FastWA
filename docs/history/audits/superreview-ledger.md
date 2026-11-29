@@ -43,7 +43,7 @@ Sweep 1 · 2026-11-29 16:20 · `98e1543` on `development` · tree `docs/history/
 | `G8:claude.md:gates` | open | 2026-11-29 `98e1543` | medium | `crates/fastwa-server/Cargo.toml:37-38` | G-03 · The gate cannot run on the dev OS and the "gate container" is defined nowhere |
 | `G1:deny.toml:bans` | open | 2026-11-29 `98e1543` | medium | `deny.toml:30-35` | G-04 · The crate import rules have no guard |
 | `G1:claude.md:no-comments` | open | 2026-11-29 `98e1543` | medium | `CLAUDE.md "No comments in source"; `crates/`, `tests/`, `fuz` | G-05 · The no-comments rule has no guard |
-| `T7:crates/fastwa-store/src/lib.rs:rotate_master_key` | open | 2026-11-29 `98e1543` | medium | `crates/fastwa-store/src/lib.rs:148-152` | K-02 · Master-key rotation is promised by the design and built, but nothing can call it |
+| `T7:crates/fastwa-store/src/lib.rs:rotate_master_key` | fixed cb977a1 | 2026-11-29 `98e1543` | medium | `crates/fastwa-store/src/lib.rs:148-152` | K-02 · Master-key rotation is promised by the design and built, but nothing can call it |
 | `K3:docs/plan.md:status-line` | open | 2026-11-29 `98e1543` | medium | `docs/plan.md:6` | K-03 · plan.md says nothing is built, and CLAUDE.md sends agents to it as a live worklist |
 | `O10:docs/operations.md:upgrades` | open | 2026-11-29 `98e1543` | medium | `crates/fastwa-store/src/db.rs:41-55` | K-04 · No upgrade or rollback runbook, and the old image refuses a migrated store |
 | `K2:docs/operations.md:bulk-logouts-step-4` | open | 2026-11-29 `98e1543` | medium | `docs/operations.md:100` | K-05 · The bulk-logout runbook says logout leaves SCAN_QR_CODE; the code leaves STOPPED and the QR call... |
