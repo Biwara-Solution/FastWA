@@ -6,7 +6,7 @@ Media sends have their own page, [media.md](media.md).
 
 Every route here needs a session in status `WORKING`. A session that does not exist or is `STOPPED` answers `404`. A session in any other status answers `422`.
 
-`sendSeen`, `startTyping` and `stopTyping` wait up to 10 seconds for a `STARTING` session to reach `WORKING`, as WAHA does, and answer `422` only if it does not. A session that is `FAILED` or `SCAN_QR_CODE` answers `422` at once, and one that is `STOPPED` answers `404` at once. `sendText` and the media sends never wait: a session that is not `WORKING` answers at once, so a caller can queue the send and retry.
+`sendSeen`, `startTyping` and `stopTyping` wait up to 10 seconds for a `STARTING` session to reach `WORKING`, as WAHA does, and answer `422` only if it does not. A session that is `FAILED` or `SCAN_QR_CODE` answers `422` at once, and one that is `STOPPED` answers `404` at once. Every call into WhatsApp has a deadline of its own: 30 seconds for a text, a read receipt, a typing change, an edit or a delete, and 120 seconds more for a media upload. A call that passes it ends as `unknown`, so the answer is `502` and a send made under an `Idempotency-Key` is recorded `unknown`. `sendText` and the media sends never wait: a session that is not `WORKING` answers at once, so a caller can queue the send and retry.
 
 ## Message ids
 

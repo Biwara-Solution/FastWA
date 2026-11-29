@@ -108,6 +108,35 @@ impl Store {
         .await
     }
 
+    pub async fn replace_session_settings(
+        &self,
+        name: &SessionName,
+        config: &str,
+        network: &SessionNetwork,
+    ) -> Result<(), Error> {
+        let seal = |column: &str, value: Option<&Redacted>| {
+            value
+                .map(|secret| self.seal_secret(column, name.as_str(), secret.expose().as_bytes()))
+                .transpose()
+        };
+        let proxy = seal(PROXY_COLUMN, network.proxy.as_ref())?;
+        let hmac_key = seal(HMAC_COLUMN, network.webhook_hmac_key.as_ref())?;
+        let webhook_url = network.webhook_url.clone();
+        let config = config.to_owned();
+        let name = name.as_str().to_owned();
+        self.write(move |conn| {
+            let changed = conn.execute(
+                "UPDATE sessions SET config = ?2, proxy = ?3, webhook_url = ?4,                  webhook_hmac_key = ?5 WHERE name = ?1",
+                (name, config, proxy, webhook_url, hmac_key),
+            )?;
+            if changed == 0 {
+                return Err(Error::NoSuchSession);
+            }
+            Ok(())
+        })
+        .await
+    }
+
     async fn set_identity_column(
         &self,
         column: &'static str,

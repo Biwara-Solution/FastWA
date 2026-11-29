@@ -502,3 +502,26 @@ async fn shutdown_waits_for_each_loop_to_end_before_it_stops_the_client() {
         position(&calls, &Call::StartDropped(beta.clone())) < position(&calls, &Call::Stop(beta))
     );
 }
+
+#[tokio::test]
+async fn shutdown_stops_many_sessions_side_by_side_inside_the_window() {
+    let rig = rig(false).await;
+    rig.protocol.hold_starts();
+    for number in 0..32 {
+        created(&rig, &format!("s{number}"), true).await;
+    }
+    wait_for_starts(&rig, 32).await;
+    rig.protocol.slow_stops(std::time::Duration::from_millis(100));
+    let began = std::time::Instant::now();
+
+    fastwa_server::sessions::stop_all(&rig.state).await;
+
+    assert!(began.elapsed() < std::time::Duration::from_millis(1500), "{:?}", began.elapsed());
+    let stopped = rig
+        .protocol
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, Call::Stop(_)))
+        .count();
+    assert_eq!(stopped, 32);
+}

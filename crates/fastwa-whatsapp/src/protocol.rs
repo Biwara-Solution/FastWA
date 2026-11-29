@@ -30,6 +30,17 @@ use crate::transport::{Dialer, SessionTransport, TcpDialer};
 
 const EVENT_QUEUE: usize = 256;
 const UNLINK_WAIT: Duration = Duration::from_secs(10);
+pub const CALL_DEADLINE: Duration = Duration::from_secs(30);
+pub const UPLOAD_DEADLINE: Duration = Duration::from_secs(120);
+
+pub async fn within<T>(
+    limit: Duration,
+    call: impl std::future::Future<Output = Result<T, ProtocolError>>,
+) -> Result<T, ProtocolError> {
+    tokio::time::timeout(limit, call)
+        .await
+        .unwrap_or_else(|_| Err(ProtocolError::Failed("the call took too long".into())))
+}
 const WATCHED: [EventKind; 16] = [
     EventKind::Connected,
     EventKind::Disconnected,
@@ -293,15 +304,19 @@ impl Protocol for WhatsappProtocol {
         id: &MessageId,
         text: &str,
     ) -> Result<(), ProtocolError> {
-        self.client(session)?
-            .send_message_with_options(
-                jid(chat),
-                wa::Message::text(text),
-                SendOptions::default().with_message_id(id.as_str()),
-            )
-            .await
-            .map(drop)
-            .map_err(|error| failure(&error))
+        let client = self.client(session)?;
+        within(CALL_DEADLINE, async move {
+            client
+                .send_message_with_options(
+                    jid(chat),
+                    wa::Message::text(text),
+                    SendOptions::default().with_message_id(id.as_str()),
+                )
+                .await
+                .map(drop)
+                .map_err(|error| failure(&error))
+        })
+        .await
     }
 
     async fn send_media(
@@ -325,19 +340,25 @@ impl Protocol for WhatsappProtocol {
         .map_err(|_| ProtocolError::NotSent("could not stage the media".into()))??;
         let source = SpoolSource::new(Arc::clone(&media.spool), staged_file)
             .map_err(|_| ProtocolError::NotSent("could not stage the media".into()))?;
-        let uploaded = client
-            .upload_stream(source, info, media_type)
-            .await
-            .map_err(|_| ProtocolError::NotSent("could not upload the media".into()))?;
-        client
-            .send_message_with_options(
-                jid(chat),
-                message_for(media, uploaded),
-                SendOptions::default().with_message_id(id.as_str()),
-            )
-            .await
-            .map(drop)
-            .map_err(|error| failure(&error))
+        let uploaded = within(UPLOAD_DEADLINE, async {
+            client
+                .upload_stream(source, info, media_type)
+                .await
+                .map_err(|_| ProtocolError::NotSent("could not upload the media".into()))
+        })
+        .await?;
+        within(CALL_DEADLINE, async {
+            client
+                .send_message_with_options(
+                    jid(chat),
+                    message_for(media, uploaded),
+                    SendOptions::default().with_message_id(id.as_str()),
+                )
+                .await
+                .map(drop)
+                .map_err(|error| failure(&error))
+        })
+        .await
     }
 
     async fn download_media(
@@ -359,10 +380,14 @@ impl Protocol for WhatsappProtocol {
         ids: &[MessageId],
     ) -> Result<(), ProtocolError> {
         let ids: Vec<&str> = ids.iter().map(MessageId::as_str).collect();
-        self.client(session)?
-            .mark_as_read(&jid(chat), None, &ids)
-            .await
-            .map_err(|error| failure(error.as_ref()))
+        let client = self.client(session)?;
+        within(CALL_DEADLINE, async move {
+            client
+                .mark_as_read(&jid(chat), None, &ids)
+                .await
+                .map_err(|error| failure(error.as_ref()))
+        })
+        .await
     }
 
     async fn set_typing(
@@ -374,12 +399,15 @@ impl Protocol for WhatsappProtocol {
         let client = self.client(session)?;
         let state = client.chatstate();
         let target = jid(chat);
-        if typing {
-            state.send_composing(&target).await
-        } else {
-            state.send_paused(&target).await
-        }
-        .map_err(|error| failure(&error))
+        within(CALL_DEADLINE, async {
+            if typing {
+                state.send_composing(&target).await
+            } else {
+                state.send_paused(&target).await
+            }
+            .map_err(|error| failure(&error))
+        })
+        .await
     }
 
     async fn edit(
@@ -389,11 +417,15 @@ impl Protocol for WhatsappProtocol {
         id: &MessageId,
         text: &str,
     ) -> Result<(), ProtocolError> {
-        self.client(session)?
-            .edit_message(jid(chat), id.as_str(), wa::Message::text(text))
-            .await
-            .map(drop)
-            .map_err(|error| failure(&error))
+        let client = self.client(session)?;
+        within(CALL_DEADLINE, async move {
+            client
+                .edit_message(jid(chat), id.as_str(), wa::Message::text(text))
+                .await
+                .map(drop)
+                .map_err(|error| failure(&error))
+        })
+        .await
     }
 
     async fn delete(
@@ -402,10 +434,14 @@ impl Protocol for WhatsappProtocol {
         chat: &ChatId,
         id: &MessageId,
     ) -> Result<(), ProtocolError> {
-        self.client(session)?
-            .revoke_message(jid(chat), id.as_str(), RevokeType::Sender)
-            .await
-            .map_err(|error| failure(&error))
+        let client = self.client(session)?;
+        within(CALL_DEADLINE, async move {
+            client
+                .revoke_message(jid(chat), id.as_str(), RevokeType::Sender)
+                .await
+                .map_err(|error| failure(&error))
+        })
+        .await
     }
 
     async fn number_exists(

@@ -121,6 +121,7 @@ pub struct FakeProtocol {
     open_events: Mutex<HashMap<SessionName, mpsc::Sender<ProtocolEvent>>>,
     start_gate: watch::Sender<bool>,
     stop_gate: watch::Sender<bool>,
+    stop_delay: Mutex<Duration>,
     starts_in_flight: AtomicUsize,
     peak_starts_in_flight: AtomicUsize,
 }
@@ -145,6 +146,7 @@ impl FakeProtocol {
             open_events: Mutex::new(HashMap::new()),
             start_gate: watch::channel(true).0,
             stop_gate: watch::channel(true).0,
+            stop_delay: Mutex::new(Duration::ZERO),
             starts_in_flight: AtomicUsize::new(0),
             peak_starts_in_flight: AtomicUsize::new(0),
         }
@@ -191,6 +193,10 @@ impl FakeProtocol {
 
     pub fn release_starts(&self) {
         self.start_gate.send_replace(true);
+    }
+
+    pub fn slow_stops(&self, delay: Duration) {
+        *locked(&self.stop_delay) = delay;
     }
 
     pub fn hold_stops(&self) {
@@ -299,6 +305,10 @@ impl Protocol for FakeProtocol {
     async fn stop(&self, session: &SessionName) -> Result<(), ProtocolError> {
         self.record(Call::Stop(session.clone()))?;
         let _ = self.stop_gate.subscribe().wait_for(|open| *open).await;
+        let delay = *locked(&self.stop_delay);
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         Ok(())
     }
 

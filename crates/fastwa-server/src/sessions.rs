@@ -12,6 +12,7 @@ use fastwa_core::port::{ProtocolError, Redacted, SessionRecord, SessionStore};
 use fastwa_core::sessions::SessionState;
 use fastwa_store::{ApiKeyInfo, SessionNetwork};
 use fastwa_whatsapp::ProxyEndpoint;
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
@@ -34,6 +35,7 @@ const WEBHOOK_EVENTS: [&str; 8] = [
 ];
 const RETRY_POLICIES: [&str; 3] = ["linear", "exponential", "constant"];
 const SUPERVISOR_STOP_WAIT: Duration = Duration::from_secs(5);
+const STOP_CONCURRENCY: usize = 16;
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
 
@@ -233,7 +235,7 @@ async fn launch(state: &AppState, task: &mut Task, name: &SessionName) -> Result
     let task_name = name.clone();
     let handle = tokio::spawn(async move {
         if let Err(error) = sessions.run(&task_name).await {
-            tracing::warn!(%error, "session loop ended with an error");
+            tracing::warn!(%error, session = %task_name, "session loop ended with an error");
         }
     });
     *task = Some(handle);
@@ -290,7 +292,7 @@ pub async fn resume(state: &AppState) {
             SessionStatus::Working | SessionStatus::Starting => {
                 let mut task = state.running.lock(&record.name).await;
                 if let Err(error) = launch(state, &mut task, &record.name).await {
-                    tracing::warn!(%error, "session did not resume");
+                    tracing::warn!(%error, session = %record.name, "session did not resume");
                 }
             }
             SessionStatus::ScanQrCode => {
@@ -299,7 +301,7 @@ pub async fn resume(state: &AppState) {
                     .set_status(&record.name, SessionStatus::Stopped)
                     .await
                 {
-                    tracing::warn!(%error, "session waiting for a scan was not marked stopped");
+                    tracing::warn!(%error, session = %record.name, "session waiting for a scan was not marked stopped");
                 }
             }
             SessionStatus::Failed => match state.store.identity(&record.name).await {
@@ -311,7 +313,9 @@ pub async fn resume(state: &AppState) {
                         me,
                     },
                 ),
-                Err(error) => tracing::warn!(%error, "could not read why a session failed"),
+                Err(error) => {
+                    tracing::warn!(%error, session = %record.name, "could not read why a session failed");
+                }
             },
             SessionStatus::Stopped => {}
         }
@@ -319,15 +323,17 @@ pub async fn resume(state: &AppState) {
 }
 
 pub async fn stop_all(state: &AppState) {
-    for name in state.running.names() {
-        let mut task = state.running.lock(&name).await;
-        if let Some(handle) = task.take() {
-            reap(handle).await;
-            if let Err(error) = state.protocol.stop(&name).await {
-                tracing::warn!(%error, "session did not stop cleanly");
+    futures_util::stream::iter(state.running.names())
+        .for_each_concurrent(STOP_CONCURRENCY, |name| async move {
+            let mut task = state.running.lock(&name).await;
+            if let Some(handle) = task.take() {
+                reap(handle).await;
+                if let Err(error) = state.protocol.stop(&name).await {
+                    tracing::warn!(%error, session = %name, "session did not stop cleanly");
+                }
             }
-        }
-    }
+        })
+        .await;
 }
 
 async fn create(State(state): State<AppState>, ApiJson(request): ApiJson<CreateIn>) -> Reply {
@@ -404,10 +410,9 @@ async fn update(
     ensure_not_held(&state, &record.name).await?;
     if let Some(prepared) = prepared {
         record.config = prepared.config_json;
-        state.store.set_config(&record.name, &record.config).await?;
         state
             .store
-            .set_session_network(&record.name, &prepared.network)
+            .replace_session_settings(&record.name, &record.config, &prepared.network)
             .await?;
     }
     Ok((StatusCode::OK, Json(live_view(&state, &record))))
@@ -425,7 +430,7 @@ async fn remove(
     let mut task = state.running.lock(&record.name).await;
     ensure_not_held(&state, &record.name).await?;
     if let (_, Err(error)) = unlink(&state, &mut task, &record.name).await? {
-        tracing::warn!(%error, "logout during delete failed");
+        tracing::warn!(%error, session = %record.name, "logout during delete failed");
     }
     state.store.delete(&record.name).await?;
     state.sessions.forget(&record.name);

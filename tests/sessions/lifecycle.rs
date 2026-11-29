@@ -700,3 +700,51 @@ async fn a_session_stuck_in_the_store_does_not_hold_up_another() {
     first.abort();
     second.abort();
 }
+
+#[derive(Clone, Default)]
+struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_logout_writes_one_line_with_the_session_and_the_reason() {
+    let captured = Captured::default();
+    let sink = captured.clone();
+    let subscriber = fastwa_server::logging::subscriber(
+        tracing::level_filters::LevelFilter::INFO,
+        move || sink.clone(),
+    );
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let rig = rig(
+        vec![
+            ProtocolEvent::Connected(None),
+            ProtocolEvent::LoggedOut {
+                reason: FailureReason::Banned,
+            },
+        ],
+        0.0,
+        8,
+    );
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = run_in_background(&rig, &session);
+    settle().await;
+    runner.abort();
+
+    let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let line = text
+        .lines()
+        .find(|line| line.contains("session failed"))
+        .expect("a line for the failure");
+    assert!(line.contains("\"session\":\"alpha\""), "{line}");
+    assert!(line.contains("\"reason\":\"banned\""), "{line}");
+}

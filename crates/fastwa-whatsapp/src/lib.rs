@@ -20,6 +20,6 @@ pub use media::{
     ClientDownloader, SpoolSource, SpoolWriter, download_to_spool, message_for, stage_encrypted,
     video_options, voice_options,
 };
-pub use protocol::WhatsappProtocol;
+pub use protocol::{CALL_DEADLINE, UPLOAD_DEADLINE, WhatsappProtocol, within};
 pub use proxy::{ProxyEndpoint, ProxyError};
 pub use transport::{BUFFER_BYTES, Dialer, Duplex, SessionTransport, TcpDialer};

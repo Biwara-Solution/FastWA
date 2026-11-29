@@ -102,3 +102,15 @@ async fn adapter_refuses_to_log_out_a_paired_session_it_cannot_reach() {
     let kept = SessionBackend::new(store, session()).load().await.unwrap();
     assert!(kept.and_then(|device| device.pn).is_some());
 }
+
+#[tokio::test]
+async fn a_library_call_that_never_answers_ends_as_an_unknown_failure_at_its_deadline() {
+    let outcome = fastwa_whatsapp::within(std::time::Duration::from_millis(20), async {
+        std::future::pending::<Result<(), fastwa_core::port::ProtocolError>>().await
+    })
+    .await;
+    assert!(matches!(
+        outcome,
+        Err(fastwa_core::port::ProtocolError::Failed(_))
+    ));
+}
