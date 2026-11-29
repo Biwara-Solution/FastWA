@@ -173,8 +173,8 @@ fn a_failed_status_carries_its_reason_and_other_statuses_none() {
 
 #[tokio::test]
 async fn a_logout_queues_a_failed_status_with_its_reason() {
-    let store = Arc::new(FakeSessionStore::default());
     let outbox = Arc::new(FakeOutbox::default());
+    let store = Arc::new(FakeSessionStore::with_outbox(outbox.clone()));
     store
         .put(&SessionRecord {
             name: session(),
@@ -277,8 +277,8 @@ async fn a_running_session_queues_its_status_changes_and_direct_events_only() {
             reason: FailureReason::LoggedOut,
         },
     ];
-    let store = Arc::new(FakeSessionStore::default());
     let outbox = Arc::new(FakeOutbox::default());
+    let store = Arc::new(FakeSessionStore::with_outbox(outbox.clone()));
     store
         .put(&SessionRecord {
             name: session(),

@@ -6,11 +6,12 @@ use fastwa_core::capacity::Capacity;
 use fastwa_core::domain::SessionName;
 use fastwa_core::events::outbox_events;
 use fastwa_core::media::resolve_media;
-use fastwa_core::messages::record_event;
+use fastwa_core::messages::recent_rows;
 use fastwa_core::port::{
-    Clock, Me, MediaDownloader, MediaIntake, MessageStore, Outbox, OutboxEvent, ProtocolEvent,
-    StoreError, UnixMillis,
+    Clock, Me, MediaDownloader, MediaIntake, Outbox, OutboxEvent, ProtocolEvent, StoreError,
+    UnixMillis,
 };
+use tokio::sync::Semaphore;
 use whatsapp_rust::InboundDurabilityHook;
 use whatsapp_rust::anyhow;
 use whatsapp_rust::prelude::{Client, InboundMessage};
@@ -20,14 +21,32 @@ use crate::events::message_event;
 use crate::media::ClientDownloader;
 use crate::protocol::own_identity;
 
+pub const CONCURRENT_DOWNLOADS: usize = 8;
+
+#[derive(Clone)]
+pub struct DownloadSlots(Arc<Semaphore>);
+
+impl DownloadSlots {
+    #[must_use]
+    pub fn new(slots: usize) -> Self {
+        Self(Arc::new(Semaphore::new(slots)))
+    }
+}
+
+impl Default for DownloadSlots {
+    fn default() -> Self {
+        Self::new(CONCURRENT_DOWNLOADS)
+    }
+}
+
 #[derive(Clone)]
 pub struct Inbound {
     pub outbox: Arc<dyn Outbox>,
-    pub recent: Arc<dyn MessageStore>,
     pub clock: Arc<dyn Clock>,
     pub capacity: Arc<Capacity>,
     pub files: Option<Arc<dyn MediaIntake>>,
     pub download_timeout: Duration,
+    pub downloads: DownloadSlots,
 }
 
 const RELEASE_ATTEMPTS: u32 = 4;
@@ -65,6 +84,7 @@ async fn download_then_release(
         session: session.clone(),
         held: held.clone(),
     };
+    let _slot = inbound.downloads.0.acquire().await.ok();
     let download = resolve_media(&*files, &session, &*downloader, event);
     let entries = match tokio::time::timeout(inbound.download_timeout, download).await {
         Ok(resolved) => outbox_events(&session, &resolved, queued_at, me.as_ref()),
@@ -157,7 +177,7 @@ pub async fn commit_inbound_with(
         .collect();
     let inserted = inbound
         .outbox
-        .commit_held(session, ops, queued, now)
+        .commit_held(session, ops, queued, recent_rows(&received), now)
         .await?;
     if let Some((files, downloader)) = deferred {
         for event in received.iter().filter(|event| downloads(event)) {
@@ -176,9 +196,6 @@ pub async fn commit_inbound_with(
                 ));
             }
         }
-    }
-    for event in &received {
-        record_event(&*inbound.recent, session, event).await?;
     }
     Ok(())
 }

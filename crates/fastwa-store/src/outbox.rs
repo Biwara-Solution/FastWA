@@ -3,12 +3,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use fastwa_core::domain::SessionName;
+use fastwa_core::domain::{ChatId, SessionName};
 use fastwa_core::port::{
-    Outbox, OutboxEntry, OutboxEvent, Redacted, StateOp, StoreError, UnixMillis,
+    Outbox, OutboxEntry, OutboxEvent, RecentMessage, Redacted, StateOp, StoreError, UnixMillis,
 };
 use rusqlite::{Connection, OptionalExtension};
 
+use crate::recent::insert_recent;
 use crate::signal::{SealedOp, write_ops};
 use crate::statements::{OUTBOX_DELIVERED_BEFORE, OUTBOX_DUE, OUTBOX_OLDEST_DELIVERED};
 use crate::{Error, OutboxStats, Store};
@@ -111,6 +112,20 @@ pub struct PreparedCommit {
     now: i64,
 }
 
+impl Store {
+    pub(crate) fn record_inserted(&self, at: i64, inserted: &Inserted) {
+        self.outbox_pending
+            .add(at, u64::try_from(inserted.keys.len()).unwrap_or_default());
+        self.outbox_pending.add_bytes(inserted.bytes);
+    }
+}
+
+impl PreparedCommit {
+    pub(crate) fn stamp(&self) -> i64 {
+        self.now
+    }
+}
+
 fn signed(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
@@ -123,7 +138,7 @@ fn body_row_id(session: &str, key: &str) -> String {
     format!("{session}\0{key}")
 }
 
-struct Inserted {
+pub(crate) struct Inserted {
     keys: Vec<String>,
     bytes: u64,
 }
@@ -133,7 +148,7 @@ impl PreparedCommit {
         self.write_keys(conn).map(|inserted| inserted.keys.len())
     }
 
-    fn write_keys(&self, conn: &Connection) -> Result<Inserted, Error> {
+    pub(crate) fn write_keys(&self, conn: &Connection) -> Result<Inserted, Error> {
         write_ops(conn, &self.session, &self.ops)?;
         self.insert_events(conn)
     }
@@ -280,11 +295,19 @@ impl Outbox for Store {
         session: &SessionName,
         ops: Vec<StateOp>,
         events: Vec<(OutboxEvent, bool)>,
+        recent: Vec<(ChatId, RecentMessage)>,
         now: UnixMillis,
     ) -> Result<Vec<String>, StoreError> {
         let prepared = self.prepare_held_commit(session, &ops, events, now)?;
+        let recent = self.seal_recent(&recent)?;
         let at = prepared.now;
-        let inserted = self.write(move |conn| prepared.write_keys(conn)).await?;
+        let inserted = self
+            .write(move |conn| {
+                let inserted = prepared.write_keys(conn)?;
+                insert_recent(conn, &prepared.session, &recent)?;
+                Ok(inserted)
+            })
+            .await?;
         self.outbox_pending
             .add(at, u64::try_from(inserted.keys.len()).unwrap_or_default());
         self.outbox_pending.add_bytes(inserted.bytes);

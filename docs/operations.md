@@ -48,6 +48,9 @@ Then start the worker with the master key that sealed the snapshot. A different 
 | `fastwa_outbox_oldest_pending_seconds` | Age of the oldest of them, 0 when none waits. |
 | `fastwa_webhook_dead_letters` | Dead-lettered events that nobody has replayed. |
 | `fastwa_webhook_dead_total` | Events moved to dead letters since the process started. |
+| `fastwa_outbox_bytes` | Bytes the outbox holds: sealed bodies plus 256 a row. Compaction starts past 1 GB. |
+| `fastwa_outbox_undecodable_total` | Rows whose body could not be opened and that moved to dead letters. |
+| `fastwa_outbox_commit_failed_total` | Failed attempts to queue an event from a session loop, which retries three times. |
 | `fastwa_rss_bytes`, `fastwa_memory_used_bytes`, `fastwa_memory_limit_bytes` | Process and container memory. |
 | `fastwa_disk_used_bytes`, `fastwa_disk_total_bytes` | The data volume. |
 | `fastwa_last_backup_timestamp_seconds` | When `GET /api/v2/backup` last answered, 0 when never. |

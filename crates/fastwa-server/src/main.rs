@@ -18,7 +18,7 @@ use fastwa_server::{
     AppState, audit, hardening, healthcheck, logging, metrics, router, sandbox, sending, sessions,
 };
 use fastwa_store::Store;
-use fastwa_whatsapp::{Inbound, WhatsappProtocol};
+use fastwa_whatsapp::{DownloadSlots, Inbound, WhatsappProtocol};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tracing::level_filters::LevelFilter;
@@ -167,11 +167,11 @@ async fn run(config: Config) -> Result<(), StartError> {
     ));
     let inbound = Inbound {
         outbox: store.clone(),
-        recent: store.clone(),
         clock: clock.clone(),
         capacity: capacity.clone(),
         files: Some(files.clone()),
         download_timeout: config.media_download_timeout,
+        downloads: DownloadSlots::default(),
     };
     let protocol = Arc::new(WhatsappProtocol::new(store.clone()).with_inbound(inbound));
     let delivery = start_delivery(&store, &clock, &config).await;

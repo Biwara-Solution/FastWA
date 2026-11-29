@@ -302,6 +302,15 @@ pub trait SessionStore: Send + Sync {
     -> Result<(), StoreError>;
     async fn set_config(&self, name: &SessionName, config: &str) -> Result<(), StoreError>;
     async fn set_me(&self, name: &SessionName, me: Option<&Me>) -> Result<(), StoreError>;
+    async fn set_state(
+        &self,
+        name: &SessionName,
+        status: SessionStatus,
+        me: Option<&Me>,
+        reason: Option<FailureReason>,
+        events: Vec<OutboxEvent>,
+        now: UnixMillis,
+    ) -> Result<(), StoreError>;
     async fn set_reason(
         &self,
         name: &SessionName,
@@ -346,6 +355,7 @@ pub trait Outbox: Send + Sync {
         session: &SessionName,
         ops: Vec<StateOp>,
         events: Vec<(OutboxEvent, bool)>,
+        recent: Vec<(ChatId, RecentMessage)>,
         now: UnixMillis,
     ) -> Result<Vec<String>, StoreError>;
     async fn release(

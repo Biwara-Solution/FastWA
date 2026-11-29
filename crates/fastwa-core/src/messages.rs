@@ -289,6 +289,30 @@ impl Messages {
     }
 }
 
+#[must_use]
+pub fn recent_rows(events: &[ProtocolEvent]) -> Vec<(ChatId, RecentMessage)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ProtocolEvent::Message {
+                id,
+                chat,
+                from_me,
+                timestamp_secs,
+                ..
+            } => Some((
+                chat.clone(),
+                RecentMessage {
+                    id: id.clone(),
+                    from_me: *from_me,
+                    at_secs: *timestamp_secs,
+                },
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
 pub async fn record_event(
     recent: &dyn MessageStore,
     session: &SessionName,

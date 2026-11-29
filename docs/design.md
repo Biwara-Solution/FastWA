@@ -73,8 +73,8 @@ One process holds every session on a single Tokio runtime; no session gets its o
 2. `STARTING`: waits for a slot in the start limiter (8 handshakes at once by default), then opens the WebSocket. If neither a QR code nor a connection arrives within 60 seconds (`FASTWA_START_DEADLINE_SECONDS`), the session goes to `FAILED` with reason `start_failed` and retries with backoff.
 3. `SCAN_QR_CODE`: not paired yet; QR or pair code is served until it expires.
 4. `WORKING`: connected; inbound events flow to the outbox.
-5. `FAILED`: the connection dropped; reconnects with jittered backoff from 2 s up to 5 min, through the same limiter.
-6. A logout from the phone or a ban moves it to `FAILED` with a reason and stops reconnecting.
+5. `FAILED`: the connection dropped; reconnects with jittered backoff from 2 s up to 5 min, through the same limiter. The backoff starts over only after a connection has stayed up for 60 seconds, so a link that drops at once keeps backing off.
+6. A logout from the phone, a ban, or the same account logging in somewhere else (`stream_replaced`) moves it to `FAILED` with a reason and stops reconnecting. Each state change writes the status, the identity, the reason and the `session.status` event in one commit, under a lock of that session alone.
 7. A graceful shutdown closes the sockets and keeps the stored status. At the next start `WORKING` and `STARTING` rows start again; a `SCAN_QR_CODE` row becomes `STOPPED`, because its QR code has expired. Only the stop route stores `STOPPED`.
 
 The status names match WAHA's, so Wavely's `session.status` handling needs no change.

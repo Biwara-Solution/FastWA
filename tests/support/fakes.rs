@@ -10,7 +10,7 @@ use fastwa_core::media::MediaKind;
 use fastwa_core::port::{
     Clock, ConvertError, Converter, FailureReason, Idempotency, Me, MediaRef, OutboundMedia,
     Outbox, OutboxEntry, OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted,
-    Reservation, ResourceStats, ResourceUsage, SendKey, SendRecord, SendState, SessionRecord,
+    RecentMessage, Reservation, ResourceStats, ResourceUsage, SendKey, SendRecord, SendState, SessionRecord,
     SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError, StoreError, UnixMillis,
 };
 use tokio::sync::{mpsc, watch};
@@ -499,9 +499,40 @@ pub struct FakeSessionStore {
     identities: Mutex<BTreeMap<String, Identity>>,
     status_history: Mutex<Vec<SessionStatus>>,
     failing_writes: AtomicUsize,
+    outbox: Option<Arc<FakeOutbox>>,
+    held_name: Mutex<Option<String>>,
+    released: tokio::sync::Notify,
 }
 
 impl FakeSessionStore {
+    pub fn hold_state_of(&self, name: &str) {
+        *locked(&self.held_name) = Some(name.to_owned());
+    }
+
+    pub fn release_state(&self) {
+        *locked(&self.held_name) = None;
+        self.released.notify_waiters();
+    }
+
+    async fn wait_while_held(&self, name: &SessionName) {
+        loop {
+            let mut released = std::pin::pin!(self.released.notified());
+            released.as_mut().enable();
+            if locked(&self.held_name).as_deref() != Some(name.as_str()) {
+                return;
+            }
+            released.await;
+        }
+    }
+
+    #[must_use]
+    pub fn with_outbox(outbox: Arc<FakeOutbox>) -> Self {
+        Self {
+            outbox: Some(outbox),
+            ..Self::default()
+        }
+    }
+
     pub fn fail_next_writes(&self, count: usize) {
         self.failing_writes.store(count, Ordering::SeqCst);
     }
@@ -561,6 +592,27 @@ impl SessionStore for FakeSessionStore {
         }
     }
 
+    async fn set_state(
+        &self,
+        name: &SessionName,
+        status: SessionStatus,
+        me: Option<&Me>,
+        reason: Option<FailureReason>,
+        events: Vec<OutboxEvent>,
+        now: UnixMillis,
+    ) -> Result<(), StoreError> {
+        self.wait_while_held(name).await;
+        self.set_status(name, status).await?;
+        self.set_me(name, me).await?;
+        self.set_reason(name, reason).await?;
+        if let Some(outbox) = &self.outbox
+            && !events.is_empty()
+        {
+            outbox.commit(name, Vec::new(), events, now).await?;
+        }
+        Ok(())
+    }
+
     async fn set_me(&self, name: &SessionName, me: Option<&Me>) -> Result<(), StoreError> {
         locked(&self.identities)
             .entry(name.as_str().to_owned())
@@ -604,10 +656,15 @@ pub struct FakeOutbox {
     dead: Mutex<Vec<OutboxEntry>>,
     released: Mutex<Vec<String>>,
     failing_releases: AtomicUsize,
+    failing_commits: AtomicUsize,
     next_id: AtomicU64,
 }
 
 impl FakeOutbox {
+    pub fn fail_next_commits(&self, count: usize) {
+        self.failing_commits.store(count, Ordering::SeqCst);
+    }
+
     pub fn fail_next_releases(&self, count: usize) {
         self.failing_releases.store(count, Ordering::SeqCst);
     }
@@ -637,6 +694,10 @@ impl Outbox for FakeOutbox {
         events: Vec<OutboxEvent>,
         now: UnixMillis,
     ) -> Result<(), StoreError> {
+        if self.failing_commits.load(Ordering::SeqCst) > 0 {
+            self.failing_commits.fetch_sub(1, Ordering::SeqCst);
+            return Err(StoreError::Failed("commit refused".into()));
+        }
         for event in events {
             let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
             locked(&self.entries).push(OutboxEntry {
@@ -655,6 +716,7 @@ impl Outbox for FakeOutbox {
         session: &SessionName,
         ops: Vec<StateOp>,
         events: Vec<(OutboxEvent, bool)>,
+        _recent: Vec<(ChatId, RecentMessage)>,
         now: UnixMillis,
     ) -> Result<Vec<String>, StoreError> {
         let keys = events.iter().map(|(event, _)| event.key.clone()).collect();

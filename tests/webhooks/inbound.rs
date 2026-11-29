@@ -11,7 +11,7 @@ use fastwa_core::port::{
 };
 use fastwa_store::{MasterKey, Store};
 use fastwa_tests::fakes::{FakeClock, FakeOutbox, FakeStats, fixture_me};
-use fastwa_whatsapp::{Inbound, commit_inbound, commit_inbound_with};
+use fastwa_whatsapp::{DownloadSlots, Inbound, commit_inbound, commit_inbound_with};
 use rusqlite::Connection;
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -95,11 +95,11 @@ async fn open() -> (tempfile::TempDir, Arc<Store>) {
 fn gate(store: &Arc<Store>, stats: &Arc<FakeStats>) -> Inbound {
     Inbound {
         outbox: store.clone(),
-        recent: store.clone(),
         clock: Arc::new(FakeClock::new(NOW)),
         capacity: Arc::new(Capacity::new(stats.clone())),
         files: None,
         download_timeout: DOWNLOAD_TIMEOUT,
+        downloads: DownloadSlots::default(),
     }
 }
 
@@ -497,5 +497,60 @@ async fn a_held_media_message_keeps_its_place_between_plain_ones_of_the_same_cha
             "3EB0000000000032",
             "3EB0000000000032"
         ]
+    );
+}
+
+#[tokio::test]
+async fn inbound_media_downloads_run_at_a_bounded_concurrency() {
+    let (_dir, store) = open().await;
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let inbound = gated(&store, &intake);
+    for number in 0..50 {
+        receive_image_with(&inbound, &format!("3EB00000000001{number:02}")).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert_eq!(
+        intake.started.load(Ordering::SeqCst),
+        fastwa_whatsapp::CONCURRENT_DOWNLOADS
+    );
+    for _ in 0..50 {
+        intake.gate.notify_one();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    for _ in 0..200 {
+        if intake.started.load(Ordering::SeqCst) == 50 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!(
+        "the waiting downloads never ran: {}",
+        intake.started.load(Ordering::SeqCst)
+    );
+}
+
+#[tokio::test]
+async fn a_batch_of_twenty_messages_commits_in_one_writer_job() {
+    let (_dir, store) = open().await;
+    let batch: Vec<InboundMessage> = (0..20)
+        .map(|number| {
+            inbound(
+                Jid::pn("628000000001"),
+                &format!("3EB00000000002{number:02}"),
+            )
+        })
+        .collect();
+    let before = store.commit_count();
+
+    commit_inbound(&gate(&store, &Arc::default()), &session(), &batch, None)
+        .await
+        .unwrap();
+
+    assert_eq!(store.commit_count() - before, 1);
+    let chat = ChatId::try_from("628000000001@c.us").unwrap();
+    assert_eq!(
+        store.recent(&session(), &chat, 100).await.unwrap().len(),
+        20
     );
 }

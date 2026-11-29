@@ -58,9 +58,9 @@
 - `fastwa-whatsapp` events: the library hands events to the adapter through a mailbox of 256 and drops
   an event when it is full. `main` installs the library's inbound durability hook, so inbound messages
   skip the mailbox and are written to the outbox before they are acknowledged.
-- `fastwa-whatsapp` inbound: the hook writes the outbox batch and then the recent-ids rows in two
-  commits. A failure between them returns an error, WhatsApp redelivers, and both writes are idempotent.
-  A refusal on a nearly full disk reaches the library as an error and leaves no log line of ours.
+- `fastwa-whatsapp` inbound: the hook writes the outbox batch, the Signal state and the recent-ids
+  rows in one commit, and downloads media at most 8 at a time across the worker. A refusal on a nearly
+  full disk reaches the library as an error and leaves no log line of ours.
 - `fastwa-core` events: `body` is empty for a message with no text or caption. `to` of `message.ack` is
   always `null`; WAHA may fill it with the account's id.
   A phone-sent message always reads `source: "app"`. `message.edited` and `message.revoked` build their

@@ -133,6 +133,29 @@ async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError>
         "Events moved to the dead-letter table since this process started.",
     );
     page.sample("fastwa_webhook_dead_total", app.store.dead_letters_moved());
+    page.gauge(
+        "fastwa_outbox_bytes",
+        "Bytes the outbox holds, sealed bodies plus 256 a row.",
+        app.store.outbox_bytes(),
+    );
+    page.family(
+        "fastwa_outbox_undecodable_total",
+        "counter",
+        "Outbox rows that could not be opened and moved to the dead letters.",
+    );
+    page.sample(
+        "fastwa_outbox_undecodable_total",
+        app.store.outbox_undecodable(),
+    );
+    page.family(
+        "fastwa_outbox_commit_failed_total",
+        "counter",
+        "Failed attempts to queue an event from a session loop.",
+    );
+    page.sample(
+        "fastwa_outbox_commit_failed_total",
+        app.sessions.queue_failures(),
+    );
     if let Ok(last) = app.store.last_backup_at().await {
         page.gauge(
             "fastwa_last_backup_timestamp_seconds",

@@ -12,7 +12,10 @@ mod transport;
 
 pub use backend::SessionBackend;
 pub use events::{ends_connection, identity, map_event};
-pub use inbound::{Inbound, InboundError, InboundHook, commit_inbound, commit_inbound_with};
+pub use inbound::{
+    CONCURRENT_DOWNLOADS, DownloadSlots, Inbound, InboundError, InboundHook, commit_inbound,
+    commit_inbound_with,
+};
 pub use media::{
     ClientDownloader, SpoolSource, SpoolWriter, download_to_spool, message_for, stage_encrypted,
     video_options, voice_options,

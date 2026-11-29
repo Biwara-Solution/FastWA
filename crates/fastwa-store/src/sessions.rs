@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
 use fastwa_core::port::{
-    FailureReason, Me, Redacted, SessionProxies, SessionRecord, SessionStore, StoreError,
+    FailureReason, Me, OutboxEvent, Redacted, SessionProxies, SessionRecord, SessionStore,
+    StoreError, UnixMillis,
 };
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Value, json};
@@ -262,6 +263,48 @@ impl SessionStore for Store {
             Ok(())
         })
         .await?;
+        Ok(())
+    }
+
+    async fn set_state(
+        &self,
+        name: &SessionName,
+        status: SessionStatus,
+        me: Option<&Me>,
+        reason: Option<FailureReason>,
+        events: Vec<OutboxEvent>,
+        now: UnixMillis,
+    ) -> Result<(), StoreError> {
+        let status = status_text(status)?;
+        let me = me
+            .map(|me| {
+                let plain = json!({"id": me.id.as_str(), "pushName": me.push_name.expose()});
+                self.seal_secret(ME_COLUMN, name.as_str(), plain.to_string().as_bytes())
+            })
+            .transpose()?;
+        let reason = reason
+            .map(|reason| {
+                let plain = serde_json::to_vec(&reason).map_err(Error::from)?;
+                self.seal_secret(REASON_COLUMN, name.as_str(), &plain)
+            })
+            .transpose()?;
+        let prepared = self.prepare_commit(name, &[], events, now)?;
+        let text = name.as_str().to_owned();
+        let inserted = self
+            .write(move |conn| {
+                let changed = conn.execute(
+                    "UPDATE sessions SET status = ?2, me = ?3, reason = ?4 WHERE name = ?1",
+                    (text, status, me, reason),
+                )?;
+                if changed == 0 {
+                    return Err(Error::NoSuchSession);
+                }
+                prepared
+                    .write_keys(conn)
+                    .map(|inserted| (prepared.stamp(), inserted))
+            })
+            .await?;
+        self.record_inserted(inserted.0, &inserted.1);
         Ok(())
     }
 

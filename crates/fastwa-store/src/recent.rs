@@ -9,8 +9,42 @@ const SWEEP_CHUNK: i64 = 5_000;
 
 const CHAT_LABEL: &str = "recent_messages.chat";
 
+pub(crate) type SealedRecent = (Vec<u8>, String, bool, i64);
+
 fn seconds(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+impl Store {
+    pub(crate) fn seal_recent(
+        &self,
+        rows: &[(ChatId, RecentMessage)],
+    ) -> Result<Vec<SealedRecent>, Error> {
+        rows.iter()
+            .map(|(chat, message)| {
+                Ok((
+                    self.keyed_hash(CHAT_LABEL, chat.as_str())?,
+                    message.id.as_str().to_owned(),
+                    message.from_me,
+                    seconds(message.at_secs),
+                ))
+            })
+            .collect()
+    }
+}
+
+pub(crate) fn insert_recent(
+    conn: &rusqlite::Connection,
+    session: &str,
+    rows: &[SealedRecent],
+) -> Result<(), Error> {
+    let mut statement = conn.prepare_cached(
+        "INSERT OR REPLACE INTO recent_messages (session, chat, id, from_me, at)          VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for (chat, id, from_me, at) in rows {
+        statement.execute((session, chat, id, from_me, at))?;
+    }
+    Ok(())
 }
 
 #[async_trait]

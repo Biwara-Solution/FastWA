@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -20,6 +21,8 @@ pub const DEFAULT_START_DEADLINE: Duration = Duration::from_secs(60);
 pub const BACKOFF_FLOOR: Duration = Duration::from_secs(2);
 pub const BACKOFF_CAP: Duration = Duration::from_secs(300);
 const STORE_ATTEMPTS: u32 = 5;
+const QUEUE_ATTEMPTS: u32 = 3;
+pub const STABLE_CONNECTION: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -119,8 +122,9 @@ pub struct Sessions {
     qr_slots: QrSlots,
     presence: PresenceBook,
     states: Mutex<HashMap<SessionName, SessionState>>,
-    turns: AsyncMutex<()>,
+    turns: Mutex<HashMap<SessionName, Arc<AsyncMutex<()>>>>,
     changed: Notify,
+    queue_failures: AtomicU64,
 }
 
 impl Sessions {
@@ -144,9 +148,24 @@ impl Sessions {
             qr_slots: QrSlots::default(),
             presence: PresenceBook::default(),
             states: Mutex::new(HashMap::new()),
-            turns: AsyncMutex::new(()),
+            turns: Mutex::new(HashMap::new()),
             changed: Notify::new(),
+            queue_failures: AtomicU64::new(0),
         }
+    }
+
+    #[must_use]
+    pub fn queue_failures(&self) -> u64 {
+        self.queue_failures.load(Ordering::Relaxed)
+    }
+
+    fn turn(&self, name: &SessionName) -> Arc<AsyncMutex<()>> {
+        self.turns
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(name.clone())
+            .or_default()
+            .clone()
     }
 
     #[must_use]
@@ -179,6 +198,10 @@ impl Sessions {
 
     pub fn forget(&self, name: &SessionName) {
         self.states
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
+        self.turns
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(name);
@@ -232,6 +255,7 @@ impl Sessions {
     pub async fn run(&self, name: &SessionName) -> Result<(), SessionError> {
         let mut attempt = 0u32;
         loop {
+            let mut connected_at: Option<UnixMillis> = None;
             self.settle(name, Input::Start).await?;
             let mut slot = self.start_slots.acquire().await.ok();
             let mut deadline = self.clock.sleep(self.start_deadline);
@@ -255,11 +279,19 @@ impl Sessions {
                         Some(ProtocolEvent::Connected(me)) => {
                             slot = None;
                             waiting = false;
-                            attempt = 0;
+                            connected_at = Some(self.clock.now_millis());
                             self.settle(name, Input::Connected(me)).await?;
                         }
                         Some(ProtocolEvent::LoggedOut { reason }) => {
                             self.settle(name, Input::LoggedOut(reason)).await?;
+                            return Ok(());
+                        }
+                        Some(ProtocolEvent::Disconnected {
+                            reason: FailureReason::StreamReplaced,
+                        }) => {
+                            let _ = self.protocol.stop(name).await;
+                            self.settle(name, Input::LoggedOut(FailureReason::StreamReplaced))
+                                .await?;
                             return Ok(());
                         }
                         Some(ProtocolEvent::Disconnected { reason }) => break reason,
@@ -279,6 +311,13 @@ impl Sessions {
             };
             drop(slot);
             let _ = self.protocol.stop(name).await;
+            let stable = connected_at.is_some_and(|at| {
+                self.clock.now_millis().saturating_sub(at)
+                    >= u64::try_from(STABLE_CONNECTION.as_millis()).unwrap_or(u64::MAX)
+            });
+            if stable {
+                attempt = 0;
+            }
             self.settle(name, Input::Dropped(reason)).await?;
             self.clock
                 .sleep(backoff(attempt, self.jitter.fraction()))
@@ -331,14 +370,21 @@ impl Sessions {
     }
 
     async fn transition(&self, name: &SessionName, input: Input) -> Result<(), SessionError> {
-        let _turn = self.turns.lock().await;
+        let turn = self.turn(name);
+        let _turn = turn.lock().await;
         let Some(next) = self.state(name).apply(&input) else {
             return Ok(());
         };
         let (status, me, reason) = (next.status, next.me.clone(), next.reason);
-        self.store.set_status(name, status).await?;
-        self.store.set_me(name, me.as_ref()).await?;
-        self.store.set_reason(name, reason).await?;
+        let now = self.clock.now_millis();
+        let events = if self.outbox.is_some() {
+            vec![status_event(name, status, now, me.as_ref(), reason)]
+        } else {
+            Vec::new()
+        };
+        self.store
+            .set_state(name, status, me.as_ref(), reason, events, now)
+            .await?;
         self.states
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -350,21 +396,27 @@ impl Sessions {
         if matches!(status, S::Stopped | S::Failed) {
             self.presence.forget(name);
         }
-        let now = self.clock.now_millis();
-        self.queue(
-            name,
-            vec![status_event(name, status, now, me.as_ref(), reason)],
-            now,
-        )
-        .await;
         Ok(())
     }
 
     async fn queue(&self, name: &SessionName, events: Vec<OutboxEvent>, now: UnixMillis) {
-        if let Some(outbox) = &self.outbox
-            && !events.is_empty()
-        {
-            let _ = outbox.commit(name, Vec::new(), events, now).await;
+        let Some(outbox) = &self.outbox else {
+            return;
+        };
+        if events.is_empty() {
+            return;
+        }
+        for attempt in 1..=QUEUE_ATTEMPTS {
+            let Err(error) = outbox.commit(name, Vec::new(), events.clone(), now).await else {
+                return;
+            };
+            self.queue_failures.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!(%error, attempt, "an event was not queued");
+            if attempt < QUEUE_ATTEMPTS {
+                self.clock
+                    .sleep(backoff(attempt - 1, self.jitter.fraction()))
+                    .await;
+            }
         }
     }
 }

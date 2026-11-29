@@ -40,7 +40,7 @@ Every route that returns a session returns this shape.
 | `connection_lost` | The connection dropped or closed. The session retries. |
 | `start_failed` | The worker could not start the session, for example because it could not read the session's proxy, or the session got no QR code and no connection within `FASTWA_START_DEADLINE_SECONDS` (60 by default). The session retries. |
 | `client_outdated` | WhatsApp says the client version is too old. The session retries. |
-| `stream_replaced` | The same account logged in somewhere else. The session retries. |
+| `stream_replaced` | The same account logged in somewhere else. The session stays `FAILED` and does not retry; start it again once the other login is gone. |
 | `pair_failed` | Linking the phone failed. The session retries. |
 | `qr_expired` | The QR codes ran out before anyone scanned one. The session retries. |
 | `logged_out` | The account was logged out from the phone or by WhatsApp. The session stays `FAILED` until you start it again, and it needs a new scan. |
