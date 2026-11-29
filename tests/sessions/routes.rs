@@ -525,3 +525,31 @@ async fn shutdown_stops_many_sessions_side_by_side_inside_the_window() {
         .count();
     assert_eq!(stopped, 32);
 }
+
+#[tokio::test]
+async fn a_logout_after_the_phone_unlinked_the_device_leaves_the_session_stopped() {
+    let rig = rig(false).await;
+    rig.protocol.keep_events_open();
+    created(&rig, "alpha", true).await;
+    rig.wait_working("alpha").await;
+    rig.protocol
+        .emit(
+            &name("alpha"),
+            fastwa_core::port::ProtocolEvent::LoggedOut {
+                reason: fastwa_core::port::FailureReason::LoggedOut,
+            },
+        )
+        .await;
+    for _ in 0..200 {
+        if status_of(&rig, "alpha").await == "FAILED" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(status_of(&rig, "alpha").await, "FAILED");
+
+    let (status, _) = rig.post("/api/sessions/alpha/logout", &json!({})).await;
+
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(status_of(&rig, "alpha").await, "STOPPED");
+}

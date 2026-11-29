@@ -115,7 +115,7 @@ Signs: `FastwaSessionsNotWorking` fires, `fastwa_sessions{status="FAILED"}` jump
 1. List them with `curl -s "$WORKER/api/sessions?all=true" -H "X-Api-Key: $ADMIN_KEY"` and group them by `reason`. Sessions with status `STOPPED` were stopped on purpose and are not part of the incident.
 2. Rule out the worker. If the `FAILED` sessions share a proxy, the proxy is the cause: a session with a proxy never connects directly and retries through the proxy only. Fix the proxy, then call `POST /api/sessions/{name}/restart` for a few sessions at a time.
 3. Do not restart a banned account in a loop. Every start is another login from the same client and can lengthen a temporary restriction. Wait for the time the phone shows, then restart once.
-4. A session whose device was unlinked cannot reconnect. Call `POST /api/sessions/{name}/logout`, which clears its keys and waits in `SCAN_QR_CODE`, then pair it again with `GET /api/{session}/auth/qr` or `POST /api/{session}/auth/request-code`.
+4. A session whose device was unlinked cannot reconnect. Call `POST /api/sessions/{name}/logout`, which clears its keys and leaves the session `STOPPED` (its loop ended with the logout). Then call `POST /api/sessions/{name}/start`, and pair it again with `GET /api/{session}/auth/qr` or `POST /api/{session}/auth/request-code`; the QR route answers `422` until the session waits in `SCAN_QR_CODE`.
 5. After each new pairing Wavely takes a backup. Check that `fastwa_last_backup_timestamp_seconds` moved.
 6. If every session of the worker failed within minutes and no phone shows an unlink or a ban, suspect a client version that WhatsApp retired. Leave the worker running, do not restart sessions in bulk, and ship a build whose library version fixes it.
 
