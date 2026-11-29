@@ -134,8 +134,8 @@ fn config_reads_waha_names_and_applies_defaults() {
     assert_eq!(defaults.admin_key.expose(), ADMIN_KEY);
     assert_eq!(defaults.worker_id, None);
 
-    let aliased = lookup(&[("WHATSAPP_API_KEY", "other"), ("WAHA_WORKER_ID", "w1")]).unwrap();
-    assert_eq!(aliased.admin_key.expose(), "other");
+    let aliased = lookup(&[("WHATSAPP_API_KEY", ALIASED_KEY), ("WAHA_WORKER_ID", "w1")]).unwrap();
+    assert_eq!(aliased.admin_key.expose(), ALIASED_KEY);
     assert_eq!(aliased.worker_id.as_deref(), Some("w1"));
 }
 
@@ -275,4 +275,20 @@ fn the_signal_cache_setting_has_no_default_and_refuses_zero() {
     let set = lookup(&[("FASTWA_SIGNAL_CACHE_BYTES", "1048576")]).unwrap();
     assert_eq!(set.signal_cache_bytes, Some(1_048_576));
     assert!(lookup(&[("FASTWA_SIGNAL_CACHE_BYTES", "0")]).is_err());
+}
+
+const ALIASED_KEY: &str = "0123456789abcdef0123456789abcdef-aliased";
+
+#[test]
+fn an_admin_key_shorter_than_32_characters_is_refused_at_start() {
+    let short = "x".repeat(31);
+    assert!(matches!(
+        lookup(&[("WAHA_API_KEY", short.as_str())]),
+        Err(fastwa_server::config::ConfigError::Invalid {
+            name: "WAHA_API_KEY",
+            ..
+        })
+    ));
+    let exact = "x".repeat(32);
+    assert!(lookup(&[("WAHA_API_KEY", exact.as_str())]).is_ok());
 }

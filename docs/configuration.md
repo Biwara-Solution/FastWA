@@ -6,7 +6,7 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `WAHA_API_KEY` | none, required | The worker's admin API key. `WHATSAPP_API_KEY` is read when this is empty. It is hashed into the store at every start, so changing it rotates the key. |
+| `WAHA_API_KEY` | none, required | The worker's admin API key. `WHATSAPP_API_KEY` is read when this is empty. It must be at least 32 characters: a shorter key stops the start, because every backup carries its Argon2id hash and a short key could be guessed offline. It is hashed into the store at every start, so changing it rotates the key. |
 | `WAHA_API_KEY_FILE` | empty | Path of a file that holds the admin API key. When set, FastWA reads the key from the file, drops trailing whitespace and ignores `WAHA_API_KEY` and `WHATSAPP_API_KEY`. See [Secrets from files](#secrets-from-files). |
 | `WAHA_WORKER_ID` | empty | Reported as `worker.id` by `GET /api/server/version`. |
 | `FASTWA_BIND` | `0.0.0.0:3000` | Address and port to listen on. |

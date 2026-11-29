@@ -25,6 +25,7 @@ const DEFAULT_MAX_MEDIA_BYTES: u64 = 25 * 1024 * 1024;
 const DEFAULT_SPOOL_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const DEFAULT_FILES_LIFETIME_SECONDS: u64 = 600;
 const DEFAULT_MEDIA_DOWNLOAD_TIMEOUT_SECONDS: u64 = 120;
+pub const MIN_ADMIN_KEY_LENGTH: usize = 32;
 const DEFAULT_BASE_URL: &str = "http://localhost:3000";
 const DEFAULT_FFMPEG_PATH: &str = "/usr/local/bin/ffmpeg";
 const DEFAULT_SCRATCH_DIR: &str = "/scratch";
@@ -295,6 +296,12 @@ impl Config {
         .ok_or(ConfigError::Missing {
             name: "WAHA_API_KEY",
         })?;
+        if admin_key.trim().chars().count() < MIN_ADMIN_KEY_LENGTH {
+            return Err(ConfigError::Invalid {
+                name: "WAHA_API_KEY",
+                reason: "must be at least 32 characters",
+            });
+        }
         let master_key = master_key_secret(&lookup, &mut loose_secret_files)?;
         Ok(Self {
             bind: parsed(&lookup, "FASTWA_BIND", DEFAULT_BIND)?,
