@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
@@ -28,6 +29,7 @@ use crate::proxy::ProxyEndpoint;
 use crate::transport::{Dialer, SessionTransport, TcpDialer};
 
 const EVENT_QUEUE: usize = 256;
+const UNLINK_WAIT: Duration = Duration::from_secs(10);
 const WATCHED: [EventKind; 16] = [
     EventKind::Connected,
     EventKind::Disconnected,
@@ -92,17 +94,25 @@ async fn forward(event: &Event, client: &Arc<Client>, events: &mpsc::Sender<Prot
     }
 }
 
-async fn unlink(client: &Client) -> Result<(), ProtocolError> {
-    let Some(jid) = client.pn().filter(|_| client.is_connected()) else {
+async fn unlink(client: &Client, wait: Duration) -> Result<(), ProtocolError> {
+    let Some(jid) = client.pn() else {
         return Ok(());
     };
+    if client.wait_for_connected(wait).await.is_err() {
+        tracing::warn!("the device was not unlinked: the session is not connected");
+        return Err(ProtocolError::Failed(
+            "could not reach whatsapp to unlink the device".into(),
+        ));
+    }
     client
         .execute(RemoveCompanionDeviceSpec::new(&jid))
         .await
         .map_err(|error| {
             tracing::warn!(error = %failure(&error), "the device was not unlinked");
             ProtocolError::Failed("could not unlink the device".into())
-        })
+        })?;
+    tracing::info!("the device was unlinked");
+    Ok(())
 }
 
 enum Route {
@@ -117,6 +127,7 @@ pub struct WhatsappProtocol {
     proxies: Arc<dyn SessionProxies>,
     dialer: Arc<dyn Dialer>,
     websocket_url: Option<String>,
+    unlink_wait: Duration,
     running: Mutex<HashMap<SessionName, BotHandle>>,
 }
 
@@ -132,6 +143,7 @@ impl WhatsappProtocol {
             dialer: Arc::new(TcpDialer),
             inbound: None,
             websocket_url: None,
+            unlink_wait: UNLINK_WAIT,
             running: Mutex::default(),
         }
     }
@@ -145,6 +157,12 @@ impl WhatsappProtocol {
     #[must_use]
     pub fn with_websocket_url(mut self, url: String) -> Self {
         self.websocket_url = Some(url);
+        self
+    }
+
+    #[must_use]
+    pub fn with_unlink_wait(mut self, wait: Duration) -> Self {
+        self.unlink_wait = wait;
         self
     }
 
@@ -256,10 +274,12 @@ impl Protocol for WhatsappProtocol {
     }
 
     async fn logout(&self, session: &SessionName) -> Result<(), ProtocolError> {
-        if let Ok(client) = self.client(session) {
-            unlink(&client).await?;
-        }
+        let unlinked = match self.client(session) {
+            Ok(client) => unlink(&client, self.unlink_wait).await,
+            Err(_) => Ok(()),
+        };
         self.stop(session).await?;
+        unlinked?;
         self.state.clear(session).await.map_err(|error| {
             tracing::warn!(%error, "could not clear the session state");
             ProtocolError::Failed("could not clear session state".into())
