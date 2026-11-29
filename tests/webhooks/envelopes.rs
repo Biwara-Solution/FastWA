@@ -401,3 +401,15 @@ fn the_linked_accounts_side_of_a_message_carries_me_when_it_is_known() {
     assert_eq!(body(envelope)["payload"]["after"]["from"], own);
     assert_eq!(body(envelope)["payload"]["after"]["to"], peer);
 }
+
+#[test]
+fn two_receipts_for_the_same_message_and_level_share_one_event_id() {
+    let ack = fastwa_core::port::ProtocolEvent::Ack {
+        id: MessageId::try_from("3EB0000000000030").unwrap(),
+        chat: ChatId::try_from("628000000001@c.us").unwrap(),
+        level: fastwa_core::port::AckLevel::Read,
+    };
+    let first = fastwa_core::events::outbox_events(&session(), &ack, 1_000, None);
+    let again = fastwa_core::events::outbox_events(&session(), &ack, 9_000, None);
+    assert_eq!(first[0].key, again[0].key);
+}

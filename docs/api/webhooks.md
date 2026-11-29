@@ -44,7 +44,7 @@ The two `X-Webhook-Hmac` headers are left out when the session has no `hmac.key`
 | Field | Meaning |
 | --- | --- |
 | `id` | `evt_` and 26 hex characters. The same inbound message always gets the same `id`, on every attempt and after a crash. |
-| `timestamp` | When the event happened, in Unix milliseconds. For a message it is the message time. For an ack, a presence change and a status change it is the time FastWA saw it. It never changes between attempts. |
+| `timestamp` | When the event happened, in Unix milliseconds. For a message it is the message time. For an ack, a presence change and a status change it is the time FastWA saw it. It never changes between attempts. A `presence.update` event is a hint, not a record: it has no chat lane, so it never holds a message back, and a worker drops one that is still undelivered after 30 seconds. A `message.ack` has one event id for a message, a chat and a level, so a receipt seen twice is one event. |
 | `sentAt` | When this attempt was made, in Unix milliseconds. Set and signed again on every attempt, so a receiver can check freshness on `sentAt` and keep `timestamp` as the event time. |
 | `event` | One of the events below. |
 | `session` | The session name. |

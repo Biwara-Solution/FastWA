@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fastwa_core::domain::SessionName;
 use fastwa_core::events::hex;
-use fastwa_core::port::{Clock, Outbox, OutboxEntry, SessionStore, UnixMillis};
+use fastwa_core::port::{Clock, Outbox, OutboxEntry, SessionStore, StoreError, UnixMillis};
 use fastwa_core::sessions::Jitter;
 use fastwa_core::webhooks::{
-    DELIVERED_KEPT, MAX_IN_FLIGHT, OUTBOX_CAP_BYTES, RETRY_WINDOW, SESSION_BURST,
-    SESSION_PER_SECOND, TokenBucket, retry_delay, sign,
+    DELIVERED_KEPT, MAX_IN_FLIGHT, OUTBOX_CAP_BYTES, PRESENCE_EVENT, PRESENCE_MAX_AGE,
+    RETRY_WINDOW, SESSION_BURST, SESSION_PER_SECOND, TokenBucket, retry_delay, sign,
 };
 use fastwa_store::Store;
 use serde_json::{Value, json};
@@ -17,11 +17,13 @@ use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver
 use ureq::unversioned::transport::DefaultConnector;
 
 use crate::config::WebhookAllow;
+use crate::webhook_stats::{Failure, WebhookStats};
 
 const POLL: Duration = Duration::from_millis(200);
 const COMPACT_EVERY: Duration = Duration::from_mins(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const STORE_RETRY: Duration = Duration::from_secs(5);
+const TARGET_TTL: Duration = Duration::from_secs(5);
 const HMAC_ALGORITHM: &str = "sha512";
 const FILES_PATH: &str = "/api/files/";
 
@@ -62,7 +64,18 @@ struct Target {
     hmac_key: Option<String>,
     previous_hmac_key: Option<String>,
     metadata: Value,
+    events: Option<Vec<String>>,
 }
+
+impl Target {
+    fn subscribed(&self, event: &str) -> bool {
+        self.events
+            .as_ref()
+            .is_none_or(|events| events.is_empty() || events.iter().any(|name| name == event))
+    }
+}
+
+type CachedTarget = (Instant, Option<Arc<Target>>);
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -72,11 +85,21 @@ fn millis(duration: Duration) -> UnixMillis {
     UnixMillis::try_from(duration.as_millis()).unwrap_or(UnixMillis::MAX)
 }
 
-fn classify(status: Option<u16>) -> Outcome {
-    match status {
-        Some(200..=299) => Outcome::Delivered,
-        Some(400..=499) if status != Some(429) => Outcome::DeadLetter,
-        _ => Outcome::Retry,
+fn classify(result: Result<u16, Failure>) -> (Outcome, Option<Failure>) {
+    match result {
+        Ok(200..=299) => (Outcome::Delivered, None),
+        Ok(429) => (Outcome::Retry, Some(Failure::Status429)),
+        Ok(400..=499) => (Outcome::DeadLetter, Some(Failure::Status4xx)),
+        Ok(_) => (Outcome::Retry, Some(Failure::Status5xx)),
+        Err(failure) => (Outcome::Retry, Some(failure)),
+    }
+}
+
+fn failure_of(error: &ureq::Error) -> Failure {
+    match error {
+        ureq::Error::Timeout(_) => Failure::Timeout,
+        ureq::Error::HostNotFound => Failure::ResolveRefused,
+        _ => Failure::Connect,
     }
 }
 
@@ -101,15 +124,15 @@ fn post(
     url: &str,
     headers: Vec<(&'static str, String)>,
     body: &str,
-) -> Option<u16> {
+) -> Result<u16, Failure> {
     let mut request = agent.post(url);
     for (name, value) in headers {
         request = request.header(name, value);
     }
     request
         .send(body)
-        .ok()
         .map(|response| response.status().as_u16())
+        .map_err(|error| failure_of(&error))
 }
 
 pub struct WebhookSender {
@@ -122,6 +145,10 @@ pub struct WebhookSender {
     buckets: Mutex<HashMap<SessionName, TokenBucket>>,
     wake: Notify,
     file_lifetime: Option<Duration>,
+    stats: Arc<WebhookStats>,
+    targets: Mutex<HashMap<SessionName, CachedTarget>>,
+    held_back: Mutex<HashMap<u64, UnixMillis>>,
+    last_failure: Mutex<HashMap<SessionName, Option<Failure>>>,
 }
 
 impl WebhookSender {
@@ -152,7 +179,22 @@ impl WebhookSender {
             buckets: Mutex::default(),
             wake: Notify::new(),
             file_lifetime: None,
+            stats: Arc::default(),
+            targets: Mutex::default(),
+            held_back: Mutex::default(),
+            last_failure: Mutex::default(),
         }
+    }
+
+    #[must_use]
+    pub fn stats(&self) -> &Arc<WebhookStats> {
+        &self.stats
+    }
+
+    #[must_use]
+    pub fn with_stats(mut self, stats: Arc<WebhookStats>) -> Self {
+        self.stats = stats;
+        self
     }
 
     #[must_use]
@@ -208,7 +250,12 @@ impl WebhookSender {
         if free == 0 {
             return 0;
         }
-        let in_flight: Vec<u64> = locked(&self.in_flight).keys().copied().collect();
+        let mut in_flight: Vec<u64> = locked(&self.in_flight).keys().copied().collect();
+        {
+            let mut held_back = locked(&self.held_back);
+            held_back.retain(|_, until| *until > now);
+            in_flight.extend(held_back.keys().copied());
+        }
         match self.store.due_for(now, free, free, &in_flight).await {
             Ok(entries) => self.launch(entries, now),
             Err(error) => {
@@ -275,74 +322,140 @@ impl WebhookSender {
             .try_take(now)
     }
 
-    async fn target(&self, entry: &OutboxEntry) -> Result<Option<Target>, ()> {
-        let session = &entry.event.session;
-        let network = self.store.session_network(session).map_err(|_| ())?;
-        let record = SessionStore::get(&*self.store, session)
-            .await
-            .map_err(|_| ())?;
-        let (Some(network), Some(record)) = (network, record) else {
-            return Ok(None);
-        };
-        let Some(url) = network.webhook_url else {
-            return Ok(None);
-        };
-        let config: Value = serde_json::from_str(&record.config).unwrap_or(Value::Null);
-        let subscribed = config["webhooks"][0]["events"]
-            .as_array()
-            .is_none_or(|events| {
-                events.is_empty() || events.iter().any(|name| name == entry.event.event.as_str())
-            });
-        if !subscribed {
-            return Ok(None);
+    async fn target(&self, session: &SessionName) -> Result<Option<Arc<Target>>, StoreError> {
+        if let Some((at, found)) = locked(&self.targets).get(session)
+            && at.elapsed() < TARGET_TTL
+        {
+            return Ok(found.clone());
         }
-        Ok(Some(Target {
-            url,
-            hmac_key: network.webhook_hmac_key.map(|key| key.expose().to_owned()),
-            previous_hmac_key: network
-                .webhook_hmac_previous
-                .map(|key| key.expose().to_owned()),
-            metadata: config["metadata"].clone(),
-        }))
+        let network = self.store.session_network(session)?;
+        let record = SessionStore::get(&*self.store, session).await?;
+        let found = match (network, record) {
+            (Some(network), Some(record)) => network.webhook_url.map(|url| {
+                let config: Value = serde_json::from_str(&record.config).unwrap_or(Value::Null);
+                Arc::new(Target {
+                    url,
+                    hmac_key: network.webhook_hmac_key.map(|key| key.expose().to_owned()),
+                    previous_hmac_key: network
+                        .webhook_hmac_previous
+                        .map(|key| key.expose().to_owned()),
+                    metadata: config["metadata"].clone(),
+                    events: config["webhooks"][0]["events"].as_array().map(|events| {
+                        events
+                            .iter()
+                            .filter_map(|name| name.as_str().map(str::to_owned))
+                            .collect()
+                    }),
+                })
+            }),
+            _ => None,
+        };
+        locked(&self.targets).insert(session.clone(), (Instant::now(), found.clone()));
+        Ok(found)
+    }
+
+    fn store_failed(&self, entry: &OutboxEntry, error: &StoreError) {
+        self.stats.store_error();
+        tracing::warn!(%error, event_id = %entry.event.key, "the outbox could not be updated");
+    }
+
+    fn defer(&self, entry: &OutboxEntry, until: UnixMillis, result: Result<(), StoreError>) {
+        if let Err(error) = result {
+            self.store_failed(entry, &error);
+            locked(&self.held_back).insert(entry.id, until);
+        }
+    }
+
+    fn note_failure(&self, entry: &OutboxEntry, failure: Option<Failure>) {
+        let previous = locked(&self.last_failure).insert(entry.event.session.clone(), failure);
+        if previous.flatten() == failure {
+            return;
+        }
+        match failure {
+            Some(kind) => tracing::warn!(
+                session = %entry.event.session,
+                event_id = %entry.event.key,
+                attempt = entry.attempts.saturating_add(1),
+                kind = kind.name(),
+                "webhook delivery is failing"
+            ),
+            None => tracing::info!(session = %entry.event.session, "webhook delivery recovered"),
+        }
+    }
+
+    async fn dead(&self, entry: &OutboxEntry) {
+        self.stats.dead_lettered();
+        if let Err(error) = self.store.dead_letter(entry.id).await {
+            self.store_failed(entry, &error);
+        }
     }
 
     async fn deliver(&self, entry: &OutboxEntry) {
         let now = self.clock.now_millis();
-        if now.saturating_sub(entry.enqueued_at) >= millis(RETRY_WINDOW) {
-            let _ = self.store.dead_letter(entry.id).await;
+        let age = now.saturating_sub(entry.enqueued_at);
+        if age >= millis(RETRY_WINDOW) {
+            self.dead(entry).await;
             return;
         }
-        let outcome = match self.target(entry).await {
-            Err(()) => {
-                let _ = self
-                    .store
-                    .retry_at(entry.id, now.saturating_add(millis(STORE_RETRY)))
-                    .await;
+        if entry.event.event == PRESENCE_EVENT && age >= millis(PRESENCE_MAX_AGE) {
+            self.stats.presence_dropped();
+            if let Err(error) = self.store.delivered(entry.id, now).await {
+                self.store_failed(entry, &error);
+            }
+            return;
+        }
+        let target = match self.target(&entry.event.session).await {
+            Err(error) => {
+                self.store_failed(entry, &error);
+                let at = now.saturating_add(millis(STORE_RETRY));
+                self.defer(entry, at, self.store.retry_at(entry.id, at).await);
                 return;
             }
-            Ok(None) => Outcome::Delivered,
-            Ok(Some(target)) => classify(self.send(entry, &target, now).await),
+            Ok(target) => target.filter(|target| target.subscribed(&entry.event.event)),
         };
-        let _ = match outcome {
+        let (outcome, failure) = match target {
+            None => (Outcome::Delivered, None),
+            Some(target) => {
+                let started = Instant::now();
+                let result = self.send(entry, &target, now).await;
+                self.stats.observe(started.elapsed());
+                classify(result)
+            }
+        };
+        if let Some(failure) = failure {
+            self.stats.failed(failure);
+        }
+        self.note_failure(entry, failure);
+        match outcome {
             Outcome::Delivered => {
                 self.shorten_file(entry, now).await;
-                self.store.delivered(entry.id, now).await
+                self.stats.delivered();
+                if let Err(error) = self.store.delivered(entry.id, now).await {
+                    self.store_failed(entry, &error);
+                }
             }
-            Outcome::DeadLetter => self.store.dead_letter(entry.id).await,
+            Outcome::DeadLetter => self.dead(entry).await,
             Outcome::Retry => {
                 let delay = retry_delay(entry.attempts.saturating_add(1), self.jitter.fraction());
                 let at = now.saturating_add(millis(delay));
                 if at.saturating_sub(entry.enqueued_at) >= millis(RETRY_WINDOW) {
-                    self.store.dead_letter(entry.id).await
+                    self.dead(entry).await;
                 } else {
-                    self.store.retry_at(entry.id, at).await
+                    self.stats.retried();
+                    self.defer(entry, at, self.store.retry_at(entry.id, at).await);
                 }
             }
-        };
+        }
     }
 
-    async fn send(&self, entry: &OutboxEntry, target: &Target, now: UnixMillis) -> Option<u16> {
-        let mut envelope: Value = serde_json::from_str(entry.event.body.expose()).ok()?;
+    async fn send(
+        &self,
+        entry: &OutboxEntry,
+        target: &Target,
+        now: UnixMillis,
+    ) -> Result<u16, Failure> {
+        let mut envelope: Value =
+            serde_json::from_str(entry.event.body.expose()).map_err(|_| Failure::BadBody)?;
         envelope["sentAt"] = json!(now);
         if target
             .metadata
@@ -368,7 +481,6 @@ impl WebhookSender {
         let url = target.url.clone();
         tokio::task::spawn_blocking(move || post(&agent, &url, headers, &body))
             .await
-            .ok()
-            .flatten()
+            .map_err(|_| Failure::Connect)?
     }
 }

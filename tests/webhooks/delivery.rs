@@ -498,3 +498,76 @@ async fn a_failed_delivery_leaves_the_file_its_full_life() {
 
     assert!(file_lives_at(&rig, 601_000).await);
 }
+
+#[tokio::test]
+async fn each_failure_kind_moves_its_counter() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    rig.server.answer_next(&[500, 429, 410]);
+    queue(
+        &rig,
+        vec![
+            event("alpha", 1, "evt_a"),
+            event("alpha", 2, "evt_b"),
+            event("alpha", 3, "evt_c"),
+        ],
+    )
+    .await;
+    requests_reach(&rig, 3).await;
+    dead_letters_reach(&rig, 1).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let stats = rig.sender.stats();
+    use fastwa_server::webhook_stats::Failure;
+    assert_eq!(stats.failure_count(Failure::Status5xx), 1);
+    assert_eq!(stats.failure_count(Failure::Status429), 1);
+    assert_eq!(stats.failure_count(Failure::Status4xx), 1);
+    let attempts = stats.attempts();
+    assert_eq!(attempts[1], ("retry", 2));
+    assert_eq!(attempts[2], ("dead_letter", 1));
+}
+
+#[tokio::test]
+async fn a_stale_presence_event_is_dropped_and_never_holds_a_message() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    let mut presence = event("alpha", 1, "evt_presence");
+    presence.event = "presence.update".to_owned();
+    presence.chat = None;
+    rig.store
+        .commit(
+            &name("alpha"),
+            Vec::new(),
+            vec![presence],
+            rig.clock.now_millis() - 60_000,
+        )
+        .await
+        .unwrap();
+    queue(&rig, vec![event("alpha", 1, "evt_message")]).await;
+
+    let seen = requests_reach(&rig, 1).await;
+    nothing_more_than(&rig, 1).await;
+
+    assert_eq!(ids(&seen), ["evt_message"]);
+    assert_eq!(rig.sender.stats().presence_dropped_count(), 1);
+}
+
+#[tokio::test]
+async fn a_retry_that_cannot_be_saved_still_waits_out_its_backoff() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    Connection::open(rig.dir.path().join("fastwa.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_retry BEFORE UPDATE OF due_at ON outbox \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    rig.server.answer_next(&[500]);
+    queue(&rig, vec![event("alpha", 1, "evt_a")]).await;
+    requests_reach(&rig, 1).await;
+
+    nothing_more_than(&rig, 1).await;
+
+    assert!(rig.sender.stats().store_errors() >= 1);
+}

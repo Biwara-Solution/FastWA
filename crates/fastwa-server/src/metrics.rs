@@ -9,6 +9,7 @@ use std::fmt::{Display, Write};
 use crate::access::session_counts;
 use crate::error::ApiError;
 use crate::state::AppState;
+use crate::webhook_stats::{BUCKETS, Failure, WebhookStats};
 
 const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 const MILLIS: u64 = 1000;
@@ -34,6 +35,64 @@ impl Page {
         self.family(name, "gauge", help);
         self.sample(name, value);
     }
+}
+
+fn webhook_series(page: &mut Page, stats: &WebhookStats) {
+    page.family(
+        "fastwa_webhook_attempts_total",
+        "counter",
+        "Webhook deliveries settled, by outcome.",
+    );
+    for (outcome, count) in stats.attempts() {
+        page.sample(
+            &format!("fastwa_webhook_attempts_total{{outcome=\"{outcome}\"}}"),
+            count,
+        );
+    }
+    page.family(
+        "fastwa_webhook_failures_total",
+        "counter",
+        "Failed webhook attempts, by kind.",
+    );
+    for failure in Failure::ALL {
+        page.sample(
+            &format!("fastwa_webhook_failures_total{{kind=\"{}\"}}", failure.name()),
+            stats.failure_count(failure),
+        );
+    }
+    page.family(
+        "fastwa_webhook_store_errors_total",
+        "counter",
+        "Outbox updates the webhook sender could not write.",
+    );
+    page.sample("fastwa_webhook_store_errors_total", stats.store_errors());
+    page.family(
+        "fastwa_webhook_presence_dropped_total",
+        "counter",
+        "Presence events dropped for being older than 30 seconds.",
+    );
+    page.sample(
+        "fastwa_webhook_presence_dropped_total",
+        stats.presence_dropped_count(),
+    );
+    page.family(
+        "fastwa_webhook_duration_seconds",
+        "histogram",
+        "Time a webhook request took.",
+    );
+    let cumulative = stats.cumulative_buckets();
+    for (bound, count) in BUCKETS.iter().zip(cumulative) {
+        page.sample(
+            &format!("fastwa_webhook_duration_seconds_bucket{{le=\"{bound}\"}}"),
+            count,
+        );
+    }
+    page.sample(
+        "fastwa_webhook_duration_seconds_bucket{le=\"+Inf\"}",
+        cumulative[BUCKETS.len()],
+    );
+    page.sample("fastwa_webhook_duration_seconds_sum", stats.duration_sum_seconds());
+    page.sample("fastwa_webhook_duration_seconds_count", cumulative[BUCKETS.len()]);
 }
 
 pub fn router(state: AppState) -> Router {
@@ -156,6 +215,7 @@ async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError>
         "Signal key reads that went to SQLite.",
     );
     page.sample("fastwa_signal_cache_misses_total", cache.misses);
+    webhook_series(&mut page, &app.webhook_stats);
     page.family(
         "fastwa_store_commits_total",
         "counter",

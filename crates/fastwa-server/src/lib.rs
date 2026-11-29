@@ -38,6 +38,7 @@ pub mod spool;
 pub mod state;
 pub mod thumbnail;
 pub mod unseal;
+pub mod webhook_stats;
 pub mod webhooks;
 
 use axum::Router;

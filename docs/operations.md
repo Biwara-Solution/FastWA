@@ -48,6 +48,14 @@ Then start the worker with the master key that sealed the snapshot. A different 
 | `fastwa_outbox_oldest_pending_seconds` | Age of the oldest of them, 0 when none waits. |
 | `fastwa_webhook_dead_letters` | Dead-lettered events that nobody has replayed. |
 | `fastwa_webhook_dead_total` | Events moved to dead letters since the process started. |
+| `fastwa_webhook_attempts_total{outcome}` | Deliveries settled: `delivered`, `retry` or `dead_letter`. |
+| `fastwa_webhook_failures_total{kind}` | Failed attempts by `status_4xx`, `status_5xx`, `status_429`, `timeout`, `connect`, `resolve_refused` and `bad_body`. |
+| `fastwa_webhook_duration_seconds` | Histogram of the time a webhook request took. |
+| `fastwa_webhook_store_errors_total` | Outbox updates the sender could not write. The row waits out its backoff in memory. |
+| `fastwa_webhook_presence_dropped_total` | Presence events dropped for being older than 30 seconds at delivery. |
+| `fastwa_store_commits_total` | Group commits of the store writer; a flat counter on a busy worker means a stalled writer. |
+| `fastwa_signal_cache_bytes`, `fastwa_signal_cache_budget_bytes` | Fill and budget of the Signal key cache. |
+| `fastwa_signal_cache_hits_total`, `fastwa_signal_cache_misses_total` | Key reads served from the cache and from SQLite. |
 | `fastwa_outbox_bytes` | Bytes the outbox holds: sealed bodies plus 256 a row. Compaction starts past 1 GB. |
 | `fastwa_outbox_undecodable_total` | Rows whose body could not be opened and that moved to dead letters. |
 | `fastwa_outbox_commit_failed_total` | Failed attempts to queue an event from a session loop, which retries three times. |

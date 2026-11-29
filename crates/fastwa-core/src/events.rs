@@ -201,7 +201,6 @@ fn ack_events(
         chat.as_str(),
         id.as_str(),
         ack_name,
-        &now.to_string(),
     ]);
     vec![envelope(
         session,
@@ -341,7 +340,7 @@ fn presence_events(
     vec![envelope(
         session,
         me,
-        Some(chat),
+        None,
         "presence.update",
         &key,
         now,

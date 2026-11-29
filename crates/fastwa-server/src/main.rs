@@ -14,6 +14,7 @@ use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_
 use fastwa_server::files::{self, Files, open_spool};
 use fastwa_server::resources::{LinuxStats, refresh_or_keep};
 use fastwa_server::serve::{serve, terminate_signal};
+use fastwa_server::webhook_stats::WebhookStats;
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_server::{
     AppState, audit, hardening, healthcheck, logging, metrics, router, sandbox, sending, sessions,
@@ -98,6 +99,7 @@ async fn start_delivery(
     store: &Arc<Store>,
     clock: &Arc<SystemClock>,
     config: &Config,
+    stats: &Arc<WebhookStats>,
 ) -> JoinHandle<()> {
     match store
         .release_held(clock.now_millis(), clock.now_millis())
@@ -114,7 +116,8 @@ async fn start_delivery(
             Arc::new(SystemJitter),
             config.webhook_allow.clone(),
         )
-        .with_file_lifetime(config.files_lifetime),
+        .with_file_lifetime(config.files_lifetime)
+        .with_stats(stats.clone()),
     );
     tokio::spawn(sender.run())
 }
@@ -187,10 +190,12 @@ async fn run(config: Config) -> Result<(), StartError> {
         WhatsappProtocol::new(store.clone())
             .with_dialer(Arc::new(CheckedDialer::new(config.webhook_allow.clone())))
             .with_inbound(inbound));
-    let delivery = start_delivery(&store, &clock, &config).await;
+    let webhook_stats = Arc::new(WebhookStats::default());
+    let delivery = start_delivery(&store, &clock, &config, &webhook_stats).await;
     let mut state =
         AppState::with_files(config, store, protocol, clock.clone(), spool, files.clone()).await?;
     state.capacity = capacity.clone();
+    state.webhook_stats = webhook_stats;
     state.watched.watch("webhook sender", delivery.abort_handle());
     if !state.store.is_sealed() {
         sessions::resume(&state).await;
