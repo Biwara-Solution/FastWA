@@ -173,6 +173,20 @@ All 71,384 inbound events reached the receiver once. All 16,946 sends answered 2
 
 Before the fixes, with sessions up, RSS minus the 1.9 MB start was 25.9 MB, or 88 KB per session. About 19.5 MB of that was one Argon2 block, so FastWA's own state was about 20 KB per session. After the fixes the block is gone: sessions up is 9.9 MB, 7.9 MB over the 2.0 MB start, or 27 KB per session. The heap profile of the earlier run agrees: 4.5 MB live at the end, 15 KB per session. The design budgets 3 MB per session. The gap is the library, which the production workers have to size.
 
+### In a 384 MiB container
+
+2026-11-30, the commit `fix(media): conversion lane` and its parents. `docker run --memory 384m --memory-swap 384m --cpus 1`, the soak at 300 sessions for 15 minutes with a 5 minute warm-up, `MALLOC_ARENA_MAX=2`, cgroup v1 on Docker Desktop (the kernel reports `memory.usage_in_bytes`, which production's cgroup v2 reports as `memory.current`).
+
+| Measure | Value |
+| --- | --- |
+| Process RSS, sessions up | 11.7 MB |
+| Process RSS at the end | 21.1 MB (33 KB a session; growth after warm-up 7.3%) |
+| Container peak, `memory.max_usage_in_bytes` | 44.8 MB, of which about 21 MB page cache and 18 MB anonymous |
+| `memory.failcnt`, `oom_kill` | 0, 0 |
+| Events | 17,858 in, 17,858 out, none duplicated; 3,997 sends, none failed |
+
+One video conversion, measured with the image's ffmpeg on a 26.6 MB 1080p WebM of 36 seconds: ffmpeg's resident set peaked at 127.8 MB, it took 75 seconds on 2 CPUs, and `/scratch` held the 26.6 MB input and the 23.5 MB output. The container peak was 214 MB during the run. Under the sandbox's 512 MiB address-space limit the same input failed with exit status 245 both times it ran, the full conversion and a 2-second cut of it, while a 640 MiB limit passed and a 768 MiB one failed again. The limit caps address space, which ffmpeg's threads and codecs reserve far beyond what they use, so it says nothing about the memory a conversion needs. Whether 1080p input should convert at all under that limit is tracked in [open-work.md](open-work.md). [Container size](configuration.md#container-size) turns these into limits: 192 MiB of ffmpeg memory and 128 MiB of scratch.
+
 ### Owners of the bytes
 
 From a 150 s run with `dhat` as the allocator, 10 inbound and 2 sends per second, grouped by the innermost frame in our own code. Live at the end, 4.5 MB in total:

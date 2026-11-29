@@ -16,6 +16,7 @@ pub mod hardening;
 pub mod healthcheck;
 pub mod json;
 pub mod keys;
+pub mod lane;
 pub mod logging;
 pub mod media;
 pub mod messages;

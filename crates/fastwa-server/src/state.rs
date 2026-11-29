@@ -14,6 +14,7 @@ use crate::auth::AuthState;
 use crate::config::Config;
 use crate::convert::{FfmpegConverter, Launch};
 use crate::files::{Files, open_spool};
+use crate::lane::ConversionLane;
 use crate::media::MediaJobs;
 use crate::resources::LinuxStats;
 use crate::spool::FileSpool;
@@ -117,13 +118,16 @@ impl AppState {
         let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(
             config.data_dir.clone(),
         ))));
-        let converter = Arc::new(FfmpegConverter::new(
-            spool.clone(),
-            Launch::Sandboxed {
-                ffmpeg: config.ffmpeg_path.clone(),
-                helper: None,
-            },
-            config.scratch_dir.clone(),
+        let converter = Arc::new(ConversionLane::new(
+            Arc::new(FfmpegConverter::new(
+                spool.clone(),
+                Launch::Sandboxed {
+                    ffmpeg: config.ffmpeg_path.clone(),
+                    helper: None,
+                },
+                config.scratch_dir.clone(),
+            )),
+            capacity.clone(),
         ));
         Ok(Self {
             config: Arc::new(config),

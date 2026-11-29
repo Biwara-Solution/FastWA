@@ -31,6 +31,28 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 | `FASTWA_AUDIT_RETENTION_DAYS` | `90` | Days the worker keeps audit rows. It deletes older ones once an hour. See [api/audit.md](api/audit.md). |
 | `FASTWA_LOG_LEVEL` | `info` | One of `error`, `warn`, `info`, `debug`, `trace`. |
 
+## Container size
+
+The memory limit of the container decides how many sessions a worker holds and whether it converts video. The figures come from the soak drill, which uses a fake protocol, so the library's own per-session caches are not in them. The 3 MiB a session is the design's figure and production must still confirm it from `/metrics`.
+
+| Part | Memory |
+| --- | --- |
+| Process after 15 minutes at 300 sessions, 20 events and 5 sends a second | 24 MiB |
+| Each session | 3 MiB |
+| Signal key cache | 8% of the limit, at least 8 and at most 64 MiB |
+| Media buffers, 4 running jobs | 4 MiB |
+| One video conversion | 192 MiB of ffmpeg memory and up to 128 MiB of `/scratch`, which is charged to the container |
+
+The worker stops taking sessions at 80% of the limit and refuses a conversion with `503` when less than 320 MiB is free.
+
+| Limit for 300 sessions | MiB |
+| --- | --- |
+| Without video conversion | 1240 |
+| With video conversion | 1600 |
+| Recommended | 2048 |
+
+A 384 MiB container holds 82 sessions and never converts video.
+
 ## Secrets from files
 
 `WAHA_API_KEY_FILE` and `FASTWA_MASTER_KEY_FILE` let a Docker Swarm or Kubernetes secret reach the worker without a shell entrypoint: point the variable at the mounted file, for example `/run/secrets/fastwa_master_key`. The file is read once at start. Trailing whitespace, such as the newline an editor adds, is dropped.

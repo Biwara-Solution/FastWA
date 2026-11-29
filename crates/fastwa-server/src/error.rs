@@ -9,6 +9,8 @@ use fastwa_core::port::{ConvertError, ProtocolError, SpoolError, StoreError};
 use fastwa_core::sessions::SessionError;
 use serde_json::json;
 
+const CONVERSION_RETRY: Duration = Duration::from_secs(30);
+
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
     #[error("Unauthorized")]
@@ -119,6 +121,8 @@ impl From<PrepareError> for ApiError {
             PrepareError::Media(MediaError::TooLarge { .. }) => Self::PayloadTooLarge,
             PrepareError::Spool(error) => error.into(),
             PrepareError::Convert(ConvertError::Failed(_)) => Self::internal(&error),
+            PrepareError::Convert(ConvertError::Busy) => Self::RateLimited(CONVERSION_RETRY),
+            PrepareError::Convert(ConvertError::NoHeadroom) => Self::AtCapacity,
             other => Self::Invalid(other.to_string()),
         }
     }

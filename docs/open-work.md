@@ -297,7 +297,7 @@
 - Phase 5, 2026-11-28: the owner skipped the 14-day Gate 4, because production WhatsApp held only
   dummy data. The canary ran for one day with no ban, loss or duplicate, so the per-session memory of the
   whatsapp-rust caches is still unmeasured. Read it from `/metrics` on `wavely_fastwa1` and
-  `wavely_fastwa2` once they carry real numbers, and size the 384M limit from that. WAHA is retired in
+  `wavely_fastwa2` once they carry real numbers, and size the 384M limit from that. [Container size](configuration.md#container-size) states what the figures imply today: 82 sessions at 384 MiB, 1600 MiB for 300 sessions with video conversion. WAHA is retired in
   Wavely; `alerts-waha` stays on WAHA.
 - `fastwa-store` scratch space: every connection sets `temp_store = MEMORY`, because the worker's root
   filesystem is read-only and SQLite's temporary files for a large delete had nowhere to go. A delete
@@ -307,3 +307,10 @@
   unlink request, so the test number's linked device could not be removed from the worker. Its master
   key was never stored on the node, so the store cannot be opened again. Remove that device from the
   phone (Linked devices). The volume `fastwa1-data` on node-b is kept and holds only sealed rows.
+- Sandbox address-space limit: the 512 MiB `RLIMIT_AS` of the ffmpeg sandbox cut a 1080p conversion
+  short with exit status 245 in two of two runs, passed at 640 MiB and failed again at 768 MiB, so
+  the outcome is not monotonic in the limit. Find which allocation fails, then set the limit from
+  the answer. The ignored tests convert a 321x241 clip and passed under 512 MiB on 2026-11-28.
+- cgroup v1: `LinuxStats` reads cgroup v2 files and falls back to `/proc/meminfo`, which reports the
+  host on a cgroup v1 kernel such as Docker Desktop's. Production's cgroup v2 is unaffected; a v1 host
+  would see no memory limit and no high-water mark.

@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -29,6 +30,7 @@ use crate::thumbnail::{ThumbnailError, jpeg_thumbnail};
 
 pub const RUNNING_JOBS: usize = 4;
 pub const QUEUED_JOBS: usize = 64;
+pub const SESSION_SHARE: usize = 8;
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 const JSON_PART_BYTES: usize = 64 * 1024;
 const DIGEST_PART_BYTES: usize = 128;
@@ -51,10 +53,32 @@ pub struct Admitted<'a> {
     _counted: Counted<'a>,
 }
 
+pub struct SessionShare<'a> {
+    jobs: &'a MediaJobs,
+    session: SessionName,
+}
+
+impl Drop for SessionShare<'_> {
+    fn drop(&mut self) {
+        let mut shares = self
+            .jobs
+            .shares
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(held) = shares.get_mut(&self.session) {
+            *held -= 1;
+            if *held == 0 {
+                shares.remove(&self.session);
+            }
+        }
+    }
+}
+
 pub struct MediaJobs {
     slots: Semaphore,
     in_system: AtomicUsize,
     limit: usize,
+    shares: Mutex<HashMap<SessionName, usize>>,
 }
 
 impl Default for MediaJobs {
@@ -70,7 +94,21 @@ impl MediaJobs {
             slots: Semaphore::new(running),
             in_system: AtomicUsize::new(0),
             limit: running + queued,
+            shares: Mutex::default(),
         }
+    }
+
+    pub fn claim(&self, session: &SessionName) -> Result<SessionShare<'_>, ApiError> {
+        let mut shares = self.shares.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = shares.entry(session.clone()).or_default();
+        if *held >= SESSION_SHARE {
+            return Err(ApiError::RateLimited(RETRY_AFTER));
+        }
+        *held += 1;
+        Ok(SessionShare {
+            jobs: self,
+            session: session.clone(),
+        })
     }
 
     #[must_use]
@@ -226,6 +264,7 @@ async fn send_streamed(
     authorize_media_send(&state, &caller, &meta.session, meta.chat_id.as_str()).await?;
     check_size(meta.size, max_bytes).map_err(|_| ApiError::PayloadTooLarge)?;
     let session = working_session(&state, &meta.session).await?;
+    let _share = state.media_jobs.claim(&session)?;
     let file_name = clean_file_name(meta.file_name)?;
 
     expect_part(&mut parts, "file").await?;
@@ -399,6 +438,7 @@ async fn send_legacy(
     }
     let _admitted = state.media_jobs.admit().await?;
     let session = working_session(&state, &request.session).await?;
+    let _share = state.media_jobs.claim(&session)?;
     let file_name = clean_file_name(request.file.filename)?;
     let mut files = SpoolFiles::new(state.spool.clone());
     let file = files.create()?;

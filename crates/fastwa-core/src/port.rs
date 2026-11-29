@@ -505,6 +505,10 @@ pub enum ConvertError {
     Unsupported,
     #[error("conversion exceeded its time or size limit")]
     LimitExceeded,
+    #[error("a conversion is already running")]
+    Busy,
+    #[error("the worker has no memory headroom for a conversion")]
+    NoHeadroom,
     #[error("conversion failure: {0}")]
     Failed(String),
 }
