@@ -16,7 +16,7 @@ no frontend.
 | `crates/fastwa-store` | SQLite, encryption at rest, outbox, idempotency | `fastwa-core`, rusqlite |
 | `crates/fastwa-whatsapp` | the `Protocol` port on whatsapp-rust | `fastwa-core`, whatsapp-rust |
 | `crates/fastwa-server` | the `fastwa` binary: routes, auth, webhooks, spool, wiring | every crate above |
-| `crates/fastwa-mcp` | the `fastwa-mcp` binary | an HTTP client only |
+| `crates/fastwa-mcp` | the `fastwa-mcp` binary | an HTTP client, and axum for its own HTTP transport |
 | `tests/` | every test, one folder per feature, plus `support/` fakes and `drills/` | every crate |
 
 Only `fastwa-whatsapp` imports whatsapp-rust. Only `fastwa-store` imports rusqlite. Use cases
@@ -50,6 +50,8 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -W
 cargo test --workspace --locked
 cargo deny check
 ```
+
+The gate needs Linux: `fastwa-server` links `landlock` and `seccompiler`, which do not build on Windows or macOS. On any other host run it in the gate container, `sh gate/run.sh`, which builds `gate/Dockerfile` (the pinned `rust:1.99.1` with rustfmt, clippy and cargo-deny), mounts the repository and keeps `target` on a Docker volume.
 
 ## Docs
 

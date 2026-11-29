@@ -98,6 +98,19 @@ async fn arrange(rig: &Rig, step: &Value) {
             let (status, reply) = rig.post("/api/sendText", &body).await;
             assert_eq!(status, StatusCode::CREATED, "{reply}");
         }
+        "send_text_keyed" => {
+            let body = json!({"session": name, "chatId": text(step, "chat"), "text": "Nota siap"});
+            let reply = rig
+                .send_with(
+                    Method::POST,
+                    "/api/sendText",
+                    Some(ADMIN_KEY),
+                    &[("Idempotency-Key", text(step, "key"))],
+                    serde_json::to_vec(&body).unwrap(),
+                )
+                .await;
+            assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+        }
         "refuse" => rig
             .protocol
             .refuse_every_call_with(u16::try_from(step["code"].as_u64().unwrap()).unwrap()),
@@ -164,4 +177,36 @@ async fn every_http_fixture_replays_byte_for_byte() {
 "
         )
     );
+}
+
+#[test]
+fn every_v2_fixture_records_the_wavely_commit_and_file_it_was_written_from() {
+    let v2: Vec<Fixture> = load("http")
+        .into_iter()
+        .filter(|fixture| {
+            fixture
+                .file
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("v2_"))
+        })
+        .collect();
+    assert!(v2.len() >= 4);
+    for fixture in v2 {
+        let source = fixture.json["source"].as_str().unwrap_or_default();
+        let mut parts = source.split_whitespace();
+        assert_eq!(parts.next(), Some("wavely"), "{}", fixture.file.display());
+        let commit = parts.next().unwrap_or_default();
+        assert!(
+            commit.len() >= 7 && commit.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{}",
+            fixture.file.display()
+        );
+        assert!(
+            parts
+                .next()
+                .is_some_and(|path| path.starts_with("wavely-be/internal/adapter/waha/")),
+            "{}",
+            fixture.file.display()
+        );
+    }
 }

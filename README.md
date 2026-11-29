@@ -2,7 +2,7 @@
 
 FastWA is a headless WhatsApp gateway. One process holds many WhatsApp sessions and exposes them over HTTP. It speaks the subset of [WAHA](https://github.com/devlikeapro/waha)'s API that Wavely calls, plus a small native `v2` API for what WAHA cannot do safely. It is one Rust binary, shipped as a Docker image on GHCR, with no dashboard and no frontend.
 
-The target is 300 sessions in a 2 GiB container. Design and numbers are in [docs/design.md](docs/design.md).
+The target is 300 sessions in a 2 GiB container. To build and test on a host that is not Linux, run `sh gate/run.sh`: the code needs Linux (Landlock and seccomp), so the gate runs in a container. Design and numbers are in [docs/design.md](docs/design.md).
 
 ## Start in 60 seconds
 
