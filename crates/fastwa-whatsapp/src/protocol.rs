@@ -78,7 +78,8 @@ fn classify(error: &(dyn Error + 'static)) -> Option<ProtocolError> {
     not_connected.then_some(ProtocolError::NotConnected)
 }
 
-fn failure(error: &(dyn Error + 'static)) -> ProtocolError {
+#[must_use]
+pub fn failure(error: &(dyn Error + 'static)) -> ProtocolError {
     std::iter::successors(Some(error), |&link| link.source())
         .find_map(classify)
         .unwrap_or_else(|| ProtocolError::Failed("request failed".into()))

@@ -114,3 +114,45 @@ async fn a_library_call_that_never_answers_ends_as_an_unknown_failure_at_its_dea
         Err(fastwa_core::port::ProtocolError::Failed(_))
     ));
 }
+
+fn refusal(code: u16) -> whatsapp_rust::IqError {
+    whatsapp_rust::IqError::ServerError {
+        code,
+        text: String::new(),
+        error_type: None,
+        backoff: None,
+    }
+}
+
+#[test]
+fn library_errors_map_to_the_protocol_errors_the_ledger_depends_on() {
+    use fastwa_core::port::ProtocolError;
+    use whatsapp_rust::{ClientError, IqError, SendError};
+    assert!(matches!(
+        fastwa_whatsapp::failure(&refusal(463)),
+        ProtocolError::Refused { code: 463 }
+    ));
+    assert!(matches!(
+        fastwa_whatsapp::failure(&SendError::Iq(refusal(475))),
+        ProtocolError::Refused { code: 475 }
+    ));
+    for connection in [
+        &IqError::NotConnected as &(dyn std::error::Error + 'static),
+        &ClientError::NotConnected,
+        &ClientError::NotLoggedIn,
+        &SendError::NotLoggedIn,
+        &SendError::Client(ClientError::NotConnected),
+    ] {
+        assert!(
+            matches!(
+                fastwa_whatsapp::failure(connection),
+                ProtocolError::NotConnected
+            ),
+            "{connection}"
+        );
+    }
+    assert!(matches!(
+        fastwa_whatsapp::failure(&IqError::Timeout),
+        ProtocolError::Failed(_)
+    ));
+}
