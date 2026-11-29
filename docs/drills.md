@@ -141,3 +141,9 @@ Build with `--features dhat-heap` and `CARGO_PROFILE_RELEASE_DEBUG=line-tables-o
 The worker opens its store with `PRAGMA quick_check(1)`, which reads the database header and the first page only, and runs the full `PRAGMA integrity_check` in a background task after the listeners are up (a failure is logged at `error` as `the store failed its full integrity check`). `fastwa restore` still runs the full check before it replaces a store.
 
 Drill: take a snapshot from a worker that has run the soak for 7 days, or grow a test store to the size of one (a few GB of `recent_messages`, `sends` and a full outbox), restore it onto a scratch volume and time the start with `time docker run ... fastwa` until `/healthz` answers. The start must stay inside the design's 10 minutes; the log line above arrives later and says whether the file is sound. Record the file size and the time here when the drill is run on a real worker's snapshot.
+
+## Restore drill
+
+Monthly, on a canary number: take a snapshot with `GET /api/v2/backup`, send ten messages from the canary, then `fastwa restore` the snapshot onto a scratch volume with the same master key, start that worker, unseal it, and send one probe from the restored session to a phone you hold.
+
+Pass rule: the probe arrives and decrypts, the session is `WORKING` without a new QR, and the next ten sends all arrive. Record the date, the snapshot age and the result in [spikes.md](spikes.md) under S6; the first `PASS` line closes S6 and removes the `unproven` note from [operations.md](operations.md#restore-from-a-backup). A decrypt failure after an old snapshot is the key-reuse risk: record the age and file it in [open-work.md](open-work.md).

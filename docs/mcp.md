@@ -12,7 +12,7 @@ The image's entrypoint is `fastwa`, so name the other binary:
 docker run --rm -i --entrypoint fastwa-mcp \
   -e FASTWA_URL=http://fastwa:3000 -e FASTWA_API_KEY=... \
   -e FASTWA_MCP_SCOPES=sessions:read,messages:send \
-  ghcr.io/biwara-solution/fastwa:0.1.0 stdio
+  ghcr.io/biwara-solution/fastwa:1.0.2 stdio
 ```
 
 - `fastwa-mcp stdio` (the default) reads one JSON-RPC message per line on standard input and writes one per line on standard output. Logs go to standard error.

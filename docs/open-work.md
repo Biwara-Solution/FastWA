@@ -32,8 +32,7 @@
   and the library sends a new event for each, so a stale code is only served if the library stalls.
   Carry the library's timeout on the event if that ever shows.
 - `Sessions::run` leaves cancellation to the caller: the server spawns it, aborts the task, waits up to 5
-  seconds for it to end, then calls `Sessions::stop`. A ban reaches the loop as `ProtocolEvent::LoggedOut`, so the adapter in
-  task 1.8 must map a ban to that event with its reason.
+  seconds for it to end, then calls `Sessions::stop`.
 
 - `fastwa-whatsapp` buffers: `SessionTransport` sets the WebSocket frame size and flush threshold to 16 KB
   and the media client's ureq buffers stay at 16 KB. `tokio-websockets` and rustls grow their read
@@ -84,8 +83,8 @@
 - `fastwa-whatsapp` backend: pending-inbound and sent-message rows start with an 8-byte big-endian
   timestamp in seconds, which `delete_expired_pending_inbound` and `delete_expired_sent_messages` read.
   A pending-inbound row written by an earlier build has no stamp, so its first 8 bytes are read as one.
-  Such a row exists only between decrypt and commit and WhatsApp redelivers it, but after a crash
-  mid-batch on the old build, delete the `pending_inbound` rows of that session before upgrading. The
+  Such a row exists only between decrypt and commit and WhatsApp redelivers it; migration 0015 deleted
+  the unstamped rows. The
   sent-message cap of 4,096 rows counts in memory; the first `store_sent_message` after a start reads
   every sent-message row of the session once, and a sweep or a take adjusts the count. Group metadata
   is not persisted either; the library falls back to its own cache and a fetch.
@@ -141,8 +140,6 @@
   a `STARTING` session, the value of WAHA's `WAIT_STATUS_TIMEOUT`, with no setting to change it. WAHA also
   waits that long for `SCAN_QR_CODE` and `FAILED`; FastWA answers those at once, because a scan needs a
   person and a failed session retries on its own backoff. `sendText` and the media sends do not wait.
-- `fastwa-store` migrations: `0005_sends.sql`, `0006_recent_messages.sql` and `0007_recent_chat_hash.sql` are numbered by their place in
-  the `MIGRATIONS` array. Other tasks that add a migration must renumber on merge.
 - Message ids are generated in `fastwa-core::messages` in WhatsApp Web's shape, `3EB0` and 18 hex
   characters, from the standard library's random hasher seeds. The library's own generator needs a live
   client and only hashes random bytes, so it adds nothing; swap it in if WhatsApp ever checks the shape.
@@ -155,8 +152,7 @@
   client (timeouts, refused connections, redirects). FastWA never emits them, so the fixtures cover
   what it does emit.
 
-- Image: the ffmpeg build the design lists (LGPL, pinned by checksum) is added with task 2.5, which
-  introduces the first caller. The runtime stage is `bookworm-slim`, so `dash` and `bash` remain in
+- Image: the runtime stage is `bookworm-slim`, so `dash` and `bash` remain in
   the image, as the design chose; the user has the `nologin` shell. Move to a distroless base if the
   shell is ever a finding.
 - Release: Trivy runs with `--ignore-unfixed`. Without it the image reports 35 HIGH or CRITICAL
@@ -164,12 +160,9 @@
   block every release. Review the unfixed list at each release and drop the flag if the base changes.
 - Release: the arm64 build runs under QEMU on an amd64 runner, so a cold arm64 build is slow. The
   cache scopes keep later releases quick. A native arm64 runner is the next step if cold builds hurt.
-- Release: action references use version tags, not commit SHAs, and the base images are pinned by
-  digest, which Dependabot or Renovate must bump. No bot is configured yet.
-- Release: the workflow has been checked with actionlint and the image built, scanned and run
-  locally; the workflow itself has not run on GitHub. Task 1.25's done-when needs a pushed tag and a
-  pull from a Wavely host.
-
+- Release: actions are pinned to commits, and the base images and Trivy to digests, which Dependabot or
+  Renovate must bump. No bot is configured yet.
+- Release: ran as v1.0.0, v1.0.1 and v1.0.2; the image Wavely's stack pins by digest was pushed by it.
 - Drills: nothing has run against a live container. The crash drill uses the messages route as the
   oracle for ids seen before a kill, which needs the inbound hook to record the person's own-chat
   messages there. If it does not, read the ids from a receiver that answers `503` first instead.
@@ -307,6 +300,20 @@
   unlink request, so the test number's linked device could not be removed from the worker. Its master
   key was never stored on the node, so the store cannot be opened again. Remove that device from the
   phone (Linked devices). The volume `fastwa1-data` on node-b is kept and holds only sealed rows.
+- Image: the ffmpeg tarballs come from the FFmpeg-Builds release URL, pinned by checksum. A mirror
+  as a release asset of this repository (with the LGPL source offer) would remove the dependency on a
+  dated autobuild; the image build in `checks.yml` fails the day the URL does.
+- Writer fairness: the store writer is one FIFO queue bounded by the callers that await it, so a
+  session that floods inbound writes can queue ahead of another's. The webhook sender and the send
+  buckets are per session; the writer is not. Add a per-session turn if a soak shows the delay.
+- Nightly image drill: `drills image` runs in `checks.yml` on every code change; the soak and the
+  crash drill run by hand ([drills.md](drills.md)) and are not scheduled.
+- Client version: it is compiled in with whatsapp-rust. A setting that overrides it without a rebuild
+  would shorten the answer to a retired version; there is none ([operations.md](operations.md#client-version-retired)).
+- Spike S6, the live restore: [operations.md](operations.md#restore-from-a-backup) calls the restore
+  unproven until a restored session sends a message a phone shows. Run S6 on a canary number, and if
+  it shows reused message keys, advance the restored device's counters before its first send as the crash
+  path does.
 - Sandbox address-space limit: the 512 MiB `RLIMIT_AS` of the ffmpeg sandbox cut a 1080p conversion
   short with exit status 245 in two of two runs, passed at 640 MiB and failed again at 768 MiB, so
   the outcome is not monotonic in the limit. Find which allocation fails, then set the limit from

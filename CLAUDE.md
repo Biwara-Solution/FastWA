@@ -5,7 +5,7 @@ subset of WAHA's HTTP API that Wavely calls, and ships as a Docker image on GHCR
 no frontend.
 
 - Design: [docs/design.md](docs/design.md). Read the section a task names before changing code.
-- Plan: [docs/plan.md](docs/plan.md). One task, one commit, in order.
+- Plan: [docs/plan.md](docs/plan.md), the record of how the first build was ordered. Live work is `docs/open-work.md`; decisions after the plan are in `docs/decisions.md`.
 - Deferred work: `docs/open-work.md`.
 
 ## Layout
@@ -58,7 +58,7 @@ request, a success response, every error status and when it happens.
 
 ## Commits
 
-Conventional Commits, one per plan task. The author is `fortino22` and nobody else: no co-author
+Conventional Commits, one per logical change. The author is `fortino22` and nobody else: no co-author
 line, no session link and no generated-by line, in commits and in pull request descriptions.
 Fetch and rebase on `origin` before the first commit of a session.
 

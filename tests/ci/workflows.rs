@@ -63,6 +63,7 @@ fn the_release_waits_for_the_gates_and_scans_what_it_pushes() {
     assert!(release.contains("git merge-base --is-ancestor"));
     assert!(!release.contains("/var/run/docker.sock"));
     assert!(release.contains("ubuntu-24.04-arm"));
+    assert!(release.contains("grep -q \"fastwa:${GITHUB_REF_NAME#v}\" README.md"));
 }
 
 #[test]

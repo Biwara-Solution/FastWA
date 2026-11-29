@@ -17,7 +17,7 @@ export FASTWA_MASTER_KEY=$(openssl rand -hex 32)
 docker run -d --name fastwa -p 3000:3000 -v fastwa-data:/data \
   --tmpfs /scratch:size=128m,uid=10001,mode=0700 \
   -e WAHA_API_KEY -e FASTWA_MASTER_KEY \
-  ghcr.io/biwara-solution/fastwa:0.1.0
+  ghcr.io/biwara-solution/fastwa:1.0.2
 ```
 
 Check that it is up, create a session and fetch its QR code:

@@ -3,7 +3,7 @@
 This plan builds the engine described in [design.md](design.md) in 79 tasks across six phases.
 Each task is one commit. A phase ends at a gate, and a failed gate stops the next phase.
 
-Status on 27 November 2026: nothing is built. The first task is 0.1.
+Status on 30 November 2026: every task below is built and released (v1.0.0 to v1.0.2). This page is the record of how the build was ordered, not a worklist: live work is in [open-work.md](open-work.md), and decisions after the plan are in [decisions.md](decisions.md).
 
 ## How to work a task
 

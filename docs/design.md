@@ -86,7 +86,7 @@ The status names match WAHA's, so Wavely's `session.status` handling needs no ch
 - **Small connection buffers.** WebSocket read and write buffers of 16 KB instead of the usual 128 KB defaults, and rustls buffers capped to match. WhatsApp frames are small; a large frame is read in more steps, not refused.
 - **Only the features Wavely uses.** whatsapp-rust is built with default features off and only messaging, media, presence and SQLite storage turned on; no calls, newsletters or status code is compiled in.
 - **Bounded everything.** Every channel and queue has a fixed capacity; a full queue spills to SQLite or applies backpressure, never grows.
-- **Allocator that returns memory.** mimalloc with eager page purging, so RSS falls back within a minute after a media burst instead of staying at the peak.
+- **Allocator.** glibc malloc with `MALLOC_ARENA_MAX=2`, which the image sets. The soak chose it: with the default arenas the process grew about 34 MB a minute, with two it held flat (see [operations.md](operations.md#soak)). mimalloc was the first choice and is not used; changing the allocator voids those soak numbers.
 - **Disk, not RAM, for bytes.** Media is streamed through 64 KB buffers to an encrypted spool file; no file is held whole in memory.
 - **Measure, then cut.** The soak test runs with a heap profiler and reports bytes per session by owner. If whatsapp-rust's per-client caches are the largest share, they move into the worker's shared budget through a patch sent upstream, which takes a session from about 3 MB to about 1 to 2 MB. If they are not, nothing more is done: the rest is not worth a fork.
 
@@ -140,7 +140,7 @@ Every outbound message is sent at most once, and every inbound message reaches W
 4. The same key again returns the stored result and sends nothing. A key still `pending` answers 409.
 5. When Wavely's call times out, `wa-unconfirmed-resolve` asks `GET /api/v2/sends/{key}` and settles the row `sent` or `failed` for certain, instead of guessing from the phone.
 
-The WhatsApp message id is generated and stored with the pending row, so a row still pending after a crash is resent once under the same id, and marked unknown if that cannot be confirmed. Keys live 7 days, then a sweep deletes them.
+The WhatsApp message id is generated and stored with the pending row, so a row still pending after a crash is marked `unknown` at the next start, and sent once more under its own id only with `FASTWA_RESEND_PENDING=true`, which stays off until spike S8 passes. Keys live 7 days, then a sweep deletes them.
 
 ### Inbound: at least once, in order per chat
 
@@ -310,7 +310,7 @@ FastWA/
   docs/
     api/               one page per API group
     mcp.md  operations.md  security.md  configuration.md
-  CLAUDE.md  README.md  CHANGELOG.md  Dockerfile  deny.toml
+  CLAUDE.md  README.md  Dockerfile  deny.toml
 ```
 
 ### Code rules (written into FastWA's CLAUDE.md)
@@ -320,11 +320,11 @@ FastWA/
 - **antislop** for code hygiene and every piece of prose: README, docs, error messages, commit messages.
 - **No comments**, the same rule as Wavely: names carry intent; a non-obvious reason goes in `docs/`. A deferred shortcut goes in `docs/open-work.md`, never in the source.
 - **Errors:** `thiserror` types per module, mapped to HTTP status in one place; no `unwrap` or `expect` outside tests; `#![forbid(unsafe_code)]`.
-- **Gates on every commit:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings -W clippy::pedantic`, `cargo test`, `cargo deny check`.
+- **Gates on every commit:** `cargo fmt --check`, `cargo clippy --all-targets --all-features --locked -- -D warnings -W clippy::pedantic`, `cargo test --locked`, `cargo deny check`.
 
 ### Tests
 
-Each feature folder tests its use cases through the public API with the fake Protocol, so tests run in seconds with no WhatsApp account. `compat/` is the contract: it loads the request and response fixtures from Wavely's `internal/adapter/waha/*_test.go` and fails on any byte that differs. `drills/` runs the real binary in Docker for the crash, restart and 200-session soak targets.
+Each feature folder tests its use cases through the public API with the fake Protocol, so tests run in seconds with no WhatsApp account. `compat/` is the contract: it loads the request and response fixtures from Wavely's `internal/adapter/waha/*_test.go` and fails on any byte that differs. `drills/` runs the real binary in Docker for the crash, restart and 300-session soak targets.
 
 ### Docs
 
@@ -340,9 +340,9 @@ A tag `v1.2.3` on FastWA's main branch produces `ghcr.io/biwara-solution/fastwa:
 
 - **Dockerfile:** a multi-stage build. `rust:1-slim` with `cargo-chef` caches dependencies and builds both binaries in release mode with LTO and one codegen unit. The runtime stage is `debian:bookworm-slim` pinned by digest, with only CA certificates, tini and a static ffmpeg build, running as user 10001. Expected image size is about 90 MB, most of it ffmpeg.
 - **Entrypoint:** `fastwa` by default; `fastwa-mcp` is a second command in the same image.
-- **CI on every pull request:** fmt, clippy, tests, `cargo deny`, `cargo audit`, a Docker build without push.
-- **Release workflow on a tag:** build both architectures with Buildx, push to GHCR with the version tag and the digest, attach an SBOM and SLSA provenance, sign with cosign keyless through GitHub's OIDC, run Trivy and fail on HIGH or CRITICAL.
-- **Nightly:** the drills against the image built from main.
+- **CI on every pull request that touches code:** fmt, clippy with all features, tests, a fuzz check, `cargo deny` (which reads the advisory database) and a Docker build without push followed by the image drill, every cargo command with `--locked`. Docs and deploy files skip it.
+- **Release workflow on a tag:** build both architectures with Buildx, push to GHCR with the version tag and the digest, attach an SBOM and SLSA provenance, sign with cosign keyless through GitHub's OIDC, scan the pushed digest with Trivy and fail on HIGH or CRITICAL before the version tag exists.
+- **Nightly:** the fuzz targets, only when `crates/` or `fuzz/` changed in the last day. The drills are run by hand ([drills.md](drills.md)); a nightly run of the image drill beside the soak is tracked in [open-work.md](open-work.md).
 - **Visibility:** the package stays private to the Biwara-Solution organization. Wavely's hosts pull with a read-only token (`read:packages`); public later is one setting. Wavely's own images come from the same organisation on GHCR, so a host that already pulls those needs no new login for FastWA.
 
 Wavely's watchtower label stays off for FastWA workers: an engine upgrade is a deliberate change of `WA_FASTWA_IMAGE`'s digest, rolled worker by worker.
@@ -394,7 +394,7 @@ The review found 28 problems. Each has one fix below, the sections above already
 | R1 | Production has provisioning switched off (`DOCKER_PROXY_URL` is empty in `wavely-stack.yml`), so hardening designed only for the provisioner would never apply | *Decided:* `fastwa1` and `fastwa2` are fixed services in the stack file with the full hardening; the provisioner uses the same spec where it is on (W2) |
 | R2 | ffmpeg needs a readable file, which contradicts "no plaintext on disk" | *Decided:* conversion runs on an in-memory scratch directory (tmpfs, 128 MB cap), one video at a time, inside the sandbox. This settles D1 |
 | R3 | Wavely refuses a webhook older than 10 minutes (`WA_WEBHOOK_MAX_AGE`), so an event retried after a longer outage would be refused forever | the envelope gains `sentAt`, set and signed afresh on every attempt; Wavely checks freshness on `sentAt` and keeps `timestamp` as the event time (W9). A 4xx other than 429 goes straight to the dead-letter table |
-| R4 | A crash between writing the idempotency key and WhatsApp's answer leaves the key `pending` forever | the WhatsApp message id is generated and stored before the send; after a restart the row is resent once under the same id, then marked `unknown` (spike S8) |
+| R4 | A crash between writing the idempotency key and WhatsApp's answer leaves the key `pending` forever | the WhatsApp message id is generated and stored before the send; after a restart the row is marked `unknown`, and resent once under the same id only with `FASTWA_RESEND_PENDING=true`, off until spike S8 passes |
 | R5 | A master key passed as an environment variable shows in `docker inspect` | *Decided:* sealed start. The worker starts locked, `cmd/channels` sends the key to `POST /api/v2/unseal`, and it lives in memory only (W10) |
 | R6 | One SQLite file with a disk sync per message stalls at 300 sessions | one writer task with group commit: every 5 ms or 64 writes, whichever comes first. A delivery receipt still waits for its commit |
 
@@ -410,7 +410,7 @@ The review found 28 problems. Each has one fix below, the sections above already
 | R12 | A number could not move between FastWA workers without a new QR scan | *Decided, first release:* export from one worker, import on another, under Wavely's placement lock. The old worker deletes the keys only after the new one confirms (W11, spike S9) |
 | R13 | Two workers on one host fail together | a placement rule spreads FastWA services across nodes once there is more than one |
 | R14 | No upgrade procedure | snapshot first, one worker at a time at a quiet hour, forward-only migrations; rollback restores the snapshot on the previous image digest |
-| R15 | One flooded number could delay every other | the webhook sender and the writer serve sessions round-robin with a per-session token bucket |
+| R15 | One flooded number could delay every other | the webhook sender serves sessions round-robin, each behind a token bucket; sends draw from a bucket per key and session; the writer is one FIFO queue bounded by the callers that await it, so one session's inbound writes can queue ahead of another's (tracked in [open-work.md](open-work.md)) |
 | R16 | Stale-webhook checks depend on clocks | NTP on every host and the drift alert in R11 |
 | R17 | No runbooks | `docs/operations.md` covers five incidents: worker will not unseal, bulk logouts, outbox growing, disk full, restore from backup |
 

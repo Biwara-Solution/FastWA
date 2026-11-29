@@ -22,6 +22,8 @@ The snapshot is staged as `fastwa.db.snapshot-<hex>` next to the database, strea
 
 ## Restore from a backup
 
+This runbook is unproven for sending: spike S6 (a restored session that sends a message a phone shows) has not run live, and [spikes.md](spikes.md) warns that a restore rolls the Signal send counters back, so an hour-old snapshot can make a restored session reuse message keys its peers have consumed. Receiving after a restore probably works; sending is the part to watch.
+
 ```
 docker run --rm -v <volume>:/data -v <snapshot dir>:/in:ro \
   -e WAHA_API_KEY=<admin key> ghcr.io/biwara-solution/fastwa:<tag> restore /in/<snapshot>
@@ -34,6 +36,8 @@ docker run --rm -v <volume>:/data -v <snapshot dir>:/in:ro \
 3. Moves an existing `fastwa.db` aside as `fastwa.db.before-restore-<unix seconds>`, with its `-wal` and `-shm` files, logs where it went, and renames the staging file to `fastwa.db`. Delete the old copy once the restored worker is healthy.
 
 Then start the worker with the master key that sealed the snapshot. A different master key fails at unseal with `403` and changes nothing. Sessions that were `WORKING` at snapshot time resume on their own. A message that arrived after the snapshot and no longer decrypts is recovered through WhatsApp's retry receipts.
+
+After every restore, before Wavely sends real traffic, send one probe message from each restored session to a phone you hold and check that it arrives and reads normally. If a probe fails to decrypt, stop sending from that session and pair it again with `POST /api/sessions/{name}/logout` followed by `start`. The monthly restore drill in [drills.md](drills.md#restore-drill) does the same on a canary.
 
 ## Metrics and alerts
 
