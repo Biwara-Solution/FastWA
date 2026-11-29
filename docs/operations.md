@@ -264,7 +264,7 @@ From a 150 s run with `dhat` as the allocator, 10 inbound and 2 sends per second
 | --- | --- | --- | --- |
 | `tests/support/fakes.rs` | 2.79 MB | 9.3 KB | The fake protocol's 16 slot event channel for each session. The real adapter has its own channel in this place. |
 | `fastwa-server/src/webhooks.rs` | 0.83 MB | 2.8 KB | Per-session state of the webhook sender. |
-| `fastwa-server/src/sessions.rs` | 0.67 MB | 2.2 KB | The task that runs each session. |
+| `fastwa-server/src/supervisor.rs` | 0.67 MB | 2.2 KB | The task that runs each session. |
 | `tests/drills/soak.rs` | 0.10 MB | 0.3 KB | The test's own receiver and counters. |
 | `fastwa-core/src/sessions.rs`, `fastwa-core/src/domain.rs` | 0.06 MB | 0.2 KB | Session state and names. |
 
