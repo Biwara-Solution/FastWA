@@ -2,7 +2,10 @@ use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::port::{MessageStore, RecentMessage, StoreError};
 
+use crate::statements::RECENT_BEFORE;
 use crate::{Error, Store};
+
+const SWEEP_CHUNK: i64 = 5_000;
 
 const CHAT_LABEL: &str = "recent_messages.chat";
 
@@ -74,11 +77,19 @@ impl MessageStore for Store {
 
     async fn sweep(&self, older_than_secs: u64) -> Result<u64, StoreError> {
         let cutoff = seconds(older_than_secs);
-        let removed = self
-            .write(move |conn| {
-                Ok(conn.execute("DELETE FROM recent_messages WHERE at < ?1", [cutoff])? as u64)
-            })
-            .await?;
-        Ok(removed)
+        let mut removed = 0;
+        loop {
+            let chunk = self
+                .write(move |conn| {
+                    Ok(conn
+                        .prepare_cached(RECENT_BEFORE)?
+                        .execute((cutoff, SWEEP_CHUNK))? as u64)
+                })
+                .await?;
+            removed += chunk;
+            if chunk < SWEEP_CHUNK as u64 {
+                return Ok(removed);
+            }
+        }
     }
 }

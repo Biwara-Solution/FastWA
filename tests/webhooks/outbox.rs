@@ -275,3 +275,38 @@ async fn compaction_drops_delivered_rows_before_pending_ones() {
     assert_eq!(store.compact(0, 0).await.unwrap(), 1);
     assert_eq!(keys_due(&store, 10).await, ["evt_c3", "evt_c4"]);
 }
+
+#[tokio::test]
+async fn a_poll_returns_no_more_rows_than_the_free_permits_and_skips_rows_in_flight() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("fastwa.db")).await;
+    for session_number in 0..20 {
+        let name = SessionName::try_from(format!("session{session_number}")).unwrap();
+        let events: Vec<OutboxEvent> = (0..10)
+            .map(|chat| {
+                let mut one = event(chat + 1, &format!("evt_{session_number}_{chat}"));
+                one.session = name.clone();
+                one
+            })
+            .collect();
+        store
+            .commit(&name, Vec::new(), events, 1_000)
+            .await
+            .unwrap();
+    }
+
+    let first = store.due_for(u64::MAX, 32, 32, &[]).await.unwrap();
+    let in_flight: Vec<u64> = first.iter().map(|entry| entry.id).collect();
+    let second = store.due_for(u64::MAX, 32, 32, &in_flight).await.unwrap();
+    let few = store.due_for(u64::MAX, 32, 3, &[]).await.unwrap();
+
+    assert_eq!(first.len(), 32);
+    assert_eq!(second.len(), 32);
+    assert!(second.iter().all(|entry| !in_flight.contains(&entry.id)));
+    assert_eq!(few.len(), 3);
+    let sessions: std::collections::BTreeSet<_> = few
+        .iter()
+        .map(|entry| entry.event.session.as_str().to_owned())
+        .collect();
+    assert_eq!(sessions.len(), 3);
+}

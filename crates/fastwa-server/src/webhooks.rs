@@ -190,10 +190,7 @@ impl WebhookSender {
                     .await;
                 next_compaction = now.saturating_add(millis(COMPACT_EVERY));
             }
-            let launched = match self.store.due(now, MAX_IN_FLIGHT).await {
-                Ok(entries) => self.launch(entries, now),
-                Err(_) => 0,
-            };
+            let launched = self.poll(now).await;
             if launched == 0 {
                 let elapsed = Duration::from_millis(self.clock.now_millis().saturating_sub(now));
                 if let Some(remaining) = POLL.checked_sub(elapsed) {
@@ -202,6 +199,21 @@ impl WebhookSender {
                         () = self.clock.sleep(remaining) => {}
                     }
                 }
+            }
+        }
+    }
+
+    async fn poll(self: &Arc<Self>, now: UnixMillis) -> usize {
+        let free = self.slots.available_permits();
+        if free == 0 {
+            return 0;
+        }
+        let in_flight: Vec<u64> = locked(&self.in_flight).keys().copied().collect();
+        match self.store.due_for(now, free, free, &in_flight).await {
+            Ok(entries) => self.launch(entries, now),
+            Err(error) => {
+                tracing::error!(%error, "the outbox cannot be read");
+                0
             }
         }
     }

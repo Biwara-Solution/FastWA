@@ -5,6 +5,7 @@ use fastwa_core::port::{
 };
 use rusqlite::{Connection, OptionalExtension, Row};
 
+use crate::statements::SEND_STATUS;
 use crate::{Error, Store};
 
 const REQUEST_COLUMN: &str = "sends.request";
@@ -125,12 +126,8 @@ impl Idempotency for Store {
         let found = self
             .read(move |conn| {
                 Ok(conn
-                    .query_row(
-                        "SELECT session, message_id, state, code, created_at FROM sends \
-                         WHERE key_id = ?1 AND key = ?2 ORDER BY created_at DESC LIMIT 1",
-                        (key_id, key),
-                        |row| columns_at(row, 0),
-                    )
+                    .prepare_cached(SEND_STATUS)?
+                    .query_row((key_id, key), |row| columns_at(row, 0))
                     .optional()?)
             })
             .await?;

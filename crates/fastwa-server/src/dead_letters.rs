@@ -74,6 +74,15 @@ async fn replay(
     Extension(key): Extension<ApiKeyInfo>,
     ApiJson(request): ApiJson<ReplayIn>,
 ) -> Result<Json<Value>, ApiError> {
+    if request
+        .ids
+        .as_ref()
+        .is_some_and(|ids| ids.len() > MAX_LIMIT)
+    {
+        return Err(ApiError::BadRequest(format!(
+            "ids must hold at most {MAX_LIMIT} entries"
+        )));
+    }
     let subject = request
         .session
         .as_ref()

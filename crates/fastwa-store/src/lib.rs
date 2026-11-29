@@ -18,6 +18,7 @@ mod recent;
 mod sends;
 mod sessions;
 mod signal;
+pub mod statements;
 mod writer;
 
 use std::path::{Path, PathBuf};
@@ -53,6 +54,7 @@ pub struct Store {
     signal_cache: Mutex<cache::ByteLru>,
     signal_generation: AtomicU64,
     dead_letters_moved: AtomicU64,
+    outbox_undecodable: AtomicU64,
     outbox_pending: outbox::PendingOutbox,
 }
 
@@ -78,6 +80,7 @@ impl Store {
             signal_cache: Mutex::new(cache::ByteLru::new(budget)),
             signal_generation: AtomicU64::new(0),
             dead_letters_moved: AtomicU64::new(0),
+            outbox_undecodable: AtomicU64::new(0),
             outbox_pending,
         })
     }

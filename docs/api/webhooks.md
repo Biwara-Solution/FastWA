@@ -134,8 +134,9 @@ Response `200`:
 {"replayed": 2}
 ```
 
-`replayed` counts the dead letters taken from the table. An id that is not held is skipped, so replaying twice is safe. A letter whose event already sits in the outbox is dropped from the table and not queued twice.
+The worker replays in chunks of 1000, so a large backlog never holds its writer for the whole call. `replayed` counts the dead letters taken from the table. An id that is not held is skipped, so replaying twice is safe. A letter whose event already sits in the outbox is dropped from the table and not queued twice.
 
 | Status | When |
 | --- | --- |
+| `400` | `ids` holds more than 1000 entries. |
 | `422` | `session` is not a valid session name, `ids` is not a list of numbers, or another field is present. |

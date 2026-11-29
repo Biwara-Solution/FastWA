@@ -220,3 +220,38 @@ async fn a_replayed_event_that_is_a_day_old_is_delivered_and_keeps_its_place_in_
     assert_eq!(delivered, ["evt_old", "evt_newer"]);
     assert_eq!(count_rows(&rig, "dead_letters"), 0);
 }
+
+#[tokio::test]
+async fn more_than_a_thousand_ids_are_refused_with_400() {
+    let rig = seeded().await;
+    let ids: Vec<u64> = (1..=1001).collect();
+
+    let (status, _) = rig
+        .post("/api/v2/webhooks/dead/replay", &json!({"ids": ids}))
+        .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(count_rows(&rig, "dead_letters"), 3);
+}
+
+#[tokio::test]
+async fn a_large_replay_runs_in_several_writer_commits() {
+    let rig = rig(false).await;
+    let path = rig.dir.path().join("fastwa.db");
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
+             INSERT INTO dead_letters (seq, session, chat, event, event_id, body, attempts, enqueued_at) \
+             SELECT i, 'alpha', x'01', 'message', 'dead' || i, x'aa', 9, 1 FROM n;",
+        )
+        .unwrap();
+    let before = rig.store.commit_count();
+
+    let (status, body) = rig.post("/api/v2/webhooks/dead/replay", &json!({})).await;
+
+    assert_eq!((status, body), (StatusCode::OK, json!({"replayed": 5000})));
+    assert!(rig.store.commit_count() - before >= 5);
+    assert_eq!(count_rows(&rig, "dead_letters"), 0);
+    assert_eq!(count_rows(&rig, "outbox"), 5000);
+}

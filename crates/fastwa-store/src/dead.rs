@@ -1,7 +1,12 @@
 use fastwa_core::domain::SessionName;
 use fastwa_core::port::UnixMillis;
 
+use rusqlite::Connection;
+
+use crate::outbox::ROW_OVERHEAD;
 use crate::{Error, Store};
+
+const REPLAY_CHUNK: u64 = 1_000;
 
 type DeadColumns = (i64, String, String, String, i64, i64);
 
@@ -73,37 +78,81 @@ impl Store {
         now: UnixMillis,
     ) -> Result<u64, Error> {
         let session = session.map(|name| name.as_str().to_owned());
-        let (replayed, queued) = self
-            .write(move |conn| {
-                let held: Vec<i64> = conn
-                    .prepare(
-                        "SELECT seq FROM dead_letters WHERE ?1 IS NULL OR session = ?1 ORDER BY seq",
-                    )?
-                    .query_map([session], |row| row.get(0))?
-                    .collect::<rusqlite::Result<_>>()?;
-                let mut replayed = 0;
-                let mut queued = 0;
-                for seq in held {
-                    if ids
-                        .as_ref()
-                        .is_some_and(|wanted| !wanted.contains(&unsigned(seq)))
-                    {
-                        continue;
-                    }
-                    queued += conn.execute(
-                        "INSERT OR IGNORE INTO outbox \
-                         (seq, session, chat, event, event_id, body, attempts, due_at, enqueued_at) \
-                         SELECT seq, session, chat, event, event_id, body, 0, ?2, ?2 \
-                         FROM dead_letters WHERE seq = ?1",
-                        (seq, signed(now)),
-                    )?;
-                    replayed += conn.execute("DELETE FROM dead_letters WHERE seq = ?1", [seq])?;
-                }
-                Ok((replayed, queued))
-            })
-            .await?;
-        self.outbox_pending
-            .add(signed(now), u64::try_from(queued).unwrap_or_default());
-        Ok(u64::try_from(replayed).unwrap_or_default())
+        let wanted = ids.map(|ids| serde_json::to_string(&ids)).transpose()?;
+        let mut replayed = 0;
+        let mut after = 0_i64;
+        loop {
+            let (session, wanted) = (session.clone(), wanted.clone());
+            let chunk = self
+                .write(move |conn| replay_chunk(conn, after, session, wanted, signed(now)))
+                .await?;
+            self.outbox_pending.add(signed(now), chunk.queued);
+            self.outbox_pending.add_bytes(chunk.bytes);
+            replayed += chunk.removed;
+            after = chunk.last;
+            if chunk.seen < REPLAY_CHUNK {
+                return Ok(replayed);
+            }
+        }
     }
+}
+
+struct Replayed {
+    seen: u64,
+    last: i64,
+    removed: u64,
+    queued: u64,
+    bytes: u64,
+}
+
+fn replay_chunk(
+    conn: &Connection,
+    after: i64,
+    session: Option<String>,
+    wanted: Option<String>,
+    now: i64,
+) -> Result<Replayed, Error> {
+    let held: Vec<i64> = conn
+        .prepare_cached(
+            "SELECT seq FROM dead_letters \
+             WHERE seq > ?1 AND (?2 IS NULL OR session = ?2) \
+             AND (?3 IS NULL OR seq IN (SELECT value FROM json_each(?3))) \
+             ORDER BY seq LIMIT ?4",
+        )?
+        .query_map((after, session, wanted, signed(REPLAY_CHUNK)), |row| {
+            row.get(0)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let Some(last) = held.last().copied() else {
+        return Ok(Replayed {
+            seen: 0,
+            last: after,
+            removed: 0,
+            queued: 0,
+            bytes: 0,
+        });
+    };
+    let chunk = serde_json::to_string(&held)?;
+    let lengths: Vec<i64> = conn
+        .prepare_cached(
+            "INSERT OR IGNORE INTO outbox \
+             (seq, session, chat, event, event_id, body, attempts, due_at, enqueued_at) \
+             SELECT seq, session, chat, event, event_id, body, 0, ?2, ?2 \
+             FROM dead_letters WHERE seq IN (SELECT value FROM json_each(?1)) \
+             RETURNING length(body)",
+        )?
+        .query_map((&chunk, now), |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let removed = conn.execute(
+        "DELETE FROM dead_letters WHERE seq IN (SELECT value FROM json_each(?1))",
+        [&chunk],
+    )?;
+    let queued = lengths.len() as u64;
+    Ok(Replayed {
+        seen: held.len() as u64,
+        last,
+        removed: removed as u64,
+        queued,
+        bytes: lengths.into_iter().map(unsigned).sum::<u64>() + queued * ROW_OVERHEAD,
+    })
 }

@@ -30,6 +30,16 @@ impl Store {
     }
 
     #[must_use]
+    pub fn outbox_bytes(&self) -> u64 {
+        self.outbox_pending.bytes()
+    }
+
+    #[must_use]
+    pub fn outbox_undecodable(&self) -> u64 {
+        self.outbox_undecodable.load(Ordering::Relaxed)
+    }
+
+    #[must_use]
     pub fn dead_letters_moved(&self) -> u64 {
         self.dead_letters_moved.load(Ordering::Relaxed)
     }

@@ -103,7 +103,7 @@ Signs: `FastwaSessionsNotWorking` fires, `fastwa_sessions{status="FAILED"}` jump
 
 ## Outbox growing
 
-Events wait in the outbox until the webhook answers `2xx`. A failing receiver costs disk, not memory. Past 1 GB of outbox the worker compacts delivered rows first and never drops an undelivered one.
+Events wait in the outbox until the webhook answers `2xx`. A failing receiver costs disk, not memory. Past 1 GB of outbox the worker compacts delivered rows first, oldest first and in chunks of 5000, and never drops an undelivered one. It keeps the outbox size as a running total, so compaction reads no table to find it. A row whose body cannot be opened moves to the dead letters on the first poll that meets it, with one error line carrying only its id, and delivery goes on for every other session.
 
 Signs: `FastwaOutboxStalled` fires when the oldest pending event is older than 5 minutes, `fastwa_outbox_pending` rises, and `fastwa_outbox_oldest_pending_seconds` grows.
 
@@ -133,6 +133,7 @@ Signs: `FastwaDiskHigh` fires above 85%. `GET /api/v2/server/load` shows `disk.u
 Migrations run when the worker opens the store. Two of them delete rows because the new code cannot read the old format. No production worker held rows in that format when they were written. Take a snapshot first, as for any upgrade.
 
 - `0014_sends_by_key.sql` empties the send ledger. Its rows had no API key or session, so a replay under the new rules could not match them. A send that was `pending` is not settled at start, and a key that was `sent` can be used again.
+- `0016_hot_path_indexes.sql` deletes nothing. It builds four indexes in one transaction at start, and the writer is not available while it runs. Rehearse it on a restored snapshot: on a store that holds 7 days of recent ids and sends, it takes minutes, so deploy it in the restart window the upgrade already needs.
 - `0015_pending_inbound_stamp.sql` deletes the `pending_inbound` Signal rows. Rows written before the timestamp prefix have no prefix, so the code read the first 8 bytes of the message as a time and cut them from the payload. A message that was decrypted but not yet committed when the worker stopped is not replayed from that row.
 
 ## Soak

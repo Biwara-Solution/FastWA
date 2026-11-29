@@ -734,6 +734,7 @@ dependencies = [
  "subtle",
  "thiserror",
  "tokio",
+ "tracing",
  "zeroize",
 ]
 
