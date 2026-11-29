@@ -57,7 +57,7 @@ impl Store {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         self.read(move |reader| {
             let mut statement = reader.prepare(
-                "SELECT id, at, key_id, action, subject FROM audit WHERE id < ?1 \
+                "SELECT id, at_ms, key_id, action, subject FROM audit WHERE id < ?1 \
                  ORDER BY id DESC LIMIT ?2",
             )?;
             let rows = statement
@@ -79,7 +79,7 @@ impl Store {
     pub async fn sweep_audit(&self, older_than_millis: u64) -> Result<u64, Error> {
         self.write(move |conn| {
             let removed = conn.execute(
-                "DELETE FROM audit WHERE at < ?1",
+                "DELETE FROM audit WHERE at_ms < ?1",
                 [signed(older_than_millis)],
             )?;
             Ok(u64::try_from(removed).unwrap_or_default())

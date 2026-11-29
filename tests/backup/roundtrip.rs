@@ -189,3 +189,27 @@ async fn a_second_backup_is_refused_while_the_first_one_streams() {
     let third = rig.router.clone().oneshot(ask()).await.unwrap();
     assert_eq!(third.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_snapshot_is_no_larger_than_the_live_pages_of_the_store() {
+    let rig = rig(false).await;
+    let path = rig.dir.path().join("fastwa.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "INSERT INTO sessions (name, config, status) VALUES ('alpha', '{}', 'WORKING'); \
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000) \
+         INSERT INTO outbox (session, event, event_id, body, due_at_ms, enqueued_at_ms) \
+         SELECT 'alpha', 'message', 'e' || i, zeroblob(2000), 1, 1 FROM n; \
+         DELETE FROM outbox;",
+    )
+    .unwrap();
+    let pages: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0)).unwrap();
+    let free: i64 = conn.pragma_query_value(None, "freelist_count", |row| row.get(0)).unwrap();
+    let size: i64 = conn.pragma_query_value(None, "page_size", |row| row.get(0)).unwrap();
+    assert!(free > 100, "the test needs free pages: {free}");
+
+    let snapshot = download(&rig, ADMIN_KEY).await;
+
+    let live = u64::try_from((pages - free + 1) * size).unwrap();
+    assert!(snapshot.len() as u64 <= live, "{} > {live}", snapshot.len());
+}

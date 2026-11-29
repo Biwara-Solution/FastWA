@@ -5,6 +5,8 @@ mod open;
 mod outbox_bytes;
 mod outbox_stats;
 mod plans;
+mod purge;
+mod schema;
 mod reads;
 mod sealed;
 mod sessions;

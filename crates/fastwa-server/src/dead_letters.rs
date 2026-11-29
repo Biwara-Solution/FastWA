@@ -14,6 +14,7 @@ use crate::state::AppState;
 const DEFAULT_LIMIT: usize = 100;
 const MAX_LIMIT: usize = 1000;
 const REPLAY_ACTION: &str = "webhooks.dead.replay";
+const DISCARD_ACTION: &str = "webhooks.dead.discard";
 
 #[derive(Deserialize)]
 struct ListQuery {
@@ -32,6 +33,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v2/webhooks/dead", get(list))
         .route("/api/v2/webhooks/dead/replay", post(replay))
+        .route("/api/v2/webhooks/dead/discard", post(discard))
 }
 
 async fn list(
@@ -63,6 +65,9 @@ async fn list(
                 "eventId": letter.event_id,
                 "attempts": letter.attempts,
                 "enqueuedAt": letter.enqueued_at,
+                "deadAt": letter.dead_at,
+                "lastStatus": letter.last_status,
+                "lastFailure": letter.last_failure,
             })
         })
         .collect();
@@ -98,4 +103,30 @@ async fn replay(
         )
         .await?;
     Ok(Json(json!({"replayed": replayed})))
+}
+
+async fn discard(
+    State(state): State<AppState>,
+    Extension(key): Extension<ApiKeyInfo>,
+    ApiJson(request): ApiJson<ReplayIn>,
+) -> Result<Json<Value>, ApiError> {
+    if request
+        .ids
+        .as_ref()
+        .is_some_and(|ids| ids.len() > MAX_LIMIT)
+    {
+        return Err(ApiError::BadRequest(format!(
+            "ids must hold at most {MAX_LIMIT} entries"
+        )));
+    }
+    let subject = request
+        .session
+        .as_ref()
+        .map_or_else(String::new, |name| name.as_str().to_owned());
+    let note = AuditNote::new(&key.id, DISCARD_ACTION, &subject);
+    let discarded = state
+        .store
+        .discard_dead_letters_noted(request.session, request.ids, Some(note))
+        .await?;
+    Ok(Json(json!({"discarded": discarded})))
 }

@@ -17,14 +17,13 @@ use crate::{Error, OutboxStats, Store};
 const BODY_COLUMN: &str = "outbox.body";
 const CHAT_LABEL: &str = "outbox.chat";
 pub(crate) const ROW_OVERHEAD: u64 = 256;
-const HELD: i64 = i64::MAX;
 const COMPACT_CHUNK: i64 = 5_000;
 
 type EntryColumns = (i64, String, String, String, Vec<u8>, i64, i64, i64);
 
 struct SealedEvent {
     session: String,
-    chat: Vec<u8>,
+    chat: Option<Vec<u8>>,
     event: String,
     key: String,
     sealed_body: Vec<u8>,
@@ -36,11 +35,18 @@ pub(crate) struct PendingOutbox {
     bytes: AtomicU64,
 }
 
+type PendingSnapshot = (BTreeMap<i64, u64>, u64);
+
 impl PendingOutbox {
-    pub(crate) fn load(conn: &Connection) -> Result<Self, Error> {
+    pub(crate) fn replace(&self, snapshot: PendingSnapshot) {
+        *self.held() = snapshot.0;
+        self.bytes.store(snapshot.1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn snapshot(conn: &Connection) -> Result<PendingSnapshot, Error> {
         let mut statement = conn.prepare(
-            "SELECT enqueued_at, COUNT(*) FROM outbox WHERE delivered_at IS NULL \
-             GROUP BY enqueued_at",
+            "SELECT enqueued_at_ms, COUNT(*) FROM outbox WHERE delivered_at_ms IS NULL \
+             GROUP BY enqueued_at_ms",
         )?;
         let held = statement
             .query_map([], |row| Ok((row.get(0)?, unsigned(row.get(1)?))))?
@@ -50,9 +56,14 @@ impl PendingOutbox {
             [signed(ROW_OVERHEAD)],
             |row| row.get(0),
         )?;
+        Ok((held, unsigned(bytes)))
+    }
+
+    pub(crate) fn load(conn: &Connection) -> Result<Self, Error> {
+        let (held, bytes) = Self::snapshot(conn)?;
         Ok(Self {
             held: Mutex::new(held),
-            bytes: AtomicU64::new(unsigned(bytes)),
+            bytes: AtomicU64::new(bytes),
         })
     }
 
@@ -161,15 +172,16 @@ impl PreparedCommit {
         for event in &self.events {
             let changed = conn.execute(
                 "INSERT OR IGNORE INTO outbox \
-                 (session, chat, event, event_id, body, due_at, enqueued_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 (session, chat, event, event_id, body, due_at_ms, held, enqueued_at_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 (
                     &event.session,
                     &event.chat,
                     &event.event,
                     &event.key,
                     &event.sealed_body,
-                    if event.held { HELD } else { self.now },
+                    self.now,
+                    i64::from(event.held),
                     self.now,
                 ),
             )?;
@@ -211,10 +223,10 @@ impl Store {
                 )?;
                 Ok(SealedEvent {
                     session: event.session.as_str().to_owned(),
-                    chat: event.chat.map_or_else(
-                        || Ok(Vec::new()),
-                        |chat| self.keyed_hash(CHAT_LABEL, chat.as_str()),
-                    )?,
+                    chat: event
+                        .chat
+                        .map(|chat| self.keyed_hash(CHAT_LABEL, chat.as_str()))
+                        .transpose()?,
                     event: event.event,
                     key: event.key,
                     sealed_body,
@@ -238,9 +250,9 @@ impl Store {
         let released = self
             .write(move |conn| {
                 Ok(conn.execute(
-                    "UPDATE outbox SET due_at = ?1 \
-                     WHERE due_at = ?2 AND enqueued_at <= ?3 AND delivered_at IS NULL",
-                    (signed(now), HELD, signed(held_before)),
+                    "UPDATE outbox SET held = 0, due_at_ms = ?1 \
+                     WHERE held = 1 AND enqueued_at_ms <= ?2 AND delivered_at_ms IS NULL",
+                    (signed(now), signed(held_before)),
                 )?)
             })
             .await?;
@@ -302,12 +314,13 @@ impl Outbox for Store {
         let recent = self.seal_recent(&recent)?;
         let at = prepared.now;
         let after = self.cache_updater(session.as_str(), ops);
+        let contracted = self.recent_contracted();
         let inserted = self
             .writer
             .write_then(
                 move |conn| {
                     let inserted = prepared.write_keys(conn)?;
-                    insert_recent(conn, &prepared.session, &recent)?;
+                    insert_recent(conn, &prepared.session, &recent, contracted)?;
                     Ok(inserted)
                 },
                 after,
@@ -338,16 +351,16 @@ impl Outbox for Store {
                 let old: Option<i64> = conn
                     .query_row(
                         "SELECT length(body) FROM outbox \
-                         WHERE session = ?1 AND event_id = ?2 AND due_at = ?3 \
-                         AND delivered_at IS NULL",
-                        (&session, &key, HELD),
+                         WHERE session = ?1 AND event_id = ?2 AND held = 1 \
+                         AND delivered_at_ms IS NULL",
+                        (&session, &key),
                         |row| row.get(0),
                     )
                     .optional()?;
                 conn.execute(
-                    "UPDATE outbox SET body = ?3, due_at = ?4 \
-                     WHERE session = ?1 AND event_id = ?2 AND due_at = ?5 AND delivered_at IS NULL",
-                    (session, key, sealed, signed(now), HELD),
+                    "UPDATE outbox SET body = ?3, due_at_ms = ?4, held = 0 \
+                     WHERE session = ?1 AND event_id = ?2 AND held = 1 AND delivered_at_ms IS NULL",
+                    (session, key, sealed, signed(now)),
                 )?;
                 Ok(old.map(unsigned))
             })
@@ -372,15 +385,15 @@ impl Outbox for Store {
             .write(move |conn| {
                 let length: Option<i64> = conn
                     .query_row(
-                        "SELECT length(body) FROM outbox WHERE seq = ?1 AND delivered_at IS NULL",
+                        "SELECT length(body) FROM outbox WHERE seq = ?1 AND delivered_at_ms IS NULL",
                         [signed(id)],
                         |row| row.get(0),
                     )
                     .optional()?;
                 let enqueued_at = conn
                     .query_row(
-                        "UPDATE outbox SET body = x'', delivered_at = ?2 \
-                         WHERE seq = ?1 AND delivered_at IS NULL RETURNING enqueued_at",
+                        "UPDATE outbox SET body = x'', delivered_at_ms = ?2 \
+                         WHERE seq = ?1 AND delivered_at_ms IS NULL RETURNING enqueued_at_ms",
                         (signed(id), signed(now)),
                         |row| row.get::<_, i64>(0),
                     )
@@ -398,7 +411,7 @@ impl Outbox for Store {
     async fn retry_at(&self, id: u64, at: UnixMillis) -> Result<(), StoreError> {
         self.write(move |conn| {
             conn.execute(
-                "UPDATE outbox SET attempts = attempts + 1, due_at = ?2 WHERE seq = ?1",
+                "UPDATE outbox SET attempts = attempts + 1, due_at_ms = ?2 WHERE seq = ?1",
                 (signed(id), signed(at)),
             )?;
             Ok(())
@@ -413,15 +426,17 @@ impl Outbox for Store {
                 let seq = signed(id);
                 let removed: Option<(Option<i64>, i64, i64)> = conn
                     .query_row(
-                        "SELECT delivered_at, enqueued_at, length(body) FROM outbox WHERE seq = ?1",
+                        "SELECT delivered_at_ms, enqueued_at_ms, length(body) FROM outbox WHERE seq = ?1",
                         [seq],
                         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                     )
                     .optional()?;
                 let moved = conn.execute(
                     "INSERT OR IGNORE INTO dead_letters \
-                     (seq, session, chat, event, event_id, body, attempts, enqueued_at) \
-                     SELECT seq, session, chat, event, event_id, body, attempts, enqueued_at \
+                     (seq, session, chat, event, event_id, body, attempts, enqueued_at_ms, dead_at_ms, \
+                      last_status, last_failure) \
+                     SELECT seq, session, chat, event, event_id, body, attempts, enqueued_at_ms, \
+                     CAST(unixepoch('subsec') * 1000 AS INTEGER), last_status, last_failure \
                      FROM outbox WHERE seq = ?1",
                     [seq],
                 )?;
@@ -473,6 +488,14 @@ impl Outbox for Store {
             if dropped == 0 {
                 break;
             }
+        }
+        removed += self.expire_dead_letters(delivered_before).await?;
+        if removed > 0 {
+            self.write(|conn| {
+                let _ = conn.execute_batch("PRAGMA incremental_vacuum(4000)");
+                Ok(())
+            })
+            .await?;
         }
         Ok(removed)
     }

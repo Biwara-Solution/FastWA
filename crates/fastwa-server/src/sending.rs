@@ -207,8 +207,11 @@ async fn send_status(
     Ok((StatusCode::OK, Json(body)))
 }
 
-pub async fn maintain(messages: Arc<Messages>) {
+pub async fn maintain(messages: Arc<Messages>, store: Arc<fastwa_store::Store>) {
     loop {
+        if let Err(error) = store.optimize().await {
+            tracing::warn!(%error, "the store could not be optimized");
+        }
         if let Err(error) = messages.sweep().await {
             tracing::warn!(%error, "send ledger sweep failed");
         }

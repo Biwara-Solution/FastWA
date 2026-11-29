@@ -668,6 +668,7 @@ pub struct FakeOutbox {
     failing_releases: AtomicUsize,
     failing_commits: AtomicUsize,
     next_id: AtomicU64,
+    held_keys: Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl FakeOutbox {
@@ -709,6 +710,12 @@ impl Outbox for FakeOutbox {
             return Err(StoreError::Failed("commit refused".into()));
         }
         for event in events {
+            let known = locked(&self.entries)
+                .iter()
+                .any(|entry| entry.event.session == event.session && entry.event.key == event.key);
+            if known {
+                continue;
+            }
             let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
             locked(&self.entries).push(OutboxEntry {
                 id,
@@ -729,19 +736,29 @@ impl Outbox for FakeOutbox {
         _recent: Vec<(ChatId, RecentMessage)>,
         now: UnixMillis,
     ) -> Result<Vec<String>, StoreError> {
-        let keys = events.iter().map(|(event, _)| event.key.clone()).collect();
-        let events = events.into_iter().map(|(event, _)| event).collect();
-        self.commit(session, ops, events, now).await?;
-        Ok(keys)
+        let mut inserted = Vec::new();
+        for (event, held) in events {
+            let before = locked(&self.entries).len();
+            let (name, key) = (event.session.clone(), event.key.clone());
+            self.commit(session, ops.clone(), vec![event], now).await?;
+            if locked(&self.entries).len() > before {
+                if held {
+                    locked(&self.held_keys).insert(format!("{name} {key}"));
+                }
+                inserted.push(key);
+            }
+        }
+        Ok(inserted)
     }
 
     async fn release(
         &self,
-        _session: &SessionName,
+        session: &SessionName,
         key: &str,
         _body: Redacted,
         _now: UnixMillis,
     ) -> Result<(), StoreError> {
+        locked(&self.held_keys).remove(&format!("{session} {key}"));
         if self.failing_releases.load(Ordering::SeqCst) > 0 {
             self.failing_releases.fetch_sub(1, Ordering::SeqCst);
             return Err(StoreError::Failed("release refused".into()));
@@ -755,12 +772,28 @@ impl Outbox for FakeOutbox {
         now: UnixMillis,
         per_session: usize,
     ) -> Result<Vec<OutboxEntry>, StoreError> {
-        Ok(locked(&self.entries)
-            .iter()
-            .filter(|entry| entry.due_at <= now)
-            .take(per_session)
-            .cloned()
-            .collect())
+        let held = locked(&self.held_keys).clone();
+        let mut chats = std::collections::BTreeSet::new();
+        let mut taken: HashMap<String, usize> = HashMap::new();
+        let mut due = Vec::new();
+        for entry in locked(&self.entries).iter() {
+            let lane = (
+                entry.event.session.as_str().to_owned(),
+                entry.event.chat.as_ref().map(|chat| chat.as_str().to_owned()),
+            );
+            if !chats.insert(lane) {
+                continue;
+            }
+            let hidden = held.contains(&format!("{} {}", entry.event.session, entry.event.key));
+            let count = taken
+                .entry(entry.event.session.as_str().to_owned())
+                .or_default();
+            if !hidden && entry.due_at <= now && *count < per_session {
+                *count += 1;
+                due.push(entry.clone());
+            }
+        }
+        Ok(due)
     }
 
     async fn compact(

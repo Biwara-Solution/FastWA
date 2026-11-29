@@ -6,7 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fastwa_core::domain::SessionName;
 use fastwa_core::events::hex;
-use fastwa_core::port::{Redacted, SessionStore};
+use fastwa_core::port::{Redacted, SessionStore, Spool};
 use fastwa_store::{ApiKeyInfo, AuditNote, MasterKey, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -102,7 +102,10 @@ async fn confirm(
     let mut tasks = state.running.lock(&name).await;
     halt(&state, &mut tasks, &name).await?;
     let note = AuditNote::new(&key.id, "session.export.confirm", name.as_str());
-    state.store.confirm_export(&name, Some(note)).await?;
+    let spooled = state.store.confirm_export(&name, Some(note)).await?;
+    for id in spooled {
+        state.spool.remove(fastwa_core::port::SpoolId(id));
+    }
     Ok((StatusCode::OK, Json(json!({"name": name}))))
 }
 

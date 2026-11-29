@@ -1,10 +1,12 @@
 use std::path::Path;
 
-use rusqlite::{Connection, ErrorCode, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension};
 
-use crate::Error;
+const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 
-const MIGRATIONS: [&str; 16] = [
+use crate::{Error, recent};
+
+const MIGRATIONS: [&str; 23] = [
     include_str!("../migrations/0001_meta.sql"),
     include_str!("../migrations/0002_sessions_and_keys.sql"),
     include_str!("../migrations/0003_signal_state.sql"),
@@ -21,6 +23,13 @@ const MIGRATIONS: [&str; 16] = [
     include_str!("../migrations/0014_sends_by_key.sql"),
     include_str!("../migrations/0015_pending_inbound_stamp.sql"),
     include_str!("../migrations/0016_hot_path_indexes.sql"),
+    include_str!("../migrations/0017_session_orphans.sql"),
+    include_str!("../migrations/0018_small_tables.sql"),
+    include_str!("../migrations/0019_signal_state_key.sql"),
+    include_str!("../migrations/0020_sends_checks.sql"),
+    include_str!("../migrations/0021_outbox_held_and_units.sql"),
+    include_str!("../migrations/0022_recent_messages_expand.sql"),
+    include_str!("../migrations/0023_inbound_files_key.sql"),
 ];
 
 pub const SCHEMA_VERSION: usize = MIGRATIONS.len();
@@ -41,6 +50,13 @@ pub(crate) fn classify(error: rusqlite::Error) -> Error {
 
 pub fn open(path: &Path) -> Result<Connection, Error> {
     let mut conn = Connection::open(path).map_err(classify)?;
+    let fresh = conn
+        .query_row("SELECT COUNT(*) FROM sqlite_schema", [], |row| row.get::<_, i64>(0))
+        .map_err(classify)?
+        == 0;
+    if fresh {
+        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+    }
     conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))
         .map_err(classify)?;
     conn.pragma_update(None, "synchronous", "FULL")?;
@@ -52,6 +68,9 @@ pub fn open(path: &Path) -> Result<Connection, Error> {
         return Err(Error::StoreCorrupt(verdict));
     }
     migrate(&mut conn)?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    recent::contract_if_empty(&conn)?;
+    shrink_to_incremental(&conn)?;
     Ok(conn)
 }
 
@@ -68,9 +87,19 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
             supported: SCHEMA_VERSION,
         });
     }
+    conn.pragma_update(None, "foreign_keys", "OFF")?;
     for (index, sql) in MIGRATIONS.iter().enumerate().skip(applied) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
+        let broken: Option<String> = tx
+            .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
+            .optional()?;
+        if let Some(table) = broken {
+            return Err(Error::StoreCorrupt(format!(
+                "migration {} left a row in {table} with no parent",
+                index + 1
+            )));
+        }
         tx.pragma_update(
             None,
             "user_version",
@@ -81,8 +110,18 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
     Ok(())
 }
 
+fn shrink_to_incremental(conn: &Connection) -> Result<(), Error> {
+    let mode: i64 = conn.pragma_query_value(None, "auto_vacuum", |row| row.get(0))?;
+    if mode != AUTO_VACUUM_INCREMENTAL {
+        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+        conn.execute_batch("VACUUM")?;
+    }
+    Ok(())
+}
+
 pub fn open_reader(path: &Path) -> Result<Connection, Error> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
     Ok(conn)
 }

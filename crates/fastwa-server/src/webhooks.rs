@@ -413,17 +413,26 @@ impl WebhookSender {
             }
             Ok(target) => target.filter(|target| target.subscribed(&entry.event.event)),
         };
+        let mut status = None;
         let (outcome, failure) = match target {
             None => (Outcome::Delivered, None),
             Some(target) => {
                 let started = Instant::now();
                 let result = self.send(entry, &target, now).await;
                 self.stats.observe(started.elapsed());
+                status = result.as_ref().ok().copied();
                 classify(result)
             }
         };
         if let Some(failure) = failure {
             self.stats.failed(failure);
+            if let Err(error) = self
+                .store
+                .record_delivery_failure(entry.id, status, failure.name())
+                .await
+            {
+                self.store_failed(entry, &StoreError::from(error));
+            }
         }
         self.note_failure(entry, failure);
         match outcome {

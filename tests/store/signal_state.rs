@@ -30,6 +30,7 @@ fn put(kind: &'static str, key: &str, value: &[u8]) -> StateOp {
 async fn open(path: &Path, budget: usize) -> Store {
     let store = Store::open_with_signal_budget(path, budget).unwrap();
     store.unseal(MasterKey::from_bytes([7; 32])).await.unwrap();
+    fastwa_tests::seed::sessions(&store, &["alpha", "beta", "gamma"]).await;
     store
 }
 

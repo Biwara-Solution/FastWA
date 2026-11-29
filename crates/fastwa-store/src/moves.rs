@@ -77,7 +77,7 @@ impl SessionBundle {
     }
 }
 
-fn hold_key(name: &SessionName) -> String {
+pub(crate) fn hold_key(name: &SessionName) -> String {
     format!("{HOLD_PREFIX}{}", name.as_str())
 }
 
@@ -269,23 +269,8 @@ impl Store {
         &self,
         name: &SessionName,
         note: Option<AuditNote>,
-    ) -> Result<(), Error> {
-        let key = hold_key(name);
-        let text = name.as_str().to_owned();
-        let cache = Arc::clone(&self.signal_cache);
-        let cleared = text.clone();
-        self.writer
-            .write_then(
-                move |conn| {
-                    conn.execute("DELETE FROM signal_state WHERE session = ?1", [&text])?;
-                    conn.execute("DELETE FROM recent_messages WHERE session = ?1", [&text])?;
-                    conn.execute("DELETE FROM sessions WHERE name = ?1", [&text])?;
-                    conn.execute("DELETE FROM meta WHERE key = ?1", [key])?;
-                    record_note(conn, note.as_ref())
-                },
-                move || clear_cache(&cache, &cleared),
-            )
-            .await
+    ) -> Result<Vec<u64>, Error> {
+        self.purge_session(name, note).await
     }
 
     pub async fn is_session_held(&self, name: &SessionName) -> Result<bool, Error> {

@@ -27,7 +27,7 @@ const HASH_BYTES: usize = 32;
 pub(crate) const ARGON2_PERMITS: usize = 2;
 const MAC_SECRET_ROW: &str = "key_mac_secret";
 const SECONDS_PER_DAY: i64 = 86_400;
-const INFO_COLUMNS: &str = "scopes, sessions, recipients, daily_send_cap, previous_until";
+const INFO_COLUMNS: &str = "scopes,     (SELECT COALESCE(json_group_array(session), '[]') FROM         (SELECT session FROM api_key_sessions WHERE key_id = api_keys.id ORDER BY session)),     recipients, daily_send_cap, previous_until_ms / 1000";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiKeyInfo {
@@ -54,6 +54,14 @@ type HashColumns = (Vec<u8>, Option<Vec<u8>>);
 pub(crate) struct AdminDigests {
     current: Option<[u8; HASH_BYTES]>,
     previous: Option<[u8; HASH_BYTES]>,
+}
+
+pub(crate) fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
 }
 
 pub(crate) fn now_secs() -> i64 {
@@ -160,17 +168,21 @@ impl Store {
         });
         self.write(move |conn| {
             conn.execute(
-                "INSERT INTO api_keys (id, salt, hash, scopes, sessions, recipients, \
-                 daily_send_cap) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO api_keys (id, salt, hash, scopes, recipients, daily_send_cap) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 (
-                    row_id,
+                    &row_id,
                     Vec::<u8>::new(),
                     hash.as_slice(),
                     scopes_json,
-                    sessions_json,
                     recipients_json,
                     cap,
                 ),
+            )?;
+            conn.execute(
+                "INSERT INTO api_key_sessions (key_id, session) \
+                 SELECT ?1, name FROM sessions WHERE name IN (SELECT value FROM json_each(?2))",
+                (&row_id, sessions_json),
             )?;
             record_note(conn, note.as_ref())?;
             Ok(())
@@ -197,14 +209,15 @@ impl Store {
         let scopes_json = serde_json::to_string(&[ADMIN_SCOPE])?;
         self.write(move |conn| {
             conn.execute(
-                "INSERT INTO api_keys (id, salt, hash, scopes, sessions) \
-                 VALUES (?1, ?2, ?3, ?4, '[]') \
+                "INSERT INTO api_keys (id, salt, hash, scopes) \
+                 VALUES (?1, ?2, ?3, ?4) \
                  ON CONFLICT(id) DO UPDATE SET salt = excluded.salt, hash = excluded.hash, \
-                 scopes = excluded.scopes, sessions = excluded.sessions, recipients = '[]', \
+                 scopes = excluded.scopes, recipients = '[]', \
                  daily_send_cap = NULL, previous_salt = NULL, previous_hash = NULL, \
-                 previous_until = NULL",
+                 previous_until_ms = NULL",
                 (ADMIN_ID, salt.as_slice(), hash.as_slice(), scopes_json),
             )?;
+            conn.execute("DELETE FROM api_key_sessions WHERE key_id = ?1", [ADMIN_ID])?;
             Ok(())
         })
         .await?;
@@ -346,13 +359,14 @@ impl Store {
         } else {
             (Vec::new(), digest)
         };
-        let until = now_secs().saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX));
+        let until = now_millis()
+            .saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX).saturating_mul(1000));
         let id = id.to_owned();
         let changed = self
             .write(move |conn| {
                 let changed = conn.execute(
                     "UPDATE api_keys SET previous_salt = salt, previous_hash = hash, \
-                     previous_until = ?2, salt = ?3, hash = ?4 WHERE id = ?1",
+                     previous_until_ms = ?2, salt = ?3, hash = ?4 WHERE id = ?1",
                     (id, until, salt, hash.as_slice()),
                 )? > 0;
                 if changed {

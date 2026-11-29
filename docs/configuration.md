@@ -56,6 +56,10 @@ The worker stops taking sessions at 80% of the limit and refuses a conversion wi
 
 A 384 MiB container holds 82 sessions and never converts video.
 
+## Upgrades
+
+Migrations only go forward, and a build refuses a store newer than itself. Turn off the orchestrator's automatic rollback for FastWA workers, or read the release notes before a release that carries a migration; see [Upgrade a worker](operations.md#upgrade-a-worker).
+
 ## Secrets from files
 
 `WAHA_API_KEY_FILE` and `FASTWA_MASTER_KEY_FILE` let a Docker Swarm or Kubernetes secret reach the worker without a shell entrypoint: point the variable at the mounted file, for example `/run/secrets/fastwa_master_key`. The file is read once at start. Trailing whitespace, such as the newline an editor adds, is dropped.

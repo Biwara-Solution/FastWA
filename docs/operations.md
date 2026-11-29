@@ -166,6 +166,33 @@ Signs: `FastwaDiskHigh` fires above 85%. `GET /api/v2/server/load` shows `disk.u
 6. To get the room back, grow the volume, or restore the store onto a larger one. Take a snapshot with `GET /api/v2/backup` first. It answers `500` when there is no room to stage the file, so free a little space before asking. Then stop the worker and follow [Restore from a backup](#restore-from-a-backup) on the new volume with the same master key.
 7. Check that `/readyz` answers `200` and `accepting` is true before Wavely places sessions on the worker again.
 
+## Upgrade a worker
+
+Migrations run when the worker opens its store and only go forward. A build that finds a store newer than itself stops with `database schema version <found> is newer than the <supported> this build supports`, so an image swapped back after a migration cannot open the store.
+
+1. Take a snapshot: `GET /api/v2/backup` with the `backup:export` key, and note `PRAGMA user_version` of the file (or the schema version in the release notes).
+2. Deploy one worker. Wait for `/readyz` to answer `200` and for `fastwa_sessions{status="WORKING"}` to return to its count. A migration that rebuilds a table holds the writer while it runs: [Migrations](#migrations) lists what each one costs.
+3. Check `fastwa_outbox_pending`, `fastwa_scrape_errors_total` and the log line `the store passed its full integrity check`.
+4. Deploy the next worker.
+
+Rollback: stop the worker, run `fastwa restore` with the snapshot of step 1 on the previous image digest, and unseal it. Rows written after the snapshot are lost, and the sessions that paired after it must pair again.
+
+Set the orchestrator's automatic rollback off for FastWA workers, or read the release notes first: a release that carries a migration cannot be undone by swapping the image back, because the old image refuses the new store. A Swarm `failure_action: rollback` on such a release leaves the worker in a restart loop with every number on it offline until the snapshot is restored by hand.
+
+## Migrations
+
+| Migration | What it does | Cost at start |
+| --- | --- | --- |
+| `0016` | Four hot-path indexes. | Seconds on a small store; minutes with 7 days of recent ids and sends. |
+| `0017` | Deletes rows whose session no longer exists, in every table with a `session` column. This is the clean-up of what `DELETE /api/sessions/{name}` used to leave behind: Signal keys, dead letters, send rows, recent ids and file entries of removed numbers. It cannot be undone, which is the point. | One pass per table. |
+| `0018` | Rebuilds `sessions`, `api_keys` (and `api_key_sessions`, `key_sends`) and `dead_letters` with status checks, foreign keys, `created_at_ms` and `updated_at_ms`, and millisecond names. A key's session list moves from a JSON column into `api_key_sessions`, so a deleted session leaves every key at once. | Small tables; seconds. |
+| `0019`, `0020` | Rebuilds `signal_state` (foreign key) and `sends` (primary key led by the session, state and code checks). | Linear in rows; `sends` holds up to 7 days. |
+| `0021` | Rebuilds `outbox`: `held` and a nullable `chat` replace two sentinel values, times are `_ms`, and the last failure is kept. Sequence numbers are kept, so a replayed dead letter never collides. | Linear in rows; up to the 1 GB cap. |
+| `0022` | Creates `recent_messages_v2` beside `recent_messages`. Every new row is written to both. Once the new table has held 7 days of rows, the hourly sweep drops the old one and renames the new one in a single write, with no restart; a store whose old table is empty at start does it at once. | Seconds. |
+| `0023` | Rebuilds `inbound_files` with a foreign key. | Small. |
+
+At the first start after migration `0016`, a store created before `auto_vacuum` was `INCREMENTAL` runs one `VACUUM`. It needs free disk equal to the database and holds the listener closed for as long as it takes; plan it with the restart. After it, compaction returns freed pages to the volume and the backup route writes the snapshot with `VACUUM INTO`, so a snapshot holds the live pages and no free ones.
+
 ## Upgrades that drop rows
 
 Migrations run when the worker opens the store. Two of them delete rows because the new code cannot read the old format. No production worker held rows in that format when they were written. Take a snapshot first, as for any upgrade.

@@ -15,6 +15,7 @@ fn session() -> SessionName {
 async fn open(path: &Path) -> Store {
     let store = Store::open(path).unwrap();
     store.unseal(MasterKey::from_bytes([4; 32])).await.unwrap();
+    fastwa_tests::seed::sessions(&store, &["alpha"]).await;
     store
 }
 

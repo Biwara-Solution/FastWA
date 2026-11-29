@@ -360,7 +360,7 @@ async fn boot(ledger: &Arc<Ledger>) -> (Live, Arc<FakeProtocol>, String) {
         WebhookAllow::parse("127.0.0.1").unwrap(),
     ));
     tasks.push(tokio::spawn(sender.run()));
-    tasks.push(tokio::spawn(sending::maintain(state.messages.clone())));
+    tasks.push(tokio::spawn(sending::maintain(state.messages.clone(), state.store.clone())));
     tasks.push(tokio::spawn(files::maintain(state.files.clone())));
     tasks.push(tokio::spawn({
         let capacity: Arc<Capacity> = state.capacity.clone();

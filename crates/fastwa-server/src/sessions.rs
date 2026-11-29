@@ -9,7 +9,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use fastwa_core::domain::{SessionName, SessionStatus};
 use fastwa_core::events::EVENT_NAMES;
-use fastwa_core::port::{ProtocolError, Redacted, SessionRecord, SessionStore};
+use fastwa_core::port::{ProtocolError, Redacted, SessionRecord, SessionStore, Spool};
 use fastwa_core::sessions::SessionState;
 use fastwa_store::{ApiKeyInfo, SessionNetwork};
 use fastwa_whatsapp::ProxyEndpoint;
@@ -419,7 +419,10 @@ async fn remove(
     if let (_, Err(error)) = unlink(&state, &mut task, &record.name).await? {
         tracing::warn!(%error, session = %record.name, "logout during delete failed");
     }
-    state.store.delete(&record.name).await?;
+    let spooled = state.store.purge_session(&record.name, None).await?;
+    for id in spooled {
+        state.spool.remove(fastwa_core::port::SpoolId(id));
+    }
     state.sessions.forget(&record.name);
     Ok(StatusCode::OK)
 }

@@ -161,6 +161,7 @@ pub const ADMIN_ONLY: &[(&str, &str)] = &[
     ("GET", "/api/v2/audit"),
     ("GET", "/api/v2/webhooks/dead"),
     ("POST", "/api/v2/webhooks/dead/replay"),
+    ("POST", "/api/v2/webhooks/dead/discard"),
     ("POST", "/api/v2/sessions/{name}/export"),
     ("POST", "/api/v2/sessions/{name}/export/confirm"),
     ("POST", "/api/v2/sessions/{name}/export/rollback"),

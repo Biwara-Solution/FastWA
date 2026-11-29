@@ -70,7 +70,8 @@ impl Store {
         let written = target.clone();
         let outcome = spawn_blocking(move || {
             let reader = Connection::open_with_flags(&source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            copy_database(&reader, &written)
+            reader.execute("VACUUM INTO ?1", [written.to_string_lossy().as_ref()])?;
+            Ok(())
         })
         .await
         .map_err(|_| Error::WriterStopped)?;

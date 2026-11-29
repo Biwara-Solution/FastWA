@@ -57,7 +57,7 @@ fn columns_at(row: &Row<'_>, first: usize) -> rusqlite::Result<Columns> {
 fn columns(conn: &Connection, key: &SendKey) -> Result<Option<Columns>, Error> {
     Ok(conn
         .query_row(
-            "SELECT session, message_id, state, code, created_at FROM sends \
+            "SELECT session, message_id, state, code, created_at_ms FROM sends \
              WHERE key_id = ?1 AND session = ?2 AND key = ?3",
             (&key.key_id, key.session.as_str(), &key.key),
             |row| columns_at(row, 0),
@@ -84,7 +84,7 @@ impl Idempotency for Store {
             .write(move |conn| {
                 let inserted = conn.execute(
                     "INSERT OR IGNORE INTO sends \
-                     (key_id, session, key, message_id, state, created_at, request) \
+                     (key_id, session, key, message_id, state, created_at_ms, request) \
                      VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6)",
                     (
                         &key.key_id,
@@ -138,8 +138,8 @@ impl Idempotency for Store {
         let rows: Vec<PendingRow> = self
             .read(|conn| {
                 let mut statement = conn.prepare(
-                    "SELECT key_id, key, session, message_id, state, code, created_at, request \
-                     FROM sends WHERE state = 'pending' ORDER BY created_at",
+                    "SELECT key_id, key, session, message_id, state, code, created_at_ms, request \
+                     FROM sends WHERE state = 'pending' ORDER BY created_at_ms",
                 )?;
                 let rows = statement
                     .query_map([], |row| {
@@ -174,7 +174,7 @@ impl Idempotency for Store {
         let cutoff = i64::try_from(created_before).unwrap_or(i64::MAX);
         let removed = self
             .write(move |conn| {
-                Ok(conn.execute("DELETE FROM sends WHERE created_at < ?1", [cutoff])? as u64)
+                Ok(conn.execute("DELETE FROM sends WHERE created_at_ms < ?1", [cutoff])? as u64)
             })
             .await?;
         Ok(removed)

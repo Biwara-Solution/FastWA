@@ -105,7 +105,7 @@ const FACTS: [&str; 11] = [
     "SELECT session || id || from_me FROM recent_messages ORDER BY 1",
     "SELECT hex(token_hash) || session || mimetype FROM inbound_files",
     "SELECT key_id || action || subject FROM audit ORDER BY id",
-    "SELECT key FROM meta ORDER BY key",
+    "SELECT key FROM meta WHERE key NOT LIKE 'recent_expanded%' ORDER BY key",
 ];
 
 fn facts(conn: &Connection) -> Vec<Vec<String>> {
@@ -149,4 +149,60 @@ fn a_store_that_is_already_current_opens_again_without_change() {
     let before = facts(&Connection::open(&path).unwrap());
     drop(Store::open(&path).unwrap());
     assert_eq!(facts(&Connection::open(&path).unwrap()), before);
+}
+
+#[tokio::test]
+async fn recent_ids_are_written_to_both_tables_until_the_new_one_has_held_seven_days() {
+    use fastwa_core::domain::{ChatId, MessageId, SessionName};
+    use fastwa_core::port::{MessageStore, RecentMessage};
+    use fastwa_store::MasterKey;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fastwa.db");
+    database_at(SHIPPED, &path).execute_batch(SEED_AT_15).unwrap();
+    let store = Store::open(&path).unwrap();
+    store.unseal(MasterKey::from_bytes([5; 32])).await.unwrap();
+    let session = SessionName::try_from("alpha").unwrap();
+    let chat = ChatId::try_from("628000000001@c.us").unwrap();
+    let message = RecentMessage {
+        id: MessageId::try_from("3EB0000000000001").unwrap(),
+        from_me: false,
+        at_secs: 2_000_000_000,
+    };
+
+    store.record(&session, &chat, &message).await.unwrap();
+
+    let conn = Connection::open(&path).unwrap();
+    let count = |table: &str| -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+            .unwrap()
+    };
+    assert_eq!(count("recent_messages"), 3);
+    assert_eq!(count("recent_messages_v2"), 1);
+    assert_eq!(store.recent(&session, &chat, 5).await.unwrap(), vec![message.clone()]);
+
+    conn.execute(
+        "UPDATE meta SET value = CAST('1' AS BLOB) WHERE key = 'recent_expanded_at_ms'",
+        [],
+    )
+    .unwrap();
+    store.sweep(1).await.unwrap();
+
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('recent_messages')")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(columns.contains(&"at_ms".to_owned()));
+    let tables: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'recent_messages_v2'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 0);
+    assert_eq!(store.recent(&session, &chat, 5).await.unwrap(), vec![message]);
 }

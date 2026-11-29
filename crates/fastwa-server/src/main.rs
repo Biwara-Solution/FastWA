@@ -203,7 +203,7 @@ async fn run(config: Config) -> Result<(), StartError> {
     if let Err(error) = state.messages.recover().await {
         tracing::warn!(%error, "pending sends were not settled");
     }
-    tokio::spawn(sending::maintain(state.messages.clone()));
+    tokio::spawn(sending::maintain(state.messages.clone(), state.store.clone()));
     let held_sweep = tokio::spawn(release_stale_held(
         state.store.clone(),
         clock.clone(),

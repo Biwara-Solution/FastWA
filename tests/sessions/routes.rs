@@ -553,3 +553,33 @@ async fn a_logout_after_the_phone_unlinked_the_device_leaves_the_session_stopped
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(status_of(&rig, "alpha").await, "STOPPED");
 }
+
+#[tokio::test]
+async fn deleting_a_session_empties_its_signal_state_even_when_the_logout_fails() {
+    use fastwa_core::port::{SignalState, StateOp};
+    let rig = rig(false).await;
+    rig.working_session("alpha").await;
+    rig.store
+        .apply(
+            &name("alpha"),
+            vec![StateOp::Put {
+                kind: "session",
+                key: "a@s".to_owned(),
+                value: b"one".to_vec(),
+            }],
+        )
+        .await
+        .unwrap();
+    rig.protocol.fail_logout();
+
+    let (status, _) = rig
+        .call(axum::http::Method::DELETE, "/api/sessions/alpha", None)
+        .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let left: i64 = rusqlite::Connection::open(rig.dir.path().join("fastwa.db"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM signal_state", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(left, 0);
+}

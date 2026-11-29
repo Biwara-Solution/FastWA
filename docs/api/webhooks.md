@@ -104,18 +104,18 @@ Retries come 1 second, 5 seconds, 30 seconds and 2 minutes after the failures be
 
 ## Dead letters
 
-An event moves to the dead-letter table after a `4xx` other than `429`, or when it is still undelivered 24 hours after it was queued. It keeps its sealed body. The worker stays ready (`/readyz` is unaffected), `fastwa_webhook_dead_total` counts the move and `fastwa_webhook_dead_letters` counts the rows held. Both routes need the admin key.
+An event moves to the dead-letter table after a `4xx` other than `429`, or when it is still undelivered 24 hours after it was queued. It keeps its sealed body for 7 days from the move, then the worker deletes it with the compaction of delivered rows; a session that is deleted takes its dead letters with it. The worker stays ready (`/readyz` is unaffected), `fastwa_webhook_dead_total` counts the move and `fastwa_webhook_dead_letters` counts the rows held. The routes below need the admin key.
 
 ### GET /api/v2/webhooks/dead
 
 Lists dead letters, oldest first. The list names each event; it never carries the body, the chat or the sender.
 
-Request query: `session` limits the list to one session. `limit` is 1 to 1000, default 100.
+`lastStatus` is the HTTP status of the last attempt and `lastFailure` its kind (`status_4xx`, `status_5xx`, `status_429`, `timeout`, `connect`, `resolve_refused`, `bad_body`); both are `null` for an event that was dead-lettered by age without an answer. Request query: `session` limits the list to one session. `limit` is 1 to 1000, default 100.
 
 Response `200`:
 
 ```json
-[{"id": 14, "session": "alpha", "event": "message", "eventId": "evt_5c1f0e8d2a7b49c3e6f10a8b2d", "attempts": 6, "enqueuedAt": 1790000008000}]
+[{"id": 14, "session": "alpha", "event": "message", "eventId": "evt_5c1f0e8d2a7b49c3e6f10a8b2d", "attempts": 6, "enqueuedAt": 1790000008000, "deadAt": 1790086408000, "lastStatus": 410, "lastFailure": "status_4xx"}]
 ```
 
 | Status | When |
@@ -135,6 +135,23 @@ Response `200`:
 ```
 
 The worker replays in chunks of 1000, so a large backlog never holds its writer for the whole call. `replayed` counts the dead letters taken from the table. An id that is not held is skipped, so replaying twice is safe. A letter whose event already sits in the outbox is dropped from the table and not queued twice.
+
+| Status | When |
+| --- | --- |
+| `400` | `ids` holds more than 1000 entries. |
+| `422` | `session` is not a valid session name, `ids` is not a list of numbers, or another field is present. |
+
+### POST /api/v2/webhooks/dead/discard
+
+Deletes dead letters without delivering them: the way to empty the table for events nobody will replay. The call writes an audit row (`webhooks.dead.discard`) in the same commit.
+
+Request: send `{}` to discard everything, `{"session": "alpha"}` for one session, `{"ids": [14, 15]}` for chosen ids, or both. At most 1000 ids. Unknown fields are refused.
+
+Response `200`:
+
+```json
+{"discarded": 2}
+```
 
 | Status | When |
 | --- | --- |

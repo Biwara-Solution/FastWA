@@ -7,8 +7,13 @@ use fastwa_core::port::{
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Value, json};
 
+use std::sync::Arc;
+
 use crate::audit::{AuditNote, record_note};
-use crate::keys::now_secs;
+use crate::moves::hold_key;
+use crate::outbox::PendingOutbox;
+use crate::signal::clear_cache;
+use crate::keys::now_millis;
 use crate::{Error, Store};
 
 pub(crate) const PROXY_COLUMN: &str = "sessions.proxy";
@@ -40,7 +45,7 @@ pub(crate) fn network_columns(
     Ok(conn
         .query_row(
             "SELECT proxy, webhook_url, webhook_hmac_key, webhook_hmac_previous, \
-             webhook_hmac_previous_until FROM sessions WHERE name = ?1",
+             webhook_hmac_previous_until_ms FROM sessions WHERE name = ?1",
             [name],
             |row| {
                 Ok((
@@ -106,6 +111,39 @@ impl Store {
             Ok(())
         })
         .await
+    }
+
+    pub async fn purge_session(
+        &self,
+        name: &SessionName,
+        note: Option<AuditNote>,
+    ) -> Result<Vec<u64>, Error> {
+        let text = name.as_str().to_owned();
+        let hold = hold_key(name);
+        let cache = Arc::clone(&self.signal_cache);
+        let cleared = text.clone();
+        let spooled: Vec<i64> = self
+            .writer
+            .write_then(
+                move |conn| {
+                    let spooled = conn
+                        .prepare("SELECT spool_id FROM inbound_files WHERE session = ?1")?
+                        .query_map([&text], |row| row.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    conn.execute("DELETE FROM sessions WHERE name = ?1", [&text])?;
+                    conn.execute("DELETE FROM meta WHERE key = ?1", [hold])?;
+                    record_note(conn, note.as_ref())?;
+                    Ok(spooled)
+                },
+                move || clear_cache(&cache, &cleared),
+            )
+            .await?;
+        let fresh = self.read(|conn| PendingOutbox::snapshot(conn)).await?;
+        self.outbox_pending.replace(fresh);
+        Ok(spooled
+            .into_iter()
+            .map(|id| u64::try_from(id).unwrap_or_default())
+            .collect())
     }
 
     pub async fn replace_session_settings(
@@ -187,7 +225,7 @@ impl Store {
             webhook_hmac_key: open(HMAC_COLUMN, hmac_key)?,
             webhook_hmac_previous: open(
                 HMAC_COLUMN,
-                previous.filter(|_| previous_until.is_some_and(|until| until > now_secs())),
+                previous.filter(|_| previous_until.is_some_and(|until| until > now_millis())),
             )?,
         }))
     }
@@ -210,12 +248,13 @@ impl Store {
         note: Option<AuditNote>,
     ) -> Result<(), Error> {
         let sealed = self.seal_secret(HMAC_COLUMN, name.as_str(), key.expose().as_bytes())?;
-        let until = now_secs().saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX));
+        let until = now_millis()
+            .saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX).saturating_mul(1000));
         let name = name.as_str().to_owned();
         self.write(move |conn| {
             let changed = conn.execute(
                 "UPDATE sessions SET webhook_hmac_previous = webhook_hmac_key, \
-                 webhook_hmac_previous_until = ?2, webhook_hmac_key = ?3 WHERE name = ?1",
+                 webhook_hmac_previous_until_ms = ?2, webhook_hmac_key = ?3 WHERE name = ?1",
                 (name, until, sealed),
             )?;
             if changed == 0 {
@@ -431,13 +470,7 @@ impl SessionStore for Store {
     }
 
     async fn delete(&self, name: &SessionName) -> Result<(), StoreError> {
-        let name = name.as_str().to_owned();
-        self.write(move |conn| {
-            conn.execute("DELETE FROM recent_messages WHERE session = ?1", [&name])?;
-            conn.execute("DELETE FROM sessions WHERE name = ?1", [name])?;
-            Ok(())
-        })
-        .await?;
+        self.purge_session(name, None).await?;
         Ok(())
     }
 }

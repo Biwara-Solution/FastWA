@@ -71,3 +71,20 @@ async fn the_full_integrity_check_runs_after_open_and_passes_on_a_clean_store() 
     let store = Store::open(&db_path(&dir)).unwrap();
     store.verify_integrity().await.unwrap();
 }
+
+#[test]
+fn a_build_names_both_versions_when_it_refuses_a_newer_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db_path(&dir);
+    drop(Store::open(&path).unwrap());
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.pragma_update(None, "user_version", i64::try_from(SCHEMA_VERSION + 1).unwrap())
+        .unwrap();
+    drop(conn);
+
+    let error = Store::open(&path).err().unwrap();
+
+    let text = error.to_string();
+    assert!(text.contains(&(SCHEMA_VERSION + 1).to_string()), "{text}");
+    assert!(text.contains(&SCHEMA_VERSION.to_string()), "{text}");
+}

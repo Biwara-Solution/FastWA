@@ -56,7 +56,7 @@ impl Store {
         let at: Option<i64> = self
             .read(|conn| {
                 Ok(conn.query_row(
-                    "SELECT MAX(at) FROM audit WHERE action = ?1",
+                    "SELECT MAX(at_ms) FROM audit WHERE action = ?1",
                     [BACKUP_ACTION],
                     |row| row.get(0),
                 )?)

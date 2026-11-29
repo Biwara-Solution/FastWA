@@ -117,7 +117,7 @@ Response `200`: the session object.
 
 ## DELETE /api/sessions/{name}
 
-Stops the session, logs it out and removes it. Deleting a name that does not exist also answers `200`.
+Stops the session, logs it out and removes it. A logout that fails does not keep anything: the delete removes, in one write, the session row and everything of it in the store (Signal keys, outbox events, dead letters, send ledger rows, recent message ids, inbound file entries and their spool files, the export hold) and takes the name out of every scoped key's session list. A session created later under the same name starts with none of it, and no key reaches it until the key is given the name again. Deleting a name that does not exist also answers `200`.
 
 Request: no body.
 

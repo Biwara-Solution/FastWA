@@ -22,7 +22,7 @@ pub mod statements;
 mod writer;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
@@ -54,6 +54,7 @@ pub struct Store {
     signal_cache: signal::SharedCache,
     dead_letters_moved: AtomicU64,
     outbox_undecodable: AtomicU64,
+    recent_contracted: Arc<AtomicBool>,
     outbox_pending: outbox::PendingOutbox,
 }
 
@@ -67,6 +68,7 @@ impl Store {
         let conn = db::open(path)?;
         let key_mac_secret = keys::load_mac_secret(&conn)?;
         let outbox_pending = outbox::PendingOutbox::load(&conn)?;
+        let recent_contracted = Arc::new(AtomicBool::new(recent::is_contracted(&conn)?));
         let writer = writer::Writer::start(conn)?;
         Ok(Self {
             path: path.to_owned(),
@@ -79,6 +81,7 @@ impl Store {
             signal_cache: Arc::new(Mutex::new(cache::ByteLru::new(budget))),
             dead_letters_moved: AtomicU64::new(0),
             outbox_undecodable: AtomicU64::new(0),
+            recent_contracted,
             outbox_pending,
         })
     }
@@ -124,6 +127,14 @@ impl Store {
         F: FnOnce(&Connection) -> Result<T, Error> + Send + 'static,
     {
         self.writer.write(work).await
+    }
+
+    pub async fn optimize(&self) -> Result<(), Error> {
+        self.write(|conn| {
+            conn.execute_batch("PRAGMA optimize")?;
+            Ok(())
+        })
+        .await
     }
 
     pub async fn verify_integrity(&self) -> Result<(), Error> {
