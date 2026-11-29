@@ -272,3 +272,43 @@ async fn a_key_over_its_rate_gets_429_with_retry_after() {
         "open routes are not rate limited"
     );
 }
+
+#[tokio::test]
+async fn rotating_the_master_key_moves_the_store_to_the_new_key_and_audits_it() {
+    use fastwa_store::{MasterKey, Store};
+    let rig = fastwa_tests::rig::rig(false).await;
+    let old = fastwa_tests::rig::MASTER_KEY_HEX;
+    let new = "ab".repeat(32);
+    let (status, _) = rig
+        .post(
+            "/api/v2/master-key/rotate",
+            &serde_json::json!({"masterKey": old, "newMasterKey": new}),
+        )
+        .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let (_, rows) = rig.get("/api/v2/audit").await;
+    assert_eq!(rows[0]["action"], "master_key.rotate");
+
+    let path = rig.dir.path().join("fastwa.db");
+    let key_from = |hex: &str| {
+        let bytes: Vec<u8> = (0..32)
+            .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+            .collect();
+        MasterKey::from_bytes(bytes.try_into().unwrap())
+    };
+    let reopened = Store::open(&path).unwrap();
+    assert!(reopened.unseal(key_from(old)).await.is_err());
+    assert!(reopened.unseal(key_from(&new)).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_wrong_current_key_refuses_the_rotation() {
+    let rig = fastwa_tests::rig::rig(false).await;
+    let (status, _) = rig
+        .post(
+            "/api/v2/master-key/rotate",
+            &serde_json::json!({"masterKey": "cd".repeat(32), "newMasterKey": "ab".repeat(32)}),
+        )
+        .await;
+    assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
+}

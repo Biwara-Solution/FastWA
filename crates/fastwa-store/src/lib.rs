@@ -153,9 +153,20 @@ impl Store {
     }
 
     pub async fn rotate_master_key(&self, new_master: MasterKey) -> Result<(), Error> {
+        self.rotate_master_key_noted(new_master, None).await
+    }
+
+    pub async fn rotate_master_key_noted(
+        &self,
+        new_master: MasterKey,
+        note: Option<AuditNote>,
+    ) -> Result<(), Error> {
         let keyring = Arc::clone(&self.keyring);
-        self.write(move |conn| keyring.rewrap(conn, &new_master))
-            .await
+        self.write(move |conn| {
+            keyring.rewrap(conn, &new_master)?;
+            audit::record_note(conn, note.as_ref())
+        })
+        .await
     }
 
     pub fn seal_secret(

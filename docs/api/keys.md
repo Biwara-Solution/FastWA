@@ -255,3 +255,29 @@ Response `200`: the database file, `Content-Type: application/vnd.sqlite3`. Secr
 | `429` | Another backup is still streaming. One snapshot at a time is staged on the data volume. `Retry-After` gives seconds. |
 | `503` | The store is sealed. |
 | `500` | The snapshot could not be written, for example because the disk is full. |
+
+## POST /api/v2/master-key/rotate
+
+Replaces the worker's master key without downtime. The master key wraps the data key that seals the session keys, the outbox, the webhook HMAC keys and the proxy credentials, so a rotation rewraps that one data key and leaves every sealed row as it is. Needs the admin key. The change and its audit row (`master_key.rotate`) commit together.
+
+Request:
+
+```json
+{"masterKey": "<current, 64 hex characters>", "newMasterKey": "<new, 64 hex characters>"}
+```
+
+Unknown fields are refused. The current key is checked against the store first.
+
+Response `200`:
+
+```json
+{"rotated": true}
+```
+
+After it, the worker still runs on the key it was started with. Change `FASTWA_MASTER_KEY` (or its file) and the key Wavely sends to `POST /api/v2/unseal` before the next restart, and take a backup, because older backups open only with the old key.
+
+| Status | When |
+| --- | --- |
+| `403` | `masterKey` does not open this store. Nothing changes. |
+| `422` | A key is missing or is not 64 hex characters, or another field is present. |
+| `503` | The store is sealed. |
