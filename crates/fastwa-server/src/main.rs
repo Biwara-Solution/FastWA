@@ -144,10 +144,11 @@ async fn run(config: Config) -> Result<(), StartError> {
     let signal_budget = config.signal_cache_bytes.unwrap_or_else(|| {
         usize::try_from(signal_cache_bytes(memory_limit)).unwrap_or(usize::MAX)
     });
-    let store = Arc::new(Store::open_with_signal_budget(
-        &config.data_dir.join(DATABASE_FILE),
-        signal_budget,
-    )?);
+    let clock = Arc::new(SystemClock);
+    let store = Arc::new(
+        Store::open_with_signal_budget(&config.data_dir.join(DATABASE_FILE), signal_budget)?
+            .with_clock(clock.clone()),
+    );
     if let Some(master) = config
         .master_key
         .as_ref()
@@ -176,7 +177,6 @@ async fn run(config: Config) -> Result<(), StartError> {
         );
     }
     tracing::info!("fastwa listening");
-    let clock = Arc::new(SystemClock);
     let wiring = Wiring::standard(&config, &store, &(clock.clone() as Arc<dyn Clock>));
     let capacity = wiring.capacity.clone();
     let files = wiring.files.clone();

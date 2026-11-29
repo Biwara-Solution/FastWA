@@ -1,6 +1,5 @@
 use std::fmt::Write;
 use std::sync::{MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use aes_gcm::KeyInit;
 use argon2::Argon2;
@@ -54,22 +53,6 @@ type HashColumns = (Vec<u8>, Option<Vec<u8>>);
 pub(crate) struct AdminDigests {
     current: Option<[u8; HASH_BYTES]>,
     previous: Option<[u8; HASH_BYTES]>,
-}
-
-pub(crate) fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
-}
-
-pub(crate) fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
-        })
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -256,7 +239,7 @@ impl Store {
                 (String::new(), String::new(), String::new(), None, None),
             )
         });
-        let now = now_secs();
+        let now = self.now_secs();
         let live_previous = previous_hash
             .zip(columns.4)
             .filter(|(_, until)| *until > now)
@@ -297,7 +280,7 @@ impl Store {
                 Ok(rows)
             })
             .await?;
-        let now = now_secs();
+        let now = self.now_secs();
         rows.into_iter()
             .map(|(id, columns)| info_from(id, columns, now))
             .collect()
@@ -359,7 +342,7 @@ impl Store {
         } else {
             (Vec::new(), digest)
         };
-        let until = now_millis()
+        let until = self.now_millis()
             .saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX).saturating_mul(1000));
         let id = id.to_owned();
         let changed = self
@@ -384,10 +367,11 @@ impl Store {
 
     pub async fn sent_today(&self, key_id: &str) -> Result<u32, Error> {
         let key_id = key_id.to_owned();
+        let today = self.now_secs() / SECONDS_PER_DAY;
         self.write(move |conn| {
             let sent: i64 = conn.query_row(
                 "SELECT COALESCE((SELECT sent FROM key_sends WHERE key_id = ?1 AND day = ?2), 0)",
-                (&key_id, now_secs() / SECONDS_PER_DAY),
+                (&key_id, today),
                 |row| row.get(0),
             )?;
             Ok(u32::try_from(sent).unwrap_or(u32::MAX))
@@ -397,8 +381,8 @@ impl Store {
 
     pub async fn reserve_send(&self, key_id: &str, cap: u32) -> Result<(), Error> {
         let key_id = key_id.to_owned();
+        let now = self.now_secs();
         self.write(move |conn| {
-            let now = now_secs();
             let day = now / SECONDS_PER_DAY;
             conn.execute(
                 "DELETE FROM key_sends WHERE key_id = ?1 AND day < ?2",

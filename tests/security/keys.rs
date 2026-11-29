@@ -1,7 +1,10 @@
 use std::fs;
+use std::sync::Arc;
+use std::time::Duration;
 
 use fastwa_core::domain::SessionName;
 use fastwa_store::{Error, NewKey, Store};
+use fastwa_tests::fakes::FakeClock;
 
 fn name(text: &str) -> SessionName {
     SessionName::try_from(text).unwrap()
@@ -25,6 +28,15 @@ fn open_store() -> (tempfile::TempDir, Store) {
     (dir, store)
 }
 
+fn open_store_on_a_fake_clock() -> (tempfile::TempDir, Store, Arc<FakeClock>) {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::new(1_800_000_000_000));
+    let store = Store::open(&dir.path().join("fastwa.db"))
+        .unwrap()
+        .with_clock(clock.clone());
+    (dir, store, clock)
+}
+
 #[tokio::test]
 async fn a_key_keeps_its_limits() {
     let (_dir, store) = open_store();
@@ -46,7 +58,7 @@ async fn a_key_keeps_its_limits() {
 
 #[tokio::test]
 async fn a_rotated_key_keeps_the_old_secret_for_the_overlap_only() {
-    let (_dir, store) = open_store();
+    let (_dir, store, clock) = open_store_on_a_fake_clock();
     let (info, old) = store.create_api_key(grant(vec![])).await.unwrap();
     let new = store
         .rotate_api_key(&info.id, None, 2)
@@ -62,7 +74,9 @@ async fn a_rotated_key_keeps_the_old_secret_for_the_overlap_only() {
     assert!(during_old.previous_until.is_some());
     assert!(store.verify_api_key(new.expose()).await.unwrap().is_some());
 
-    tokio::time::sleep(std::time::Duration::from_millis(3100)).await;
+    clock.advance(Duration::from_secs(1));
+    assert!(store.verify_api_key(old.expose()).await.unwrap().is_some());
+    clock.advance(Duration::from_secs(2));
     assert_eq!(store.verify_api_key(old.expose()).await.unwrap(), None);
     let after_new = store.verify_api_key(new.expose()).await.unwrap().unwrap();
     assert_eq!(after_new.previous_until, None);
@@ -101,6 +115,21 @@ async fn the_daily_cap_counts_per_key_and_refuses_the_next_send() {
         Error::SendCapReached { retry_after_secs } if (1..=86_400).contains(&retry_after_secs)
     ));
     store.reserve_send(&second.id, 2).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_daily_cap_resets_when_the_day_rolls_over() {
+    let (_dir, store, clock) = open_store_on_a_fake_clock();
+    let (key, _) = store.create_api_key(grant(vec![])).await.unwrap();
+    store.reserve_send(&key.id, 1).await.unwrap();
+    let Error::SendCapReached { retry_after_secs } = store.reserve_send(&key.id, 1).await.unwrap_err()
+    else {
+        panic!("the second send was not refused");
+    };
+    assert_eq!(store.sent_today(&key.id).await.unwrap(), 1);
+    clock.advance(Duration::from_secs(retry_after_secs));
+    store.reserve_send(&key.id, 1).await.unwrap();
+    assert_eq!(store.sent_today(&key.id).await.unwrap(), 1);
 }
 
 #[tokio::test]

@@ -13,7 +13,6 @@ use crate::audit::{AuditNote, record_note};
 use crate::moves::hold_key;
 use crate::outbox::PendingOutbox;
 use crate::signal::clear_cache;
-use crate::keys::now_millis;
 use crate::{Error, Store};
 
 pub(crate) const PROXY_COLUMN: &str = "sessions.proxy";
@@ -225,7 +224,7 @@ impl Store {
             webhook_hmac_key: open(HMAC_COLUMN, hmac_key)?,
             webhook_hmac_previous: open(
                 HMAC_COLUMN,
-                previous.filter(|_| previous_until.is_some_and(|until| until > now_millis())),
+                previous.filter(|_| previous_until.is_some_and(|until| until > self.now_millis())),
             )?,
         }))
     }
@@ -248,7 +247,7 @@ impl Store {
         note: Option<AuditNote>,
     ) -> Result<(), Error> {
         let sealed = self.seal_secret(HMAC_COLUMN, name.as_str(), key.expose().as_bytes())?;
-        let until = now_millis()
+        let until = self.now_millis()
             .saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX).saturating_mul(1000));
         let name = name.as_str().to_owned();
         self.write(move |conn| {

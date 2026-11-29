@@ -56,6 +56,22 @@ pub struct Store {
     outbox_undecodable: AtomicU64,
     recent_contracted: Arc<AtomicBool>,
     outbox_pending: outbox::PendingOutbox,
+    clock: Arc<dyn fastwa_core::port::Clock>,
+}
+
+struct WallClock;
+
+#[async_trait::async_trait]
+impl fastwa_core::port::Clock for WallClock {
+    fn now_millis(&self) -> fastwa_core::port::UnixMillis {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    async fn sleep(&self, duration: std::time::Duration) {
+        tokio::time::sleep(duration).await;
+    }
 }
 
 impl Store {
@@ -83,7 +99,22 @@ impl Store {
             outbox_undecodable: AtomicU64::new(0),
             recent_contracted,
             outbox_pending,
+            clock: Arc::new(WallClock),
         })
+    }
+
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn fastwa_core::port::Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    pub(crate) fn now_millis(&self) -> i64 {
+        i64::try_from(self.clock.now_millis()).unwrap_or(i64::MAX)
+    }
+
+    pub(crate) fn now_secs(&self) -> i64 {
+        self.now_millis() / 1000
     }
 
     fn signal_cache(&self) -> MutexGuard<'_, cache::ByteLru> {
