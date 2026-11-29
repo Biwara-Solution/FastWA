@@ -29,7 +29,7 @@ use rusqlite::Connection;
 use tokio::task::spawn_blocking;
 use zeroize::Zeroizing;
 
-pub use audit::AuditRow;
+pub use audit::{AuditNote, AuditRow};
 pub use crypto::MasterKey;
 pub use db::SCHEMA_VERSION;
 pub use dead::DeadLetter;

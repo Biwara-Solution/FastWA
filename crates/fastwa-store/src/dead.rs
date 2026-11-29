@@ -3,6 +3,7 @@ use fastwa_core::port::UnixMillis;
 
 use rusqlite::Connection;
 
+use crate::audit::{AuditNote, record_note};
 use crate::outbox::ROW_OVERHEAD;
 use crate::{Error, Store};
 
@@ -77,14 +78,28 @@ impl Store {
         ids: Option<Vec<u64>>,
         now: UnixMillis,
     ) -> Result<u64, Error> {
+        self.replay_dead_letters_noted(session, ids, now, None).await
+    }
+
+    pub async fn replay_dead_letters_noted(
+        &self,
+        session: Option<SessionName>,
+        ids: Option<Vec<u64>>,
+        now: UnixMillis,
+        note: Option<AuditNote>,
+    ) -> Result<u64, Error> {
         let session = session.map(|name| name.as_str().to_owned());
         let wanted = ids.map(|ids| serde_json::to_string(&ids)).transpose()?;
         let mut replayed = 0;
         let mut after = 0_i64;
         loop {
             let (session, wanted) = (session.clone(), wanted.clone());
+            let note = if after == 0 { note.clone() } else { None };
             let chunk = self
-                .write(move |conn| replay_chunk(conn, after, session, wanted, signed(now)))
+                .write(move |conn| {
+                    record_note(conn, note.as_ref())?;
+                    replay_chunk(conn, after, session, wanted, signed(now))
+                })
                 .await?;
             self.outbox_pending.add(signed(now), chunk.queued);
             self.outbox_pending.add_bytes(chunk.bytes);

@@ -1,4 +1,34 @@
+use rusqlite::Connection;
+
 use crate::{Error, Store};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditNote {
+    pub key_id: String,
+    pub action: String,
+    pub subject: String,
+}
+
+impl AuditNote {
+    #[must_use]
+    pub fn new(key_id: &str, action: &str, subject: &str) -> Self {
+        Self {
+            key_id: key_id.to_owned(),
+            action: action.to_owned(),
+            subject: subject.to_owned(),
+        }
+    }
+}
+
+pub(crate) fn record_note(conn: &Connection, note: Option<&AuditNote>) -> Result<(), Error> {
+    if let Some(note) = note {
+        conn.execute(
+            "INSERT INTO audit (key_id, action, subject) VALUES (?1, ?2, ?3)",
+            (&note.key_id, &note.action, &note.subject),
+        )?;
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditRow {

@@ -7,6 +7,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+use crate::audit::{AuditNote, record_note};
 use crate::crypto::{MasterKey, decrypt, encrypt};
 use crate::sessions::{HMAC_COLUMN, PROXY_COLUMN, network_columns, status_text};
 use crate::signal::{VALUE_COLUMN, clear_cache, row_id};
@@ -145,7 +146,15 @@ impl Store {
         Ok(serde_json::from_slice(&plain)?)
     }
 
-    pub async fn import_session(&self, mut bundle: SessionBundle) -> Result<(), Error> {
+    pub async fn import_session(&self, bundle: SessionBundle) -> Result<(), Error> {
+        self.import_session_noted(bundle, None).await
+    }
+
+    pub async fn import_session_noted(
+        &self,
+        mut bundle: SessionBundle,
+        note: Option<AuditNote>,
+    ) -> Result<(), Error> {
         let name = bundle.name.as_str().to_owned();
         let seal = |column: &str, value: Option<&String>| {
             value
@@ -187,7 +196,7 @@ impl Store {
                             params![name, kind, key, sealed],
                         )?;
                     }
-                    Ok(())
+                    record_note(conn, note.as_ref())
                 },
                 move || clear_cache(&cache, &imported),
             )
@@ -196,13 +205,21 @@ impl Store {
     }
 
     pub async fn hold_session(&self, name: &SessionName) -> Result<(), Error> {
+        self.hold_session_noted(name, None).await
+    }
+
+    pub async fn hold_session_noted(
+        &self,
+        name: &SessionName,
+        note: Option<AuditNote>,
+    ) -> Result<(), Error> {
         let key = hold_key(name);
         self.write(move |conn| {
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, x'01')",
                 [key],
             )?;
-            Ok(())
+            record_note(conn, note.as_ref())
         })
         .await
     }
@@ -231,8 +248,43 @@ impl Store {
     }
 
     pub async fn release_session(&self, name: &SessionName) -> Result<bool, Error> {
+        self.release_session_noted(name, None).await
+    }
+
+    pub async fn release_session_noted(
+        &self,
+        name: &SessionName,
+        note: Option<AuditNote>,
+    ) -> Result<bool, Error> {
         let key = hold_key(name);
-        self.write(move |conn| Ok(conn.execute("DELETE FROM meta WHERE key = ?1", [key])? > 0))
+        self.write(move |conn| {
+            let released = conn.execute("DELETE FROM meta WHERE key = ?1", [key])? > 0;
+            record_note(conn, note.as_ref())?;
+            Ok(released)
+        })
+        .await
+    }
+
+    pub async fn confirm_export(
+        &self,
+        name: &SessionName,
+        note: Option<AuditNote>,
+    ) -> Result<(), Error> {
+        let key = hold_key(name);
+        let text = name.as_str().to_owned();
+        let cache = Arc::clone(&self.signal_cache);
+        let cleared = text.clone();
+        self.writer
+            .write_then(
+                move |conn| {
+                    conn.execute("DELETE FROM signal_state WHERE session = ?1", [&text])?;
+                    conn.execute("DELETE FROM recent_messages WHERE session = ?1", [&text])?;
+                    conn.execute("DELETE FROM sessions WHERE name = ?1", [&text])?;
+                    conn.execute("DELETE FROM meta WHERE key = ?1", [key])?;
+                    record_note(conn, note.as_ref())
+                },
+                move || clear_cache(&cache, &cleared),
+            )
             .await
     }
 

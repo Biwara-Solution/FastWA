@@ -7,6 +7,7 @@ use fastwa_core::port::{
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Value, json};
 
+use crate::audit::{AuditNote, record_note};
 use crate::keys::now_secs;
 use crate::{Error, Store};
 
@@ -168,6 +169,17 @@ impl Store {
         key: &Redacted,
         overlap_secs: u64,
     ) -> Result<(), Error> {
+        self.rotate_webhook_key_noted(name, key, overlap_secs, None)
+            .await
+    }
+
+    pub async fn rotate_webhook_key_noted(
+        &self,
+        name: &SessionName,
+        key: &Redacted,
+        overlap_secs: u64,
+        note: Option<AuditNote>,
+    ) -> Result<(), Error> {
         let sealed = self.seal_secret(HMAC_COLUMN, name.as_str(), key.expose().as_bytes())?;
         let until = now_secs().saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX));
         let name = name.as_str().to_owned();
@@ -180,7 +192,7 @@ impl Store {
             if changed == 0 {
                 return Err(Error::NoSuchSession);
             }
-            Ok(())
+            record_note(conn, note.as_ref())
         })
         .await
     }

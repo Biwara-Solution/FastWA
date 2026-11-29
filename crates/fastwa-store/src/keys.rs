@@ -13,6 +13,7 @@ use subtle::ConstantTimeEq;
 use tokio::task::spawn_blocking;
 use zeroize::Zeroizing;
 
+use crate::audit::{AuditNote, record_note};
 use crate::crypto::random;
 use crate::{Error, Store};
 
@@ -136,6 +137,14 @@ fn info_from(id: String, columns: InfoColumns, now: i64) -> Result<ApiKeyInfo, E
 
 impl Store {
     pub async fn create_api_key(&self, new: NewKey) -> Result<(ApiKeyInfo, Redacted), Error> {
+        self.create_api_key_noted(new, None).await
+    }
+
+    pub async fn create_api_key_noted(
+        &self,
+        new: NewKey,
+        note: Option<AuditNote>,
+    ) -> Result<(ApiKeyInfo, Redacted), Error> {
         let id = hex(&random::<ID_BYTES>()?);
         let secret = Zeroizing::new(hex(&random::<SECRET_BYTES>()?));
         let hash = mac_hash(&self.key_mac_secret, &secret)?;
@@ -143,6 +152,12 @@ impl Store {
         let sessions_json = serde_json::to_string(&new.sessions)?;
         let recipients_json = serde_json::to_string(&new.recipients)?;
         let (row_id, cap) = (id.clone(), new.daily_send_cap);
+        let note = note.map(|mut note| {
+            if note.subject.is_empty() {
+                note.subject.clone_from(&id);
+            }
+            note
+        });
         self.write(move |conn| {
             conn.execute(
                 "INSERT INTO api_keys (id, salt, hash, scopes, sessions, recipients, \
@@ -157,6 +172,7 @@ impl Store {
                     cap,
                 ),
             )?;
+            record_note(conn, note.as_ref())?;
             Ok(())
         })
         .await?;
@@ -275,10 +291,22 @@ impl Store {
     }
 
     pub async fn revoke_api_key(&self, id: &str) -> Result<bool, Error> {
+        self.revoke_api_key_noted(id, None).await
+    }
+
+    pub async fn revoke_api_key_noted(
+        &self,
+        id: &str,
+        note: Option<AuditNote>,
+    ) -> Result<bool, Error> {
         let id = id.to_owned();
         self.write(move |conn| {
             conn.execute("DELETE FROM key_sends WHERE key_id = ?1", [&id])?;
-            Ok(conn.execute("DELETE FROM api_keys WHERE id = ?1", [id])? > 0)
+            let removed = conn.execute("DELETE FROM api_keys WHERE id = ?1", [id])? > 0;
+            if removed {
+                record_note(conn, note.as_ref())?;
+            }
+            Ok(removed)
         })
         .await
     }
@@ -288,6 +316,17 @@ impl Store {
         id: &str,
         replacement: Option<Redacted>,
         overlap_secs: u64,
+    ) -> Result<Option<Redacted>, Error> {
+        self.rotate_api_key_noted(id, replacement, overlap_secs, None)
+            .await
+    }
+
+    pub async fn rotate_api_key_noted(
+        &self,
+        id: &str,
+        replacement: Option<Redacted>,
+        overlap_secs: u64,
+        note: Option<AuditNote>,
     ) -> Result<Option<Redacted>, Error> {
         let (secret, token) = if let Some(key) = replacement {
             (Zeroizing::new(key.expose().to_owned()), key)
@@ -311,11 +350,15 @@ impl Store {
         let id = id.to_owned();
         let changed = self
             .write(move |conn| {
-                Ok(conn.execute(
+                let changed = conn.execute(
                     "UPDATE api_keys SET previous_salt = salt, previous_hash = hash, \
                      previous_until = ?2, salt = ?3, hash = ?4 WHERE id = ?1",
                     (id, until, salt, hash.as_slice()),
-                )? > 0)
+                )? > 0;
+                if changed {
+                    record_note(conn, note.as_ref())?;
+                }
+                Ok(changed)
             })
             .await?;
         if changed && is_admin {

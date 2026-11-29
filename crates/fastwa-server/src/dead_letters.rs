@@ -3,7 +3,7 @@ use axum::extract::{Query, State};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use fastwa_core::domain::SessionName;
-use fastwa_store::ApiKeyInfo;
+use fastwa_store::{ApiKeyInfo, AuditNote};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -87,10 +87,15 @@ async fn replay(
         .session
         .as_ref()
         .map_or_else(String::new, |name| name.as_str().to_owned());
+    let note = AuditNote::new(&key.id, REPLAY_ACTION, &subject);
     let replayed = state
         .store
-        .replay_dead_letters(request.session, request.ids, state.clock.now_millis())
+        .replay_dead_letters_noted(
+            request.session,
+            request.ids,
+            state.clock.now_millis(),
+            Some(note),
+        )
         .await?;
-    state.store.audit(&key.id, REPLAY_ACTION, &subject).await?;
     Ok(Json(json!({"replayed": replayed})))
 }
