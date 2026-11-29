@@ -52,3 +52,25 @@ async fn recipient_lists_also_limit_check_exists_and_profile_pictures() {
         assert_eq!(reply.status, expected, "{path}");
     }
 }
+
+#[tokio::test]
+async fn a_recipient_limited_key_cannot_turn_a_lid_into_someone_elses_number() {
+    let rig = working_rig().await;
+    let lid = fastwa_core::domain::ChatId::try_from("12345@lid").unwrap();
+    rig.protocol.know_lid(
+        &lid,
+        fastwa_core::domain::ChatId::try_from("628000000002@c.us").unwrap(),
+    );
+    let narrow = key_for(&rig, &["contacts:read"], &["alpha"], &["628000000001"], None).await;
+    let wide = key_for(&rig, &["contacts:read"], &["alpha"], &["*"], None).await;
+
+    let refused = rig
+        .send(Method::GET, "/api/alpha/lids/12345", Some(&narrow), Vec::new())
+        .await;
+    let allowed = rig
+        .send(Method::GET, "/api/alpha/lids/12345", Some(&wide), Vec::new())
+        .await;
+
+    assert_eq!(refused.status, StatusCode::NOT_FOUND);
+    assert_eq!(allowed.status, StatusCode::OK);
+}
