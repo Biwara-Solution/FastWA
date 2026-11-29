@@ -316,3 +316,116 @@ async fn the_same_key_under_another_api_key_or_session_is_a_new_send() {
             .is_none()
     );
 }
+
+struct FlakyLedger {
+    inner: Arc<Store>,
+    finish_failures: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl Idempotency for FlakyLedger {
+    async fn begin(
+        &self,
+        key: &SendKey,
+        message_id: &MessageId,
+        request: Option<&Redacted>,
+        now: u64,
+    ) -> Result<Reservation, fastwa_core::port::StoreError> {
+        self.inner.begin(key, message_id, request, now).await
+    }
+
+    async fn finish(
+        &self,
+        key: &SendKey,
+        state: SendState,
+    ) -> Result<(), fastwa_core::port::StoreError> {
+        let left = self
+            .finish_failures
+            .load(std::sync::atomic::Ordering::SeqCst);
+        if left > 0 {
+            self.finish_failures
+                .store(left - 1, std::sync::atomic::Ordering::SeqCst);
+            return Err(fastwa_core::port::StoreError::Failed("disk is full".into()));
+        }
+        self.inner.finish(key, state).await
+    }
+
+    async fn get(
+        &self,
+        key_id: &str,
+        key: &str,
+    ) -> Result<Option<SendRecord>, fastwa_core::port::StoreError> {
+        self.inner.get(key_id, key).await
+    }
+
+    async fn pending(&self) -> Result<Vec<(SendKey, SendRecord)>, fastwa_core::port::StoreError> {
+        self.inner.pending().await
+    }
+
+    async fn sweep(&self, created_before: u64) -> Result<u64, fastwa_core::port::StoreError> {
+        self.inner.sweep(created_before).await
+    }
+}
+
+#[tokio::test]
+async fn an_accepted_send_is_answered_as_sent_when_the_ledger_write_fails_once() {
+    let fixture = Fixture::new().await;
+    let ledger = Arc::new(FlakyLedger {
+        inner: fixture.store.clone(),
+        finish_failures: std::sync::atomic::AtomicUsize::new(1),
+    });
+    let messages = Messages::new(
+        fixture.protocol.clone(),
+        ledger,
+        fixture.store.clone(),
+        fixture.clock.clone(),
+        false,
+    );
+    let clock = fixture.clock.clone();
+    let ticker = tokio::spawn(async move {
+        loop {
+            clock.advance(Duration::from_secs(1));
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+
+    let sent = messages
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-9:1"))
+        .await;
+    ticker.abort();
+
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(fixture.sends().len(), 1);
+    assert_eq!(record(&fixture, "order-9:1").await.state, SendState::Sent);
+}
+
+#[tokio::test]
+async fn an_accepted_send_is_answered_as_sent_even_when_the_ledger_never_recovers() {
+    let fixture = Fixture::new().await;
+    let ledger = Arc::new(FlakyLedger {
+        inner: fixture.store.clone(),
+        finish_failures: std::sync::atomic::AtomicUsize::new(usize::MAX),
+    });
+    let messages = Messages::new(
+        fixture.protocol.clone(),
+        ledger,
+        fixture.store.clone(),
+        fixture.clock.clone(),
+        false,
+    );
+    let clock = fixture.clock.clone();
+    let ticker = tokio::spawn(async move {
+        loop {
+            clock.advance(Duration::from_secs(1));
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+
+    let sent = messages
+        .send_text(&session(), &chat(), TEXT, KEY_ID, Some("order-9:2"))
+        .await;
+    ticker.abort();
+
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(fixture.sends().len(), 1);
+}

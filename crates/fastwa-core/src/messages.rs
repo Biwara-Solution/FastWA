@@ -1,6 +1,7 @@
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::domain::{ChatId, DomainError, MessageId, SessionName};
 use crate::port::{
@@ -11,6 +12,8 @@ use crate::port::{
 pub const KEY_TTL_MILLIS: UnixMillis = 7 * 24 * 60 * 60 * 1000;
 pub const NOT_SENT_CODE: u16 = 0;
 const SEEN_LOOKBACK: usize = 100;
+const SETTLE_ATTEMPTS: u32 = 4;
+const SETTLE_BACKOFF: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 pub enum MessageError {
@@ -181,10 +184,32 @@ impl Messages {
             return replay(record);
         }
         let outcome = self.dispatch(session, chat, &bare, payload).await;
-        self.ledger.finish(&key, outcome_state(&outcome)).await?;
+        let settled = self.settle(&key, outcome_state(&outcome)).await;
+        if outcome.is_ok() {
+            if let Err(error) = settled {
+                tracing::warn!(%error, "an accepted send could not be settled in the ledger");
+            }
+        } else {
+            settled?;
+        }
         outcome?;
         self.remember_sent(session, chat, bare, now).await;
         Ok(Sent { id, at_millis: now })
+    }
+
+    async fn settle(&self, key: &SendKey, state: SendState) -> Result<(), StoreError> {
+        let mut delay = SETTLE_BACKOFF;
+        for attempt in 1..=SETTLE_ATTEMPTS {
+            match self.ledger.finish(key, state.clone()).await {
+                Err(error) if attempt == SETTLE_ATTEMPTS => return Err(error),
+                Err(_) => {
+                    self.clock.sleep(delay).await;
+                    delay *= 4;
+                }
+                Ok(()) => break,
+            }
+        }
+        Ok(())
     }
 
     async fn remember_sent(
