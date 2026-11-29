@@ -368,7 +368,7 @@ async fn shutdown_closes_every_running_session_and_keeps_its_status_in_the_store
     rig.protocol.hold_starts();
     created(&rig, "beta", true).await;
     wait_for_starts(&rig, 2).await;
-    fastwa_server::sessions::stop_all(&rig.state).await;
+    fastwa_server::supervisor::stop_all(&rig.state).await;
     let calls = rig.protocol.calls();
     assert!(calls.contains(&Call::Stop(name("alpha"))));
     assert!(calls.contains(&Call::Stop(name("beta"))));
@@ -495,7 +495,7 @@ async fn shutdown_waits_for_each_loop_to_end_before_it_stops_the_client() {
     created(&rig, "beta", true).await;
     wait_for_call(&rig, &Call::Start(beta.clone())).await;
 
-    fastwa_server::sessions::stop_all(&rig.state).await;
+    fastwa_server::supervisor::stop_all(&rig.state).await;
 
     let calls = rig.protocol.calls();
     assert!(
@@ -514,7 +514,7 @@ async fn shutdown_stops_many_sessions_side_by_side_inside_the_window() {
     rig.protocol.slow_stops(std::time::Duration::from_millis(100));
     let began = std::time::Instant::now();
 
-    fastwa_server::sessions::stop_all(&rig.state).await;
+    fastwa_server::supervisor::stop_all(&rig.state).await;
 
     assert!(began.elapsed() < std::time::Duration::from_millis(1500), "{:?}", began.elapsed());
     let stopped = rig

@@ -308,3 +308,17 @@ fn the_server_sources_assign_no_field_of_the_state_after_it_is_built() {
         }
     }
 }
+
+#[test]
+fn the_process_entry_points_call_the_supervisor_and_not_a_route_module() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/fastwa-server/src");
+    for file in ["main.rs", "unseal.rs"] {
+        let text = std::fs::read_to_string(source.join(file)).unwrap();
+        for module in ["sessions::", "sending::"] {
+            let named = text
+                .lines()
+                .any(|line| line.contains(module) && !line.contains("fastwa_core::sessions::"));
+            assert!(!named, "{file} names {module}");
+        }
+    }
+}

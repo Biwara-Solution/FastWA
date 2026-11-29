@@ -42,7 +42,7 @@ async fn resume_starts_only_sessions_that_were_working() {
     stored(&rig, "alpha", SessionStatus::Working).await;
     stored(&rig, "beta", SessionStatus::Stopped).await;
     stored(&rig, "gamma", SessionStatus::Failed).await;
-    fastwa_server::sessions::resume(&rig.state).await;
+    fastwa_server::supervisor::resume(&rig.state).await;
     assert_eq!(started(&rig).await, [name("alpha")]);
 }
 
@@ -51,7 +51,7 @@ async fn resume_starts_starting_rows_and_stops_scan_qr_rows() {
     let rig = rig(false).await;
     stored(&rig, "alpha", SessionStatus::Starting).await;
     stored(&rig, "beta", SessionStatus::ScanQrCode).await;
-    fastwa_server::sessions::resume(&rig.state).await;
+    fastwa_server::supervisor::resume(&rig.state).await;
     assert_eq!(started(&rig).await, [name("alpha")]);
     let beta = rig.store.get(&name("beta")).await.unwrap().unwrap();
     assert_eq!(beta.status, SessionStatus::Stopped);
@@ -65,7 +65,7 @@ async fn a_failed_session_keeps_its_reason_after_a_restart() {
         .set_reason(&name("alpha"), Some(FailureReason::Banned))
         .await
         .unwrap();
-    fastwa_server::sessions::resume(&rig.state).await;
+    fastwa_server::supervisor::resume(&rig.state).await;
     let (_, shown) = rig.get("/api/sessions/alpha").await;
     assert_eq!(shown["status"], "FAILED");
     assert_eq!(shown["reason"], "banned");

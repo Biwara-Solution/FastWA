@@ -15,7 +15,8 @@ use zeroize::Zeroizing;
 use crate::config::master_key_from_hex;
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::sessions::{existing, halt, live_view};
+use crate::requests::{existing, live_view};
+use crate::supervisor::halt;
 use crate::state::AppState;
 
 const IMPORT_BODY_BYTES: usize = 64 * 1024 * 1024;

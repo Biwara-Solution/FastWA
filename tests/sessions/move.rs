@@ -236,7 +236,7 @@ async fn a_held_session_does_not_resume_after_a_restart() {
         .await
         .unwrap();
     let before = calls(&source).await.len();
-    fastwa_server::sessions::resume(&source.state).await;
+    fastwa_server::supervisor::resume(&source.state).await;
     let started = calls(&source).await[before..]
         .iter()
         .any(|call| matches!(call, Call::Start(_)));

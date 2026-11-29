@@ -18,7 +18,7 @@ use fastwa_server::state::Wiring;
 use fastwa_server::webhook_stats::WebhookStats;
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_server::{
-    AppState, audit, hardening, healthcheck, logging, metrics, router, sandbox, sending, sessions,
+    AppState, audit, hardening, healthcheck, logging, maintenance, metrics, router, sandbox, supervisor,
 };
 use fastwa_store::Store;
 use fastwa_whatsapp::{DownloadSlots, Inbound, WhatsappProtocol};
@@ -198,12 +198,12 @@ async fn run(config: Config) -> Result<(), StartError> {
         AppState::assemble(config, store, protocol, clock.clone(), wiring).await?;
     state.watched.watch("webhook sender", delivery.abort_handle());
     if !state.store.is_sealed() {
-        sessions::resume(&state).await;
+        supervisor::resume(&state).await;
     }
     if let Err(error) = state.messages.recover().await {
         tracing::warn!(%error, "pending sends were not settled");
     }
-    tokio::spawn(sending::maintain(state.messages.clone(), state.store.clone()));
+    tokio::spawn(maintenance::sends(state.messages.clone(), state.store.clone()));
     let held_sweep = tokio::spawn(release_stale_held(
         state.store.clone(),
         clock.clone(),
@@ -240,7 +240,7 @@ async fn run(config: Config) -> Result<(), StartError> {
     watcher.abort();
     held_sweep.abort();
     metrics.abort();
-    if tokio::time::timeout(SESSION_CLOSE, sessions::stop_all(&state))
+    if tokio::time::timeout(SESSION_CLOSE, supervisor::stop_all(&state))
         .await
         .is_err()
     {

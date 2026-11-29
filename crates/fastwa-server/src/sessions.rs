@@ -1,6 +1,4 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::time::Duration;
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Extension, Path, Query, State};
@@ -9,23 +7,20 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use fastwa_core::domain::{SessionName, SessionStatus};
 use fastwa_core::events::EVENT_NAMES;
-use fastwa_core::port::{ProtocolError, Redacted, SessionRecord, SessionStore, Spool};
-use fastwa_core::sessions::SessionState;
+use fastwa_core::port::{Redacted, SessionRecord, SessionStore, Spool};
 use fastwa_store::{ApiKeyInfo, SessionNetwork};
 use fastwa_whatsapp::ProxyEndpoint;
-use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::task::JoinHandle;
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
+use crate::requests::{existing, live_view, view};
 use crate::scopes::is_admin;
-use crate::state::{AppState, Task};
+use crate::state::AppState;
+use crate::supervisor::{ensure_not_held, halt, launch, unlink};
 
 const RETRY_POLICIES: [&str; 3] = ["linear", "exponential", "constant"];
-const SUPERVISOR_STOP_WAIT: Duration = Duration::from_secs(5);
-const STOP_CONCURRENCY: usize = 16;
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
 
@@ -172,158 +167,6 @@ fn prepare(state: &AppState, config: ConfigIn) -> Result<Prepared, ApiError> {
         config_json: json!({"metadata": config.metadata, "webhooks": stored_webhooks}).to_string(),
         network,
     })
-}
-
-fn view(state: &AppState, record: &SessionRecord, live: &SessionState) -> Value {
-    let config = serde_json::from_str(&record.config).unwrap_or_else(|_| json!({}));
-    let mut shown = json!({
-        "name": record.name,
-        "status": live.status,
-        "config": config,
-        "presence": null,
-        "timestamps": {"activity": null},
-        "assignedWorker": state.config.worker_id,
-    });
-    if let Some(reason) = live.reason {
-        shown["reason"] = json!(reason);
-    }
-    if let Some(me) = &live.me {
-        shown["me"] = json!({"id": me.id, "pushName": me.push_name.expose()});
-    }
-    shown
-}
-
-pub(crate) fn live_view(state: &AppState, record: &SessionRecord) -> Value {
-    view(state, record, &state.sessions.state(&record.name))
-}
-
-pub(crate) async fn existing(state: &AppState, raw: &str) -> Result<SessionRecord, ApiError> {
-    let name = SessionName::try_from(raw).map_err(|_| ApiError::NotFound)?;
-    state.store.get(&name).await?.ok_or(ApiError::NotFound)
-}
-
-fn is_live(task: &Task) -> bool {
-    task.as_ref().is_some_and(|handle| !handle.is_finished())
-}
-
-pub(crate) async fn ensure_not_held(state: &AppState, name: &SessionName) -> Result<(), ApiError> {
-    if state.store.is_session_held(name).await? {
-        return Err(ApiError::Conflict(
-            "the session is exported; confirm or roll back the export first".into(),
-        ));
-    }
-    Ok(())
-}
-
-async fn launch(state: &AppState, task: &mut Task, name: &SessionName) -> Result<(), ApiError> {
-    ensure_not_held(state, name).await?;
-    if is_live(task) {
-        return Ok(());
-    }
-    state.sessions.mark_starting(name).await?;
-    let sessions = Arc::clone(&state.sessions);
-    let task_name = name.clone();
-    let handle = tokio::spawn(async move {
-        if let Err(error) = sessions.run(&task_name).await {
-            tracing::warn!(%error, session = %task_name, "session loop ended with an error");
-        }
-    });
-    *task = Some(handle);
-    Ok(())
-}
-
-async fn reap(handle: JoinHandle<()>) {
-    handle.abort();
-    if tokio::time::timeout(SUPERVISOR_STOP_WAIT, handle)
-        .await
-        .is_err()
-    {
-        tracing::warn!("a session loop did not end after it was aborted");
-    }
-}
-
-pub(crate) async fn halt(
-    state: &AppState,
-    task: &mut Task,
-    name: &SessionName,
-) -> Result<bool, ApiError> {
-    let was_live = is_live(task);
-    if let Some(handle) = task.take() {
-        reap(handle).await;
-    }
-    state.sessions.stop(name).await?;
-    Ok(was_live)
-}
-
-async fn unlink(
-    state: &AppState,
-    task: &mut Task,
-    name: &SessionName,
-) -> Result<(bool, Result<(), ProtocolError>), ApiError> {
-    let was_live = is_live(task);
-    if let Some(handle) = task.take() {
-        reap(handle).await;
-    }
-    let outcome = state.protocol.logout(name).await;
-    state.sessions.stop(name).await?;
-    Ok((was_live, outcome))
-}
-
-pub async fn resume(state: &AppState) {
-    let records = match state.store.list().await {
-        Ok(records) => records,
-        Err(error) => {
-            tracing::warn!(%error, "could not list sessions to resume");
-            return;
-        }
-    };
-    for record in &records {
-        match record.status {
-            SessionStatus::Working | SessionStatus::Starting => {
-                let mut task = state.running.lock(&record.name).await;
-                if let Err(error) = launch(state, &mut task, &record.name).await {
-                    tracing::warn!(%error, session = %record.name, "session did not resume");
-                }
-            }
-            SessionStatus::ScanQrCode => {
-                if let Err(error) = state
-                    .store
-                    .set_status(&record.name, SessionStatus::Stopped)
-                    .await
-                {
-                    tracing::warn!(%error, session = %record.name, "session waiting for a scan was not marked stopped");
-                }
-            }
-            SessionStatus::Failed => match state.store.identity(&record.name).await {
-                Ok((me, reason)) => state.sessions.adopt(
-                    &record.name,
-                    SessionState {
-                        status: SessionStatus::Failed,
-                        reason,
-                        me,
-                    },
-                ),
-                Err(error) => {
-                    tracing::warn!(%error, session = %record.name, "could not read why a session failed");
-                }
-            },
-            SessionStatus::Stopped => {}
-        }
-    }
-}
-
-pub async fn stop_all(state: &AppState) {
-    futures_util::stream::iter(state.running.names())
-        .for_each_concurrent(STOP_CONCURRENCY, |name| async move {
-            let mut task = state.running.lock(&name).await;
-            if let Some(handle) = task.take() {
-                reap(handle).await;
-                if let Err(error) = state.protocol.stop(&name).await {
-                    tracing::warn!(%error, session = %name, "session did not stop cleanly");
-                }
-            }
-        })
-        .await;
 }
 
 async fn create(State(state): State<AppState>, ApiJson(request): ApiJson<CreateIn>) -> Reply {

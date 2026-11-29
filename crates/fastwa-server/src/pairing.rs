@@ -15,7 +15,7 @@ use serde_json::json;
 use crate::access::{phone_digits, session_in};
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::sessions::existing;
+use crate::requests::existing;
 use crate::state::AppState;
 
 const MODULE_PIXELS: usize = 8;
