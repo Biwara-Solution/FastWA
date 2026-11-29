@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use axum::http::{Method, StatusCode};
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::media::MediaKind;
-use fastwa_core::port::{MediaRef, Outbox, ProtocolEvent, Redacted, Spool};
+use fastwa_core::port::{MediaRef, OutboxQueue, ProtocolEvent, Redacted, Spool};
 use fastwa_core::webhooks::RETRY_WINDOW;
 use fastwa_server::spool::FileSpool;
 use fastwa_server::{AppState, router};

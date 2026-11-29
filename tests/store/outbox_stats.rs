@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use fastwa_core::domain::{ChatId, SessionName};
-use fastwa_core::port::{Outbox, OutboxEvent, Redacted};
+use fastwa_core::port::{Outbox, OutboxEvent, OutboxQueue, Redacted};
 use fastwa_store::{MasterKey, OutboxStats, Store};
 use rusqlite::Connection;
 
@@ -51,13 +51,13 @@ async fn the_stats_follow_enqueue_delivery_dead_letter_and_replay() {
     enqueue(&store, "three", 2_000).await;
     assert_eq!(store.outbox_stats(), stats(3, Some(1_000)));
 
-    let heads = Outbox::due(&store, u64::MAX, 10).await.unwrap();
-    Outbox::delivered(&store, heads[0].id, 5_000).await.unwrap();
-    Outbox::delivered(&store, heads[0].id, 5_000).await.unwrap();
+    let heads = OutboxQueue::due(&store, u64::MAX, 10).await.unwrap();
+    OutboxQueue::delivered(&store, heads[0].id, 5_000).await.unwrap();
+    OutboxQueue::delivered(&store, heads[0].id, 5_000).await.unwrap();
     assert_eq!(store.outbox_stats(), stats(2, Some(2_000)));
 
-    let next = Outbox::due(&store, u64::MAX, 10).await.unwrap();
-    Outbox::dead_letter(&store, next[0].id).await.unwrap();
+    let next = OutboxQueue::due(&store, u64::MAX, 10).await.unwrap();
+    OutboxQueue::dead_letter(&store, next[0].id).await.unwrap();
     assert_eq!(store.outbox_stats(), stats(1, Some(2_000)));
 
     store.replay_dead_letters(None, None, 9_000).await.unwrap();
@@ -72,8 +72,8 @@ async fn a_restart_reads_the_pending_rows_back_once() {
         let store = open(&path).await;
         enqueue(&store, "one", 1_000).await;
         enqueue(&store, "two", 3_000).await;
-        let heads = Outbox::due(&store, u64::MAX, 10).await.unwrap();
-        Outbox::delivered(&store, heads[0].id, 5_000).await.unwrap();
+        let heads = OutboxQueue::due(&store, u64::MAX, 10).await.unwrap();
+        OutboxQueue::delivered(&store, heads[0].id, 5_000).await.unwrap();
     }
     let store = open(&path).await;
     assert_eq!(store.outbox_stats(), stats(1, Some(3_000)));

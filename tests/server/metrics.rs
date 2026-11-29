@@ -3,7 +3,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use fastwa_core::domain::{ChatId, SessionName};
-use fastwa_core::port::{Outbox, OutboxEvent, Redacted};
+use fastwa_core::port::{Outbox, OutboxEvent, OutboxQueue, Redacted};
 use fastwa_server::metrics;
 use fastwa_tests::rig::{ADMIN_KEY, MASTER_KEY_HEX, Rig, rig};
 use serde_json::json;
@@ -71,8 +71,8 @@ async fn no_label_or_value_carries_a_chat_id_number_or_session_secret() {
     assert_eq!(status, StatusCode::CREATED);
     enqueue(&rig, "evt_one", 0).await;
     enqueue(&rig, "evt_two", 0).await;
-    let entry = Outbox::due(&*rig.store, 0, 10).await.unwrap().remove(0);
-    Outbox::dead_letter(&*rig.store, entry.id).await.unwrap();
+    let entry = OutboxQueue::due(&*rig.store, 0, 10).await.unwrap().remove(0);
+    OutboxQueue::dead_letter(&*rig.store, entry.id).await.unwrap();
 
     let body = scrape(&rig).await;
     for secret in [
@@ -126,11 +126,11 @@ async fn the_series_the_alerts_read_follow_the_worker() {
         assert!(has_sample(&body, &line), "missing {line}");
     }
 
-    let entry = Outbox::due(&*rig.store, 400_000, 10)
+    let entry = OutboxQueue::due(&*rig.store, 400_000, 10)
         .await
         .unwrap()
         .remove(0);
-    Outbox::dead_letter(&*rig.store, entry.id).await.unwrap();
+    OutboxQueue::dead_letter(&*rig.store, entry.id).await.unwrap();
     let body = scrape(&rig).await;
     for line in [
         "fastwa_outbox_pending 0",

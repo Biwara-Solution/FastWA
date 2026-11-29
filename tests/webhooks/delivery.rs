@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
-use fastwa_core::port::{Clock, Outbox, OutboxEvent, Redacted, SessionRecord, SessionStore};
+use fastwa_core::port::{Clock, Outbox, OutboxEvent, OutboxQueue, Redacted, SessionRecord, SessionStore};
 use fastwa_core::sessions::Jitter;
 use fastwa_core::webhooks::{RETRY_WINDOW, sign};
 use fastwa_server::config::WebhookAllow;

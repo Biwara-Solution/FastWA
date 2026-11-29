@@ -1,9 +1,7 @@
 use std::path::Path;
 
 use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
-use fastwa_core::port::{
-    Outbox, OutboxEvent, Redacted, SessionRecord, SessionStore, SignalState, StateOp,
-};
+use fastwa_core::port::{Outbox, OutboxEvent, Redacted, SessionRecord, SessionStore, SignalState, StateOp};
 use fastwa_store::{MasterKey, NewKey, Store};
 use rusqlite::Connection;
 

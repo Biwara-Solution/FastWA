@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::Command;
 
 use fastwa_core::domain::{ChatId, SessionName};
-use fastwa_core::port::{Outbox, OutboxEvent, Redacted, SignalState, StateOp};
+use fastwa_core::port::{Outbox, OutboxEvent, OutboxQueue, Redacted, SignalState, StateOp};
 use fastwa_store::{MasterKey, Store};
 use rusqlite::Connection;
 
@@ -315,7 +315,7 @@ async fn a_poll_returns_no_more_rows_than_the_free_permits_and_skips_rows_in_fli
     assert_eq!(sessions.len(), 3);
 }
 
-async fn script(outbox: &dyn Outbox) -> Vec<Vec<String>> {
+async fn script<T: Outbox + OutboxQueue>(outbox: &T) -> Vec<Vec<String>> {
     let keys = |entries: Vec<fastwa_core::port::OutboxEntry>| -> Vec<String> {
         entries.into_iter().map(|entry| entry.event.key).collect()
     };

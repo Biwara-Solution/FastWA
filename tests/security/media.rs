@@ -5,7 +5,7 @@ use axum::http::{Method, StatusCode};
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::events::hex;
 use fastwa_core::media::MediaKind;
-use fastwa_core::port::{MediaRef, Outbox, ProtocolEvent, Redacted};
+use fastwa_core::port::{MediaRef, OutboxQueue, ProtocolEvent, Redacted};
 use fastwa_tests::rig::{ADMIN_KEY, Reply, Rig, working_rig};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

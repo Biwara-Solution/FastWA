@@ -7,12 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::media::MediaKind;
-use fastwa_core::port::{
-    Clock, FailureReason, Me, MediaRef, OutboundMedia, Outbox, OutboxEntry, OutboxEvent, Protocol,
-    ProtocolError, ProtocolEvent, RecentMessage, Redacted, ResourceStats, ResourceUsage,
-    SessionRecord, SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError, StoreError,
-    UnixMillis,
-};
+use fastwa_core::port::{Clock, FailureReason, Me, MediaRef, OutboundMedia, Outbox, OutboxEntry, OutboxEvent, OutboxQueue, Protocol, ProtocolError, ProtocolEvent, RecentMessage, Redacted, ResourceStats, ResourceUsage, SessionRecord, SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError, StoreError, UnixMillis};
 use tokio::sync::{mpsc, watch};
 
 #[allow(clippy::missing_panics_doc)]
@@ -766,11 +761,16 @@ impl Outbox for FakeOutbox {
         locked(&self.released).push(key.to_owned());
         Ok(())
     }
+}
 
-    async fn due(
+#[async_trait]
+impl OutboxQueue for FakeOutbox {
+    async fn due_excluding(
         &self,
         now: UnixMillis,
         per_session: usize,
+        limit: usize,
+        in_flight: &[u64],
     ) -> Result<Vec<OutboxEntry>, StoreError> {
         let held = locked(&self.held_keys).clone();
         let mut chats = std::collections::BTreeSet::new();
@@ -788,7 +788,12 @@ impl Outbox for FakeOutbox {
             let count = taken
                 .entry(entry.event.session.as_str().to_owned())
                 .or_default();
-            if !hidden && entry.due_at <= now && *count < per_session {
+            if !hidden
+                && entry.due_at <= now
+                && *count < per_session
+                && !in_flight.contains(&entry.id)
+                && due.len() < limit
+            {
                 *count += 1;
                 due.push(entry.clone());
             }

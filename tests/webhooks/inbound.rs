@@ -5,10 +5,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use fastwa_core::capacity::Capacity;
 use fastwa_core::domain::{ChatId, SessionName};
-use fastwa_core::port::{
-    MediaDownloader, MediaIntake, MediaRef, MessageStore, Outbox, ProtocolError, SignalState,
-    Spool, SpoolId, StateOp,
-};
+use fastwa_core::port::{MediaDownloader, MediaIntake, MediaRef, MessageStore, OutboxQueue, ProtocolError, SignalState, Spool, SpoolId, StateOp};
 use fastwa_store::{MasterKey, Store};
 use fastwa_tests::fakes::{FakeClock, FakeOutbox, FakeStats, fixture_me};
 use fastwa_whatsapp::{DownloadSlots, Inbound, commit_inbound, commit_inbound_with};

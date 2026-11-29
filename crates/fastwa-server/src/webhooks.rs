@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use fastwa_core::domain::SessionName;
 use fastwa_core::events::hex;
-use fastwa_core::port::{Clock, Outbox, OutboxEntry, SessionStore, StoreError, UnixMillis};
+use fastwa_core::port::{Clock, OutboxEntry, OutboxQueue, SessionStore, StoreError, UnixMillis};
 use fastwa_core::sessions::Jitter;
 use fastwa_core::webhooks::{
     DELIVERED_KEPT, MAX_IN_FLIGHT, OUTBOX_CAP_BYTES, PRESENCE_EVENT, PRESENCE_MAX_AGE,
@@ -137,6 +137,7 @@ fn post(
 
 pub struct WebhookSender {
     store: Arc<Store>,
+    queue: Arc<dyn OutboxQueue>,
     clock: Arc<dyn Clock>,
     jitter: Arc<dyn Jitter>,
     agent: ureq::Agent,
@@ -166,6 +167,7 @@ impl WebhookSender {
             .timeout_global(Some(REQUEST_TIMEOUT))
             .build();
         Self {
+            queue: store.clone(),
             store,
             clock,
             jitter,
@@ -184,6 +186,12 @@ impl WebhookSender {
             held_back: Mutex::default(),
             last_failure: Mutex::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_queue(mut self, queue: Arc<dyn OutboxQueue>) -> Self {
+        self.queue = queue;
+        self
     }
 
     #[must_use]
@@ -227,7 +235,7 @@ impl WebhookSender {
             let now = self.clock.now_millis();
             if now >= next_compaction {
                 let _ = self
-                    .store
+                    .queue
                     .compact(now.saturating_sub(millis(DELIVERED_KEPT)), OUTBOX_CAP_BYTES)
                     .await;
                 next_compaction = now.saturating_add(millis(COMPACT_EVERY));
@@ -256,7 +264,7 @@ impl WebhookSender {
             held_back.retain(|_, until| *until > now);
             in_flight.extend(held_back.keys().copied());
         }
-        match self.store.due_for(now, free, free, &in_flight).await {
+        match self.queue.due_excluding(now, free, free, &in_flight).await {
             Ok(entries) => self.launch(entries, now),
             Err(error) => {
                 tracing::error!(%error, "the outbox cannot be read");
@@ -385,7 +393,7 @@ impl WebhookSender {
 
     async fn dead(&self, entry: &OutboxEntry) {
         self.stats.dead_lettered();
-        if let Err(error) = self.store.dead_letter(entry.id).await {
+        if let Err(error) = self.queue.dead_letter(entry.id).await {
             self.store_failed(entry, &error);
         }
     }
@@ -399,7 +407,7 @@ impl WebhookSender {
         }
         if entry.event.event == PRESENCE_EVENT && age >= millis(PRESENCE_MAX_AGE) {
             self.stats.presence_dropped();
-            if let Err(error) = self.store.delivered(entry.id, now).await {
+            if let Err(error) = self.queue.delivered(entry.id, now).await {
                 self.store_failed(entry, &error);
             }
             return;
@@ -408,7 +416,7 @@ impl WebhookSender {
             Err(error) => {
                 self.store_failed(entry, &error);
                 let at = now.saturating_add(millis(STORE_RETRY));
-                self.defer(entry, at, self.store.retry_at(entry.id, at).await);
+                self.defer(entry, at, self.queue.retry_at(entry.id, at).await);
                 return;
             }
             Ok(target) => target.filter(|target| target.subscribed(&entry.event.event)),
@@ -439,7 +447,7 @@ impl WebhookSender {
             Outcome::Delivered => {
                 self.shorten_file(entry, now).await;
                 self.stats.delivered();
-                if let Err(error) = self.store.delivered(entry.id, now).await {
+                if let Err(error) = self.queue.delivered(entry.id, now).await {
                     self.store_failed(entry, &error);
                 }
             }
@@ -451,7 +459,7 @@ impl WebhookSender {
                     self.dead(entry).await;
                 } else {
                     self.stats.retried();
-                    self.defer(entry, at, self.store.retry_at(entry.id, at).await);
+                    self.defer(entry, at, self.queue.retry_at(entry.id, at).await);
                 }
             }
         }

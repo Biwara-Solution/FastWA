@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use fastwa_core::domain::{ChatId, SessionName};
-use fastwa_core::port::{Outbox, OutboxEvent, Redacted};
+use fastwa_core::port::{Outbox, OutboxEvent, OutboxQueue, Redacted};
 use fastwa_store::{MasterKey, Store};
 use rusqlite::Connection;
 
@@ -60,18 +60,18 @@ async fn the_byte_total_follows_every_way_a_row_changes() {
         assert_eq!(store.outbox_bytes(), counted(&path));
     }
 
-    let heads = Outbox::due(&store, u64::MAX, 10).await.unwrap();
-    Outbox::delivered(&store, heads[0].id, 2_000).await.unwrap();
+    let heads = OutboxQueue::due(&store, u64::MAX, 10).await.unwrap();
+    OutboxQueue::delivered(&store, heads[0].id, 2_000).await.unwrap();
     assert_eq!(store.outbox_bytes(), counted(&path));
 
-    let next = Outbox::due(&store, u64::MAX, 10).await.unwrap();
-    Outbox::dead_letter(&store, next[0].id).await.unwrap();
+    let next = OutboxQueue::due(&store, u64::MAX, 10).await.unwrap();
+    OutboxQueue::dead_letter(&store, next[0].id).await.unwrap();
     assert_eq!(store.outbox_bytes(), counted(&path));
 
     store.replay_dead_letters(None, None, 3_000).await.unwrap();
     assert_eq!(store.outbox_bytes(), counted(&path));
 
-    Outbox::compact(&store, u64::MAX, u64::MAX).await.unwrap();
+    OutboxQueue::compact(&store, u64::MAX, u64::MAX).await.unwrap();
     assert_eq!(store.outbox_bytes(), counted(&path));
     drop(store);
     assert_eq!(open(&path).await.outbox_bytes(), counted(&path));
@@ -95,12 +95,12 @@ async fn compaction_removes_delivered_rows_in_chunks_and_keeps_the_pending_ones(
     enqueue(&store, "alpha", "live", "{}", 20_000).await;
     let before = store.commit_count();
 
-    let removed = Outbox::compact(&store, 100, u64::MAX).await.unwrap();
+    let removed = OutboxQueue::compact(&store, 100, u64::MAX).await.unwrap();
 
     assert_eq!(removed, 12_000);
     assert!(store.commit_count() - before >= 3);
     assert_eq!(store.outbox_bytes(), counted(&path));
-    assert_eq!(Outbox::due(&store, u64::MAX, 10).await.unwrap().len(), 1);
+    assert_eq!(OutboxQueue::due(&store, u64::MAX, 10).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -112,14 +112,14 @@ async fn the_cap_drops_the_oldest_delivered_rows_first() {
         enqueue(&store, "alpha", &format!("e{number}"), "{}", 1_000).await;
     }
     for number in 0..10 {
-        let heads = Outbox::due(&store, u64::MAX, 1).await.unwrap();
-        Outbox::delivered(&store, heads[0].id, 2_000 + number)
+        let heads = OutboxQueue::due(&store, u64::MAX, 1).await.unwrap();
+        OutboxQueue::delivered(&store, heads[0].id, 2_000 + number)
             .await
             .unwrap();
     }
     let cap = store.outbox_bytes() - 5 * 256;
 
-    Outbox::compact(&store, 0, cap).await.unwrap();
+    OutboxQueue::compact(&store, 0, cap).await.unwrap();
 
     assert!(store.outbox_bytes() <= cap);
     assert_eq!(store.outbox_bytes(), counted(&path));
@@ -152,12 +152,12 @@ async fn one_undecodable_row_moves_to_the_dead_letters_and_the_rest_still_flow()
         .unwrap();
     let store = open(&path).await;
 
-    let entries = Outbox::due(&store, u64::MAX, 10).await.unwrap();
+    let entries = OutboxQueue::due(&store, u64::MAX, 10).await.unwrap();
 
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].event.session.as_str(), "beta");
     assert_eq!(store.outbox_undecodable(), 1);
     assert_eq!(store.dead_letter_count().await.unwrap(), 1);
     assert_eq!(store.outbox_bytes(), counted(&path));
-    assert_eq!(Outbox::due(&store, u64::MAX, 10).await.unwrap().len(), 1);
+    assert_eq!(OutboxQueue::due(&store, u64::MAX, 10).await.unwrap().len(), 1);
 }

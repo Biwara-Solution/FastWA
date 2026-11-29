@@ -405,11 +405,24 @@ pub trait Outbox: Send + Sync {
         body: Redacted,
         now: UnixMillis,
     ) -> Result<(), StoreError>;
+}
+
+#[async_trait]
+pub trait OutboxQueue: Send + Sync {
+    async fn due_excluding(
+        &self,
+        now: UnixMillis,
+        per_session: usize,
+        limit: usize,
+        in_flight: &[u64],
+    ) -> Result<Vec<OutboxEntry>, StoreError>;
     async fn due(
         &self,
         now: UnixMillis,
         per_session: usize,
-    ) -> Result<Vec<OutboxEntry>, StoreError>;
+    ) -> Result<Vec<OutboxEntry>, StoreError> {
+        self.due_excluding(now, per_session, usize::MAX, &[]).await
+    }
     async fn delivered(&self, id: u64, now: UnixMillis) -> Result<(), StoreError>;
     async fn retry_at(&self, id: u64, at: UnixMillis) -> Result<(), StoreError>;
     async fn dead_letter(&self, id: u64) -> Result<(), StoreError>;

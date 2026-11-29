@@ -1,9 +1,7 @@
 use std::path::Path;
 
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
-use fastwa_core::port::{
-    Idempotency, MessageStore, Outbox, OutboxEvent, RecentMessage, Redacted, SendKey, SendState,
-};
+use fastwa_core::port::{Idempotency, MessageStore, Outbox, OutboxEvent, OutboxQueue, RecentMessage, Redacted, SendKey, SendState};
 use fastwa_store::statements::{
     OUTBOX_DELIVERED_BEFORE, OUTBOX_DUE, OUTBOX_OLDEST_DELIVERED, RECENT_BEFORE, SEND_STATUS,
 };
@@ -65,8 +63,8 @@ async fn seeded(path: &Path) -> Store {
             .await
             .unwrap();
     }
-    for entry in Outbox::due(&store, 2_000, 5).await.unwrap() {
-        Outbox::delivered(&store, entry.id, 3_000).await.unwrap();
+    for entry in OutboxQueue::due(&store, 2_000, 5).await.unwrap() {
+        OutboxQueue::delivered(&store, entry.id, 3_000).await.unwrap();
     }
     store
 }

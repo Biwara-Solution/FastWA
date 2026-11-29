@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, SessionName};
 use fastwa_core::port::{
-    Outbox, OutboxEntry, OutboxEvent, RecentMessage, Redacted, StateOp, StoreError, UnixMillis,
+    Outbox, OutboxEntry, OutboxEvent, OutboxQueue, RecentMessage, Redacted, StateOp, StoreError, UnixMillis,
 };
 use rusqlite::{Connection, OptionalExtension};
 
@@ -372,12 +372,18 @@ impl Outbox for Store {
         Ok(())
     }
 
-    async fn due(
+}
+
+#[async_trait]
+impl OutboxQueue for Store {
+    async fn due_excluding(
         &self,
         now: UnixMillis,
         per_session: usize,
+        limit: usize,
+        in_flight: &[u64],
     ) -> Result<Vec<OutboxEntry>, StoreError> {
-        Ok(self.due_for(now, per_session, usize::MAX, &[]).await?)
+        Ok(self.due_for(now, per_session, limit, in_flight).await?)
     }
 
     async fn delivered(&self, id: u64, now: UnixMillis) -> Result<(), StoreError> {

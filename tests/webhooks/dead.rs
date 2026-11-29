@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
-use fastwa_core::port::{Clock, Outbox, OutboxEvent, Redacted, SessionRecord, SessionStore};
+use fastwa_core::port::{Clock, Outbox, OutboxEvent, OutboxQueue, Redacted, SessionRecord, SessionStore};
 use fastwa_core::sessions::Jitter;
 use fastwa_server::config::WebhookAllow;
 use fastwa_server::webhooks::WebhookSender;
@@ -48,9 +48,9 @@ async fn dead_letter(rig: &Rig, session: &str, chat: &str, key: &str) {
     )
     .await
     .unwrap();
-    let entries = Outbox::due(&*rig.store, now, 10).await.unwrap();
+    let entries = OutboxQueue::due(&*rig.store, now, 10).await.unwrap();
     let entry = entries.iter().find(|entry| entry.event.key == key).unwrap();
-    Outbox::dead_letter(&*rig.store, entry.id).await.unwrap();
+    OutboxQueue::dead_letter(&*rig.store, entry.id).await.unwrap();
 }
 
 fn count_rows(rig: &Rig, table: &str) -> i64 {
