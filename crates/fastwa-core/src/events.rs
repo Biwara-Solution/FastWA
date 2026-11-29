@@ -40,6 +40,17 @@ fn millis(secs: u64) -> UnixMillis {
     secs.saturating_mul(1000)
 }
 
+pub const EVENT_NAMES: [&str; 8] = [
+    "message",
+    "message.any",
+    "message.ack",
+    "message.edited",
+    "message.revoked",
+    "message.reaction",
+    "presence.update",
+    "session.status",
+];
+
 fn sides<'a>(
     from_me: bool,
     chat: &'a ChatId,

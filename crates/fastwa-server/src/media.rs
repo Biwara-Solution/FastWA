@@ -252,9 +252,7 @@ async fn send_streamed(
     if declared_length(&headers).is_some_and(|length| length > max_bytes + FRAMING_BYTES) {
         return Err(ApiError::PayloadTooLarge);
     }
-    if !state.capacity.accepting() {
-        return Err(ApiError::AtCapacity);
-    }
+    state.ensure_accepting()?;
     let _admitted = state.media_jobs.admit().await?;
     let mut parts = Parts::new(request.into_body(), &boundary);
 
@@ -437,9 +435,7 @@ async fn send_legacy(
         }
         (None, None) => return Err(ApiError::Invalid("file.data is required".into())),
     };
-    if !state.capacity.accepting() {
-        return Err(ApiError::AtCapacity);
-    }
+    state.ensure_accepting()?;
     let _admitted = state.media_jobs.admit().await?;
     let session = working_session(&state, &request.session).await?;
     state

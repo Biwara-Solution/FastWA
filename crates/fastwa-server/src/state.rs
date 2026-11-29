@@ -92,6 +92,15 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub fn ensure_accepting(&self) -> Result<(), crate::error::ApiError> {
+        crate::resources::refresh_or_keep(&self.capacity);
+        if self.capacity.accepting() {
+            Ok(())
+        } else {
+            Err(crate::error::ApiError::AtCapacity)
+        }
+    }
+
     pub async fn new(
         config: Config,
         store: Arc<Store>,

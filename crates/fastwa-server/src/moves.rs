@@ -15,7 +15,6 @@ use zeroize::Zeroizing;
 use crate::config::master_key_from_hex;
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::resources::refresh_or_keep;
 use crate::sessions::{existing, halt, live_view};
 use crate::state::AppState;
 
@@ -134,10 +133,7 @@ async fn import(
     Extension(key): Extension<ApiKeyInfo>,
     ApiJson(request): ApiJson<ImportIn>,
 ) -> Reply {
-    refresh_or_keep(&state.capacity);
-    if !state.capacity.accepting() {
-        return Err(ApiError::AtCapacity);
-    }
+    state.ensure_accepting()?;
     let transfer = transfer_key(request.transfer_key.expose())?;
     let sealed = STANDARD
         .decode(&request.bundle)

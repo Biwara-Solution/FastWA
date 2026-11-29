@@ -413,3 +413,33 @@ fn two_receipts_for_the_same_message_and_level_share_one_event_id() {
     let again = fastwa_core::events::outbox_events(&session(), &ack, 9_000, None);
     assert_eq!(first[0].key, again[0].key);
 }
+
+#[test]
+fn every_event_the_worker_emits_is_a_name_a_session_may_subscribe_to() {
+    use fastwa_core::port::{AckLevel, PresenceState};
+    let chat = ChatId::try_from("628000000001@c.us").unwrap();
+    let id = MessageId::try_from("3EB0000000000040").unwrap();
+    let events = [
+        fastwa_core::port::ProtocolEvent::Ack {
+            id: id.clone(),
+            chat: chat.clone(),
+            level: AckLevel::Read,
+        },
+        fastwa_core::port::ProtocolEvent::Presence {
+            chat: chat.clone(),
+            state: PresenceState::Typing,
+        },
+    ];
+    let mut emitted: Vec<String> = events
+        .iter()
+        .flat_map(|event| outbox_events(&session(), event, 1_000, None))
+        .map(|entry| entry.event)
+        .collect();
+    emitted.push(status_event(&session(), SessionStatus::Working, 1_000, None, None).event);
+    for name in emitted {
+        assert!(
+            fastwa_core::events::EVENT_NAMES.contains(&name.as_str()),
+            "{name}"
+        );
+    }
+}

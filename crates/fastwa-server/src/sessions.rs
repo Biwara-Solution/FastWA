@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use fastwa_core::domain::{SessionName, SessionStatus};
+use fastwa_core::events::EVENT_NAMES;
 use fastwa_core::port::{ProtocolError, Redacted, SessionRecord, SessionStore};
 use fastwa_core::sessions::SessionState;
 use fastwa_store::{ApiKeyInfo, SessionNetwork};
@@ -19,20 +20,9 @@ use tokio::task::JoinHandle;
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::resources::refresh_or_keep;
 use crate::scopes::is_admin;
 use crate::state::{AppState, Task};
 
-const WEBHOOK_EVENTS: [&str; 8] = [
-    "message",
-    "message.any",
-    "message.ack",
-    "message.edited",
-    "message.revoked",
-    "message.reaction",
-    "presence.update",
-    "session.status",
-];
 const RETRY_POLICIES: [&str; 3] = ["linear", "exponential", "constant"];
 const SUPERVISOR_STOP_WAIT: Duration = Duration::from_secs(5);
 const STOP_CONCURRENCY: usize = 16;
@@ -133,7 +123,7 @@ fn prepare(state: &AppState, config: ConfigIn) -> Result<Prepared, ApiError> {
         if webhook
             .events
             .iter()
-            .any(|event| !WEBHOOK_EVENTS.contains(&event.as_str()))
+            .any(|event| !EVENT_NAMES.contains(&event.as_str()))
         {
             return Err(invalid("the webhook names an event FastWA does not send"));
         }
@@ -337,10 +327,7 @@ pub async fn stop_all(state: &AppState) {
 }
 
 async fn create(State(state): State<AppState>, ApiJson(request): ApiJson<CreateIn>) -> Reply {
-    refresh_or_keep(&state.capacity);
-    if !state.capacity.accepting() {
-        return Err(ApiError::AtCapacity);
-    }
+    state.ensure_accepting()?;
     let prepared = prepare(&state, request.config.unwrap_or_default())?;
     let mut task = state.running.lock(&request.name).await;
     if state.store.get(&request.name).await?.is_some() {
