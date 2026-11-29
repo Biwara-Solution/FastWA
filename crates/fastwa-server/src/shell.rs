@@ -28,8 +28,15 @@ async fn ping() -> Json<Value> {
     Json(json!({"message": "pong"}))
 }
 
-async fn healthz() -> Json<Value> {
-    Json(json!({"status": "ok"}))
+async fn healthz(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    let stopped = state.watched.finished();
+    if state.store.writer_alive() && stopped.is_empty() {
+        return (StatusCode::OK, Json(json!({"status": "ok"})));
+    }
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({"status": "failing", "writer": state.store.writer_alive(), "stopped": stopped})),
+    )
 }
 
 async fn readyz(State(state): State<AppState>) -> (StatusCode, Json<Value>) {

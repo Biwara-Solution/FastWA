@@ -37,6 +37,10 @@ impl Writer {
         })
     }
 
+    pub fn alive(&self) -> bool {
+        self.thread.as_ref().is_some_and(|thread| !thread.is_finished())
+    }
+
     pub fn commits(&self) -> u64 {
         self.commits.load(Ordering::SeqCst)
     }

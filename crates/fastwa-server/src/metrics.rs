@@ -156,6 +156,12 @@ async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError>
         "Signal key reads that went to SQLite.",
     );
     page.sample("fastwa_signal_cache_misses_total", cache.misses);
+    page.family(
+        "fastwa_store_commits_total",
+        "counter",
+        "Group commits the store writer has made.",
+    );
+    page.sample("fastwa_store_commits_total", app.store.commit_count());
     page.gauge(
         "fastwa_outbox_bytes",
         "Bytes the outbox holds, sealed bodies plus 256 a row.",

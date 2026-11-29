@@ -191,6 +191,7 @@ async fn run(config: Config) -> Result<(), StartError> {
     let mut state =
         AppState::with_files(config, store, protocol, clock.clone(), spool, files.clone()).await?;
     state.capacity = capacity.clone();
+    state.watched.watch("webhook sender", delivery.abort_handle());
     if !state.store.is_sealed() {
         sessions::resume(&state).await;
     }
@@ -214,6 +215,7 @@ async fn run(config: Config) -> Result<(), StartError> {
             }
         }
     });
+    state.watched.watch("capacity watcher", watcher.abort_handle());
     let metrics = tokio::spawn(serve(
         metrics_listener,
         metrics::router(state.clone()),

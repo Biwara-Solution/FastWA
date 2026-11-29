@@ -18,7 +18,7 @@ Errors: none.
 
 ## GET /healthz
 
-Liveness for a container health check. It answers `200` as long as the HTTP server runs, sealed or not.
+Liveness for a container health check. It answers `200` while the HTTP server runs, the store's writer thread runs and the background tasks (the webhook sender and the capacity watcher) run, sealed or not. When one has ended it answers `503` with `{"status": "failing", "writer": <bool>, "stopped": [names]}`, so the container restarts instead of staying healthy with a dead writer.
 
 The image's `HEALTHCHECK` runs `fastwa healthcheck`. It sends this request over a plain TCP connection to the address of `FASTWA_BIND`. A bind on `0.0.0.0` is dialed at `127.0.0.1` and a bind on `::` at `::1`; any other bind address is dialed as it is. It reads only the status line and the headers, waits at most 3 seconds to connect and 3 seconds for each read, and exits `0` on a `200` and `1` on anything else, with the reason on standard error. It needs no other variable, so it works on a worker that started sealed.
 
@@ -30,7 +30,9 @@ Response `200`:
 {"status": "ok"}
 ```
 
-Errors: none.
+| Status | When |
+| --- | --- |
+| `503` | The writer thread or a background task has ended. |
 
 ## GET /readyz
 

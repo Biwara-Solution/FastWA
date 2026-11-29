@@ -125,3 +125,25 @@ fn a_server_that_keeps_the_connection_open_after_its_headers_still_passes_at_onc
     release.send(()).unwrap();
     server.join().unwrap();
 }
+
+#[tokio::test]
+async fn healthz_fails_when_a_watched_task_has_ended() {
+    let rig = rig(false).await;
+    let (status, _) = rig.get("/healthz").await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+
+    let sender = tokio::spawn(std::future::pending::<()>());
+    rig.state.watched.watch("webhook sender", sender.abort_handle());
+    sender.abort();
+    let _ = sender.await;
+    let (status, body) = rig.get("/healthz").await;
+
+    assert_eq!(status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["stopped"][0], "webhook sender");
+}
+
+#[tokio::test]
+async fn the_store_reports_its_writer_alive() {
+    let rig = rig(false).await;
+    assert!(rig.store.writer_alive());
+}

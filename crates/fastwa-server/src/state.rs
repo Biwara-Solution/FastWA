@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use fastwa_core::capacity::Capacity;
 use fastwa_core::domain::SessionName;
@@ -48,6 +48,29 @@ impl RunningSessions {
     }
 }
 
+#[derive(Default)]
+pub struct Watched(Mutex<Vec<(&'static str, tokio::task::AbortHandle)>>);
+
+impl Watched {
+    pub fn watch(&self, name: &'static str, handle: tokio::task::AbortHandle) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((name, handle));
+    }
+
+    #[must_use]
+    pub fn finished(&self) -> Vec<&'static str> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(_, handle)| handle.is_finished())
+            .map(|(name, _)| *name)
+            .collect()
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
@@ -61,6 +84,7 @@ pub struct AppState {
     pub spool: Arc<FileSpool>,
     pub converter: Arc<dyn Converter>,
     pub media_jobs: Arc<MediaJobs>,
+    pub watched: Arc<Watched>,
     pub backup_slot: Arc<tokio::sync::Semaphore>,
     pub files: Arc<Files>,
     pub clock: Arc<dyn Clock>,
@@ -142,6 +166,7 @@ impl AppState {
             spool,
             converter,
             media_jobs: Arc::new(MediaJobs::default()),
+            watched: Arc::default(),
             backup_slot: Arc::new(tokio::sync::Semaphore::new(1)),
             files,
             clock,

@@ -127,6 +127,11 @@ impl Store {
     }
 
     #[must_use]
+    pub fn writer_alive(&self) -> bool {
+        self.writer.alive()
+    }
+
+    #[must_use]
     pub fn commit_count(&self) -> u64 {
         self.writer.commits()
     }
