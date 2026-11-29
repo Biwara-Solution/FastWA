@@ -514,11 +514,8 @@ async fn inbound_media_downloads_run_at_a_bounded_concurrency() {
         intake.started.load(Ordering::SeqCst),
         fastwa_whatsapp::CONCURRENT_DOWNLOADS
     );
-    for _ in 0..50 {
-        intake.gate.notify_one();
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    for _ in 0..200 {
+    for _ in 0..300 {
+        intake.gate.notify_waiters();
         if intake.started.load(Ordering::SeqCst) == 50 {
             return;
         }

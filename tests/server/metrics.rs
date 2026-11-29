@@ -184,3 +184,20 @@ async fn the_alert_file_has_eight_rules_that_read_only_series_the_worker_emits()
         assert!(series.contains(&name), "{name} is not emitted");
     }
 }
+
+#[tokio::test]
+async fn the_signal_cache_is_visible_on_the_metrics_page() {
+    let rig = rig(false).await;
+    let page = scrape(&rig).await;
+    for name in [
+        "fastwa_signal_cache_bytes",
+        "fastwa_signal_cache_budget_bytes",
+        "fastwa_signal_cache_hits_total",
+        "fastwa_signal_cache_misses_total",
+    ] {
+        assert!(
+            page.lines().any(|line| line.starts_with(&format!("{name} "))),
+            "{name}"
+        );
+    }
+}

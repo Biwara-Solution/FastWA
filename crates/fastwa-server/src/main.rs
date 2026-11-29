@@ -5,8 +5,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fastwa_core::capacity::Capacity;
-use fastwa_core::port::Clock;
+use fastwa_core::capacity::{Capacity, signal_cache_bytes};
+use fastwa_core::port::{Clock, ResourceStats};
 use fastwa_core::sessions::SystemJitter;
 use fastwa_server::clock::SystemClock;
 use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_from_hex};
@@ -133,7 +133,16 @@ async fn release_stale_held(store: Arc<Store>, clock: Arc<SystemClock>, grace: D
 
 async fn run(config: Config) -> Result<(), StartError> {
     std::fs::create_dir_all(&config.data_dir).map_err(StartError::DataDir)?;
-    let store = Arc::new(Store::open(&config.data_dir.join(DATABASE_FILE))?);
+    let memory_limit = LinuxStats::new(config.data_dir.clone())
+        .sample()
+        .map_or(0, |usage| usage.memory_limit_bytes);
+    let signal_budget = config.signal_cache_bytes.unwrap_or_else(|| {
+        usize::try_from(signal_cache_bytes(memory_limit)).unwrap_or(usize::MAX)
+    });
+    let store = Arc::new(Store::open_with_signal_budget(
+        &config.data_dir.join(DATABASE_FILE),
+        signal_budget,
+    )?);
     if let Some(master) = config
         .master_key
         .as_ref()

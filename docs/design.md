@@ -81,7 +81,7 @@ The status names match WAHA's, so Wavely's `session.status` handling needs no ch
 
 ### Memory model
 
-- **One shared budget, not per-session caches.** Signal sessions, sender keys, contact and device lists live in SQLite. Memory holds an LRU with one byte budget for the whole worker (64 MB default). A quiet session costs its socket, its noise state and a few small structs.
+- **One shared budget, not per-session caches.** Signal sessions, sender keys, contact and device lists live in SQLite. Memory holds an LRU with one byte budget for the whole worker (8% of the container limit, between 8 and 64 MB; only the kinds read on the hot path are cached on write). A quiet session costs its socket, its noise state and a few small structs.
 - **No history sync.** The engine asks WhatsApp for no history and drops any it sends. Wavely never reads it.
 - **Small connection buffers.** WebSocket read and write buffers of 16 KB instead of the usual 128 KB defaults, and rustls buffers capped to match. WhatsApp frames are small; a large frame is read in more steps, not refused.
 - **Only the features Wavely uses.** whatsapp-rust is built with default features off and only messaging, media, presence and SQLite storage turned on; no calls, newsletters or status code is compiled in.
@@ -240,7 +240,7 @@ Two FastWA workers of 2 GiB carry 500 sessions with about 1.5 to 2 GB actually i
 | WAHA GOWS sized safely (20 sessions, 1.5 GiB) | 25 | 1.5 GiB | 38 GB | about 37 GB |
 | FastWA (300 sessions, 2 GiB) | 2 | 2 GiB | 4 GB | about 1.5 to 2 GB |
 
-A 2 GiB FastWA worker at 300 sessions breaks down as 60 MB base, 300 × 3 MB sessions, 64 MB key cache and 4 × 1 MB media buffers: about 1 GB in use, and 1 GB left for reconnect bursts and fragmentation. Two workers is the minimum, so one crash never takes every number offline; a third is added at 600 sessions.
+A 2 GiB FastWA worker at 300 sessions breaks down as a 24 MB process (measured in the soak), 300 × 3 MB sessions (the design's figure, not yet measured for the library), a 64 MB key cache and 4 MB of media buffers: about 1 GB in use, and 1 GB left for reconnect bursts, one video conversion and fragmentation. [Container size](configuration.md#container-size) holds the limits this gives. Two workers is the minimum, so one crash never takes every number offline; a third is added at 600 sessions.
 
 ### Keeping idle flat and restarts calm
 

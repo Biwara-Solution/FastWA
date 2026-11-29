@@ -267,3 +267,12 @@ async fn shutdown_cuts_a_stuck_connection_after_the_drain_window() {
     handle.await.unwrap();
     assert!(began.elapsed() < Duration::from_secs(5));
 }
+
+#[test]
+fn the_signal_cache_setting_has_no_default_and_refuses_zero() {
+    let defaults = lookup(&[("WAHA_API_KEY", ADMIN_KEY)]).unwrap();
+    assert_eq!(defaults.signal_cache_bytes, None);
+    let set = lookup(&[("FASTWA_SIGNAL_CACHE_BYTES", "1048576")]).unwrap();
+    assert_eq!(set.signal_cache_bytes, Some(1_048_576));
+    assert!(lookup(&[("FASTWA_SIGNAL_CACHE_BYTES", "0")]).is_err());
+}

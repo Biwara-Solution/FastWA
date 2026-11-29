@@ -36,7 +36,7 @@ pub use dead::DeadLetter;
 pub use error::Error;
 pub use files::{InboundFile, NewInboundFile};
 pub use keys::{ADMIN_ID, ADMIN_SCOPE, ApiKeyInfo, NewKey};
-pub use metrics::OutboxStats;
+pub use metrics::{OutboxStats, SignalCacheStats};
 pub use moves::SessionBundle;
 pub use outbox::PreparedCommit;
 pub use sessions::SessionNetwork;
@@ -51,8 +51,7 @@ pub struct Store {
     key_mac_secret: Zeroizing<Vec<u8>>,
     argon2_permits: tokio::sync::Semaphore,
     admin_digests: Mutex<keys::AdminDigests>,
-    signal_cache: Mutex<cache::ByteLru>,
-    signal_generation: AtomicU64,
+    signal_cache: signal::SharedCache,
     dead_letters_moved: AtomicU64,
     outbox_undecodable: AtomicU64,
     outbox_pending: outbox::PendingOutbox,
@@ -77,8 +76,7 @@ impl Store {
             key_mac_secret,
             argon2_permits: tokio::sync::Semaphore::new(keys::ARGON2_PERMITS),
             admin_digests: Mutex::default(),
-            signal_cache: Mutex::new(cache::ByteLru::new(budget)),
-            signal_generation: AtomicU64::new(0),
+            signal_cache: Arc::new(Mutex::new(cache::ByteLru::new(budget))),
             dead_letters_moved: AtomicU64::new(0),
             outbox_undecodable: AtomicU64::new(0),
             outbox_pending,
@@ -86,22 +84,23 @@ impl Store {
     }
 
     fn signal_cache(&self) -> MutexGuard<'_, cache::ByteLru> {
-        self.signal_cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn signal_generation(&self) -> u64 {
-        self.signal_generation.load(Ordering::SeqCst)
-    }
-
-    fn bump_signal_generation(&self) {
-        self.signal_generation.fetch_add(1, Ordering::SeqCst);
+        signal::lock_cache(&self.signal_cache)
     }
 
     #[must_use]
     pub fn signal_cache_bytes(&self) -> usize {
         self.signal_cache().used()
+    }
+
+    #[must_use]
+    pub fn signal_cache_stats(&self) -> SignalCacheStats {
+        let cache = self.signal_cache();
+        SignalCacheStats {
+            used: cache.used() as u64,
+            budget: cache.budget() as u64,
+            hits: cache.hits(),
+            misses: cache.misses(),
+        }
     }
 
     fn reader(&self) -> MutexGuard<'_, Connection> {

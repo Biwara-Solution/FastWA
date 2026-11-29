@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Bound;
 use std::sync::Arc;
 
 use zeroize::Zeroizing;
@@ -14,12 +15,19 @@ pub struct ByteLru {
     budget: usize,
     used: usize,
     tick: u64,
-    entries: HashMap<Arc<str>, Entry>,
+    hits: u64,
+    misses: u64,
+    entries: BTreeMap<Arc<str>, Entry>,
     order: BTreeMap<u64, Arc<str>>,
+    generations: HashMap<Arc<str>, u64>,
 }
 
 fn cost(key: &str, value: &[u8]) -> usize {
     key.len() * 2 + value.len() + ENTRY_OVERHEAD
+}
+
+fn session_of(id: &str) -> &str {
+    id.split('\0').next().unwrap_or(id)
 }
 
 impl ByteLru {
@@ -28,8 +36,11 @@ impl ByteLru {
             budget,
             used: 0,
             tick: 0,
-            entries: HashMap::new(),
+            hits: 0,
+            misses: 0,
+            entries: BTreeMap::new(),
             order: BTreeMap::new(),
+            generations: HashMap::new(),
         }
     }
 
@@ -37,13 +48,45 @@ impl ByteLru {
         self.used
     }
 
+    pub fn budget(&self) -> usize {
+        self.budget
+    }
+
+    pub fn hits(&self) -> u64 {
+        self.hits
+    }
+
+    pub fn misses(&self) -> u64 {
+        self.misses
+    }
+
+    pub fn generation(&self, session: &str) -> u64 {
+        self.generations.get(session).copied().unwrap_or(0)
+    }
+
+    pub fn bump(&mut self, session: &str) {
+        *self.generations.entry(Arc::from(session)).or_default() += 1;
+    }
+
     pub fn get(&mut self, key: &str) -> Option<Vec<u8>> {
-        let entry = self.entries.get_mut(key)?;
+        let Some(entry) = self.entries.get_mut(key) else {
+            self.misses += 1;
+            return None;
+        };
+        self.hits += 1;
         let name = self.order.remove(&entry.tick)?;
         self.tick += 1;
         entry.tick = self.tick;
         self.order.insert(self.tick, name);
         Some(entry.value.to_vec())
+    }
+
+    pub fn insert_if_current(&mut self, generation: u64, key: &str, value: Vec<u8>) -> bool {
+        if self.generation(session_of(key)) != generation {
+            return false;
+        }
+        self.insert(key, value);
+        true
     }
 
     pub fn insert(&mut self, key: &str, value: Vec<u8>) {
@@ -78,16 +121,19 @@ impl ByteLru {
         }
     }
 
-    pub fn remove_prefix(&mut self, prefix: &str) {
+    pub fn remove_prefix(&mut self, prefix: &str) -> usize {
         let doomed: Vec<Arc<str>> = self
             .entries
-            .keys()
-            .filter(|key| key.starts_with(prefix))
+            .range::<str, _>((Bound::Included(prefix), Bound::Unbounded))
+            .map(|(key, _)| key)
+            .take_while(|key| key.starts_with(prefix))
             .cloned()
             .collect();
+        let visited = doomed.len();
         for key in doomed {
             self.remove(&key);
         }
+        visited
     }
 
     fn drop_entry(&mut self, key: &str) {

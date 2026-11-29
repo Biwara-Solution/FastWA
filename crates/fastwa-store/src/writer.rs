@@ -46,10 +46,23 @@ impl Writer {
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T, Error> + Send + 'static,
     {
+        self.write_then(work, || {}).await
+    }
+
+    pub async fn write_then<T, F, A>(&self, work: F, after: A) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, Error> + Send + 'static,
+        A: FnOnce() + Send + 'static,
+    {
         let (reply, answer) = oneshot::channel();
         let job: Job = Box::new(move |tx| {
             let outcome = in_savepoint(tx, work);
+            let succeeded = outcome.is_ok();
             Box::new(move |committed| {
+                if committed && succeeded {
+                    after();
+                }
                 let _ = reply.send(if committed {
                     outcome
                 } else {

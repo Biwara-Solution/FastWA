@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fastwa_core::domain::{SessionName, SessionStatus};
@@ -7,7 +9,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::crypto::{MasterKey, decrypt, encrypt};
 use crate::sessions::{HMAC_COLUMN, PROXY_COLUMN, network_columns, status_text};
-use crate::signal::{VALUE_COLUMN, row_id};
+use crate::signal::{VALUE_COLUMN, clear_cache, row_id};
 use crate::{Error, Store};
 
 const BUNDLE_CONTEXT: &[u8] = b"fastwa.session_move";
@@ -169,24 +171,27 @@ impl Store {
         let status = status_text(SessionStatus::Stopped)?;
         let config = std::mem::take(&mut bundle.config);
         let webhook_url = bundle.webhook_url.take();
-        let cleared = format!("{name}\0");
-        self.write(move |conn| {
-            conn.execute(
-                "INSERT INTO sessions (name, config, status, proxy, webhook_url, webhook_hmac_key) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![name, config, status, proxy, webhook_url, hmac_key],
-            )?;
-            for (kind, key, sealed) in signal {
-                conn.execute(
-                    "INSERT INTO signal_state (session, kind, key, value) VALUES (?1, ?2, ?3, ?4)",
-                    params![name, kind, key, sealed],
-                )?;
-            }
-            Ok(())
-        })
-        .await?;
-        self.bump_signal_generation();
-        self.signal_cache().remove_prefix(&cleared);
+        let cache = Arc::clone(&self.signal_cache);
+        let imported = name.clone();
+        self.writer
+            .write_then(
+                move |conn| {
+                    conn.execute(
+                        "INSERT INTO sessions (name, config, status, proxy, webhook_url, webhook_hmac_key) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![name, config, status, proxy, webhook_url, hmac_key],
+                    )?;
+                    for (kind, key, sealed) in signal {
+                        conn.execute(
+                            "INSERT INTO signal_state (session, kind, key, value) VALUES (?1, ?2, ?3, ?4)",
+                            params![name, kind, key, sealed],
+                        )?;
+                    }
+                    Ok(())
+                },
+                move || clear_cache(&cache, &imported),
+            )
+            .await?;
         Ok(())
     }
 

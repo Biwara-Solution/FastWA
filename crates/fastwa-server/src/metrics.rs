@@ -133,6 +133,29 @@ async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError>
         "Events moved to the dead-letter table since this process started.",
     );
     page.sample("fastwa_webhook_dead_total", app.store.dead_letters_moved());
+    let cache = app.store.signal_cache_stats();
+    page.gauge(
+        "fastwa_signal_cache_bytes",
+        "Bytes the Signal key cache holds.",
+        cache.used,
+    );
+    page.gauge(
+        "fastwa_signal_cache_budget_bytes",
+        "Bytes the Signal key cache may hold.",
+        cache.budget,
+    );
+    page.family(
+        "fastwa_signal_cache_hits_total",
+        "counter",
+        "Signal key reads served from the cache.",
+    );
+    page.sample("fastwa_signal_cache_hits_total", cache.hits);
+    page.family(
+        "fastwa_signal_cache_misses_total",
+        "counter",
+        "Signal key reads that went to SQLite.",
+    );
+    page.sample("fastwa_signal_cache_misses_total", cache.misses);
     page.gauge(
         "fastwa_outbox_bytes",
         "Bytes the outbox holds, sealed bodies plus 256 a row.",

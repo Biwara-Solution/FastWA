@@ -145,3 +145,21 @@ async fn the_send_status_lookup_seeks_by_key() {
         "{lines:#?}"
     );
 }
+
+#[tokio::test]
+async fn a_signal_prefix_seeks_the_primary_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fastwa.db");
+    let _store = seeded(&path).await;
+    for sql in [
+        "SELECT key, value FROM signal_state WHERE session = ?1 AND kind = ?2 AND key >= ?3 AND key < ?3 || ?4 ORDER BY key",
+        "DELETE FROM signal_state WHERE session = ?1 AND kind = ?2 AND key >= ?3 AND key < ?3 || ?4",
+    ] {
+        let lines = plan(&path, sql, ("a", "session", "p", "x"));
+        assert_no_table_scan(&lines, &["signal_state"]);
+        assert!(
+            lines.iter().any(|line| line.contains("key>?")),
+            "{lines:#?}"
+        );
+    }
+}

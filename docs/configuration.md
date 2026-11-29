@@ -20,6 +20,7 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 | `FASTWA_SPOOL_QUOTA_BYTES` | `2147483648` | Disk the encrypted media spool may use, 2 GiB. A send that would pass it gets `503`. |
 | `WHATSAPP_FILES_LIFETIME` | `600` | Seconds a received file stays available at `GET /api/files/{token}` after the webhook that carries its URL is delivered, before it is deleted. A file that is never delivered is deleted this long after the 24-hour webhook retry window ends, counted from when the file arrived. See [api/media.md](api/media.md#get-apifilestoken). |
 | `WAHA_BASE_URL` | `http://localhost:3000` | Prefix of the `media.url` in a `message` webhook. Trailing slashes are dropped. |
+| `FASTWA_SIGNAL_CACHE_BYTES` | 8% of the container limit, at least 8 and at most 64 MiB | Bytes the Signal key cache may hold. It is anonymous memory and counts toward the 80% mark. `/metrics` shows `fastwa_signal_cache_bytes`, `fastwa_signal_cache_budget_bytes` and the hit and miss counters. |
 | `FASTWA_FFMPEG_PATH` | `/usr/local/bin/ffmpeg` | The ffmpeg binary that converts videos. The image ships an LGPL build there. |
 | `FASTWA_SCRATCH_DIR` | `/scratch` | Where a conversion writes its plaintext input and output. It must be a tmpfs, for example `--tmpfs /scratch:size=128m,uid=10001,mode=0700`; on any other filesystem a conversion is refused. |
 | `FASTWA_RATE_LIMIT_PER_SECOND` | `100` | Requests per second each API key may sustain. |

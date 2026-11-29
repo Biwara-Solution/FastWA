@@ -279,14 +279,14 @@ impl Outbox for Store {
     ) -> Result<(), StoreError> {
         let prepared = self.prepare_commit(session, &ops, events, now)?;
         let at = prepared.now;
-        let inserted = self.write(move |conn| prepared.write_keys(conn)).await?;
+        let after = self.cache_updater(session.as_str(), ops);
+        let inserted = self
+            .writer
+            .write_then(move |conn| prepared.write_keys(conn), after)
+            .await?;
         self.outbox_pending
             .add(at, u64::try_from(inserted.keys.len()).unwrap_or_default());
         self.outbox_pending.add_bytes(inserted.bytes);
-        if !ops.is_empty() {
-            self.bump_signal_generation();
-            self.cache_after_write(session.as_str(), ops);
-        }
         Ok(())
     }
 
@@ -301,20 +301,21 @@ impl Outbox for Store {
         let prepared = self.prepare_held_commit(session, &ops, events, now)?;
         let recent = self.seal_recent(&recent)?;
         let at = prepared.now;
+        let after = self.cache_updater(session.as_str(), ops);
         let inserted = self
-            .write(move |conn| {
-                let inserted = prepared.write_keys(conn)?;
-                insert_recent(conn, &prepared.session, &recent)?;
-                Ok(inserted)
-            })
+            .writer
+            .write_then(
+                move |conn| {
+                    let inserted = prepared.write_keys(conn)?;
+                    insert_recent(conn, &prepared.session, &recent)?;
+                    Ok(inserted)
+                },
+                after,
+            )
             .await?;
         self.outbox_pending
             .add(at, u64::try_from(inserted.keys.len()).unwrap_or_default());
         self.outbox_pending.add_bytes(inserted.bytes);
-        if !ops.is_empty() {
-            self.bump_signal_generation();
-            self.cache_after_write(session.as_str(), ops);
-        }
         Ok(inserted.keys)
     }
 

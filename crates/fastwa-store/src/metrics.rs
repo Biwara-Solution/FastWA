@@ -5,6 +5,14 @@ use crate::{Error, Store};
 const BACKUP_ACTION: &str = "backup.export";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignalCacheStats {
+    pub used: u64,
+    pub budget: u64,
+    pub hits: u64,
+    pub misses: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutboxStats {
     pub pending: u64,
     pub oldest_pending_at: Option<u64>,

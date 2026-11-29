@@ -160,6 +160,7 @@ pub struct Config {
     pub concurrent_starts: usize,
     pub start_deadline: Duration,
     pub media_download_timeout: Duration,
+    pub signal_cache_bytes: Option<usize>,
     pub audit_retention: Duration,
     pub resend_pending: bool,
     pub worker_id: Option<String>,
@@ -362,6 +363,10 @@ impl Config {
                 "FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS",
                 &DEFAULT_MEDIA_DOWNLOAD_TIMEOUT_SECONDS.to_string(),
             )?),
+            signal_cache_bytes: match non_empty("FASTWA_SIGNAL_CACHE_BYTES") {
+                Some(_) => Some(positive(&lookup, "FASTWA_SIGNAL_CACHE_BYTES", "1")?),
+                None => None,
+            },
             audit_retention: Duration::from_secs(
                 positive::<u64>(
                     &lookup,
