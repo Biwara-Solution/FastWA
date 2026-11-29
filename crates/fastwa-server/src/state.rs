@@ -61,6 +61,7 @@ pub struct AppState {
     pub spool: Arc<FileSpool>,
     pub converter: Arc<dyn Converter>,
     pub media_jobs: Arc<MediaJobs>,
+    pub backup_slot: Arc<tokio::sync::Semaphore>,
     pub files: Arc<Files>,
     pub clock: Arc<dyn Clock>,
 }
@@ -141,6 +142,7 @@ impl AppState {
             spool,
             converter,
             media_jobs: Arc::new(MediaJobs::default()),
+            backup_slot: Arc::new(tokio::sync::Semaphore::new(1)),
             files,
             clock,
         })

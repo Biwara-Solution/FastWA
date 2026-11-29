@@ -162,3 +162,30 @@ async fn every_served_call_leaves_an_audit_row() {
         ]
     );
 }
+
+#[tokio::test]
+async fn a_second_backup_is_refused_while_the_first_one_streams() {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let rig = rig(false).await;
+    let ask = || {
+        Request::get("/api/v2/backup")
+            .header("X-Api-Key", ADMIN_KEY)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let first = rig.router.clone().oneshot(ask()).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+
+    let second = rig.router.clone().oneshot(ask()).await.unwrap();
+    assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    let bytes = axum::body::to_bytes(first.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(!bytes.is_empty());
+    let third = rig.router.clone().oneshot(ask()).await.unwrap();
+    assert_eq!(third.status(), StatusCode::OK);
+}

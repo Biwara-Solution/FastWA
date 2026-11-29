@@ -252,5 +252,6 @@ Response `200`: the database file, `Content-Type: application/vnd.sqlite3`. Secr
 | --- | --- |
 | `401` | `X-Api-Key` is missing or unknown. |
 | `403` | The key is neither the admin key nor a key with `backup:export`. |
+| `429` | Another backup is still streaming. One snapshot at a time is staged on the data volume. `Retry-After` gives seconds. |
 | `503` | The store is sealed. |
 | `500` | The snapshot could not be written, for example because the disk is full. |
