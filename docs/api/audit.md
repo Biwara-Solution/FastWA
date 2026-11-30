@@ -1,6 +1,6 @@
 # Audit log
 
-FastWA writes one audit row for each operator action that hands out keys or moves data: a key create, rotate or revoke (`key.create`, `key.rotate`, `key.revoke`, `webhook_key.rotate`), a backup export, a session export, confirm, rollback or import, and a dead-letter replay. The row is written in the same commit as the change, so a change without its row cannot persist and a row without its change cannot either (a backup export writes its row first, because the snapshot is streamed afterwards). This page describes the route that reads them.
+FastWA writes one audit row for each operator action that hands out keys or moves data: a key create, rotate or revoke (`key.create`, `key.rotate`, `key.revoke`, `webhook_key.rotate`), a master key rotation (`master_key.rotate`), a backup export, a session export, confirm, rollback or import, and a dead-letter replay or discard (`webhooks.dead.replay`, `webhooks.dead.discard`). The row is written in the same commit as the change, so a change without its row cannot persist and a row without its change cannot either (a backup export writes its row first, because the snapshot is streamed afterwards). This page describes the route that reads them.
 
 A row holds the key that made the call and the action. It never holds a secret, a message, a chat id or a phone number. The `subject` is a session name, or empty. The worker deletes rows older than `FASTWA_AUDIT_RETENTION_DAYS` (default 90) once an hour; see [configuration.md](../configuration.md).
 

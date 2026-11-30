@@ -129,7 +129,7 @@
   delivered. Dead letters are listed and replayed through the v2 routes; the list takes
   only `limit` and `session`, so a worker with more than 1000 held needs a replay before the rest show.
 - `fastwa-server` webhooks: the outbox is read through the store's pool of four read connections, so a
-  large `due` list holds one of them while it runs. The list is capped at 32 rows per session.
+  large `due` list holds one of them while it runs. The list holds at most as many rows as the sender has free in-flight places (32 at most), for all sessions together.
 
 - `fastwa-store` recent messages: the chat column holds an HMAC-SHA256 of the chat id under the data
   key, so the route can still look rows up by chat. Message ids and timestamps stay in the clear, and
@@ -214,8 +214,8 @@
 
 - `fastwa-whatsapp` inbound media: a media message is committed with its outbox rows held, and the download
   runs on a spawned task after the library's hook returns. The task rewrites the held rows and releases them.
-  A download that never ends holds that chat's webhooks, since a chat delivers in order, until the worker
-  restarts; the restart releases every held row with `media` null. A store error while releasing a row does the
+  A download that never ends holds that chat's webhooks, since a chat delivers in order, until the held-row sweep
+  releases the row with `media` null, at most the download timeout plus 60 seconds after it was queued. A store error while releasing a row does the
   same. The held rows count in `fastwa_outbox_oldest_pending_seconds` while they wait.
 - `fastwa-server` files: the token is bound to the session by an optional `session` query parameter on
   `GET /api/files/{token}`: a different session is `404`. Wavely does not send it, so it sees every file with

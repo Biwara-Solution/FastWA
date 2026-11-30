@@ -247,7 +247,7 @@ A 2 GiB FastWA worker at 300 sessions breaks down as a 24 MB process (measured i
 - **High-water mark.** At 80% of the container limit the worker stops accepting new sessions: `/api/v2/server/load` answers `accepting: false` and `POST /api/sessions` answers 503. Running sessions are untouched.
 - **Start limiter.** At most 8 handshakes at once, so a restart of 300 sessions spreads over a few minutes instead of a spike.
 - **Jitter.** Reconnects use full jitter, so a WhatsApp blip does not make every session retry in the same second.
-- **Graceful shutdown.** SIGTERM stops new work, flushes the outbox and the key cache, closes sockets cleanly, then exits within Wavely's 45 s grace.
+- **Graceful shutdown.** SIGTERM stops new work, drains connections, closes the sessions' sockets cleanly, then exits within Wavely's 45 s grace.
 - **Offline flood control.** After a restart WhatsApp delivers queued messages in bursts; the outbox absorbs them on disk and the webhook sender keeps its 32-in-flight cap, so neither side's memory jumps.
 
 ## Changes to Wavely
@@ -285,7 +285,7 @@ One setting moves: `channels` memory goes from 320 MB to 384 MB, for the streami
 - **Transports:** stdio for a local agent, Streamable HTTP for a remote one, behind the same bearer key.
 - **Auth:** a v2 scoped key. The server lists only the tools that key's scopes allow, so a `messages:send` key never sees `delete_session`.
 - **Tools:** `list_sessions`, `get_session`, `get_qr`, `request_pair_code`, `check_number`, `send_text`, `send_media` (file path or base64, capped at the key's size limit), `mark_seen`, `get_messages`, `get_send_status`, and, for admin keys only, `start_session`, `stop_session`, `logout_session`, `delete_session`.
-- **Guards:** destructive tools require `confirm: true` in the call; every tool call is rate-limited by the key and logged with its request id; message bodies are never logged.
+- **Guards:** destructive tools require `confirm: true` in the call; every tool call is rate-limited by the key and logged with its tool and outcome; message bodies are never logged.
 - **Results:** structured JSON with the same field names as the HTTP API, plus a one-line text summary for agents that read text.
 
 In Wavely's SaaS the tenants never reach a worker directly, so there this MCP is for operators and for FastWA used on its own. A tenant-facing MCP belongs on Wavely's platform API, where tenancy, budgets and the outbound ledger already apply (decision D3 below).
