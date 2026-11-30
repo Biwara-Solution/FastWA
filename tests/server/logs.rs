@@ -64,6 +64,7 @@ async fn a_failing_send_a_refused_webhook_and_a_qr_request_log_none_of_their_con
         .await;
 
     let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    assert!(text.lines().count() > 3, "the capture saw no request");
     for secret in [TEXT, CAPTION, "jalur-rahasia", "628000000001", CHAT] {
         assert!(!text.contains(secret), "the log holds {secret}");
     }

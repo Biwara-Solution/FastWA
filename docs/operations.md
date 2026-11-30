@@ -93,7 +93,7 @@ Objectives: 99% of sends settle `sent` over any hour, and the oldest pending eve
 | `FastwaClientOutdated` | Any session is `FAILED` with reason `client_outdated`. |
 | `FastwaSendsFailing` | More than 5% of the sends over 10 minutes did not end `sent`, for 10 minutes, with traffic above one send in ten seconds. |
 
-Load the file through `rule_files` in the Prometheus config and route the `severity` label in Alertmanager. The clock alert needs NTP on the Prometheus host too.
+Load the file through `rule_files` in the Prometheus config, scrape the worker's metrics port as a job named `fastwa` (`FastwaDown` reads `up{job="fastwa"}`), and route the `severity` label in Alertmanager. The clock alert needs NTP on the Prometheus host too.
 
 ## Worker will not unseal
 
