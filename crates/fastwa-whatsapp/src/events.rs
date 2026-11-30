@@ -1,13 +1,24 @@
+use fastwa_core::directory::{DirectoryChange, LabelRow};
 use fastwa_core::domain::{ChatId, MessageId};
+use fastwa_core::groups::GroupSetting;
 use fastwa_core::media::MediaKind;
 use fastwa_core::port::{
-    AckLevel, FailureReason, Me, MediaRef, PresenceState, ProtocolEvent, Redacted,
+    AckLevel, CallKind, FailureReason, GroupEdit, Me, MediaRef, MemberChange, PresenceState,
+    ProtocolEvent, Redacted,
 };
 use whatsapp_rust::Jid;
 use whatsapp_rust::prelude::{Event, InboundMessage, wa};
 use whatsapp_rust::proto_helpers::MessageExt;
+use whatsapp_rust::types::events::{
+    ArchiveUpdate, ContactUpdate, DeleteChatUpdate, GroupUpdate, LabelAssociationUpdate,
+    LabelEditUpdate, MarkChatAsReadUpdate, PinUpdate, PushNameUpdate, UndecryptableMessage,
+};
 use whatsapp_rust::types::events::{ConnectFailure, ConnectFailureReason};
 use whatsapp_rust::types::presence::{ChatPresence, ChatPresenceMedia, ReceiptType};
+use whatsapp_rust::wacore::stanza::groups::{GroupNotificationAction, GroupParticipantInfo};
+use whatsapp_rust::wacore::types::call::{
+    CallAction, CallEndedElsewhere, ElsewhereOutcome, IncomingCall,
+};
 
 use crate::chat::chat_id;
 
@@ -176,22 +187,250 @@ fn presence(chat: &Jid, state: PresenceState) -> Vec<ProtocolEvent> {
 }
 
 fn receipt_events(receipt: &whatsapp_rust::types::events::Receipt) -> Vec<ProtocolEvent> {
-    let (Some(chat), Some(level)) = (
-        direct_chat(&receipt.source.chat),
-        ack_level(&receipt.r#type),
+    let (Some(chat), Some(level)) = (chat_id(&receipt.source.chat), ack_level(&receipt.r#type))
+    else {
+        return Vec::new();
+    };
+    let ids = receipt
+        .message_ids
+        .iter()
+        .filter_map(|id| MessageId::try_from(id.as_str()).ok());
+    if chat.is_direct() {
+        return ids
+            .map(|id| ProtocolEvent::Ack {
+                id,
+                chat: chat.clone(),
+                level,
+            })
+            .collect();
+    }
+    let Some(participant) = chat_id(&receipt.source.sender).filter(|_| chat.is_group()) else {
+        return Vec::new();
+    };
+    ids.map(|id| ProtocolEvent::GroupAck {
+        id,
+        chat: chat.clone(),
+        participant: participant.clone(),
+        level,
+    })
+    .collect()
+}
+
+fn members_of(participants: &[GroupParticipantInfo]) -> Vec<ChatId> {
+    participants
+        .iter()
+        .filter_map(|participant| chat_id(&participant.jid))
+        .collect()
+}
+
+fn directory(change: Option<DirectoryChange>) -> Vec<ProtocolEvent> {
+    change.map(ProtocolEvent::Directory).into_iter().collect()
+}
+
+fn pinned(update: &PinUpdate) -> Vec<ProtocolEvent> {
+    directory(
+        chat_id(&update.jid)
+            .map(|chat| DirectoryChange::ChatPinned(chat, update.action.pinned.unwrap_or(false))),
+    )
+}
+
+fn read_marked(update: &MarkChatAsReadUpdate) -> Vec<ProtocolEvent> {
+    directory(
+        chat_id(&update.jid)
+            .map(|chat| DirectoryChange::ChatRead(chat, update.action.read.unwrap_or(true))),
+    )
+}
+
+fn chat_deleted(update: &DeleteChatUpdate) -> Vec<ProtocolEvent> {
+    directory(chat_id(&update.jid).map(DirectoryChange::ChatDeleted))
+}
+
+fn contact_named(update: &ContactUpdate) -> Vec<ProtocolEvent> {
+    let name = update
+        .action
+        .full_name
+        .clone()
+        .or_else(|| update.action.first_name.clone())
+        .filter(|name| !name.is_empty());
+    let pn = update
+        .action
+        .pn_jid
+        .as_deref()
+        .and_then(|raw| raw.parse::<Jid>().ok())
+        .and_then(|jid| chat_id(&jid));
+    directory(
+        chat_id(&update.jid)
+            .zip(name)
+            .map(|(id, name)| DirectoryChange::ContactNamed {
+                id,
+                name: Redacted::new(name),
+                pn,
+            }),
+    )
+}
+
+fn push_named(update: &PushNameUpdate) -> Vec<ProtocolEvent> {
+    directory(chat_id(&update.jid).map(|id| DirectoryChange::PushName {
+        id,
+        name: Redacted::new(update.new_push_name.clone()),
+    }))
+}
+
+fn label_edited(update: &LabelEditUpdate) -> Vec<ProtocolEvent> {
+    let label = LabelRow {
+        id: update.label_id.clone(),
+        name: Redacted::new(update.action.name.clone().unwrap_or_default()),
+        color: update.action.color.unwrap_or_default(),
+    };
+    directory(Some(if update.action.deleted.unwrap_or(false) {
+        DirectoryChange::LabelDeleted(label)
+    } else {
+        DirectoryChange::LabelSaved(label)
+    }))
+}
+
+fn label_associated(update: &LabelAssociationUpdate) -> Vec<ProtocolEvent> {
+    directory(
+        chat_id(&update.chat_jid).map(|chat| DirectoryChange::ChatLabeled {
+            chat,
+            label: update.label_id.clone(),
+            on: update.action.labeled.unwrap_or(false),
+        }),
+    )
+}
+
+fn group_events(update: &GroupUpdate) -> Vec<ProtocolEvent> {
+    let Some(group) = chat_id(&update.group_jid) else {
+        return Vec::new();
+    };
+    let timestamp_secs = u64::try_from(update.timestamp.timestamp()).unwrap_or_default();
+    let members = |change, participants: &[GroupParticipantInfo]| ProtocolEvent::GroupMembers {
+        group: group.clone(),
+        change,
+        members: members_of(participants),
+        timestamp_secs,
+    };
+    let edited = |edit| ProtocolEvent::GroupEdited {
+        group: group.clone(),
+        edit,
+        timestamp_secs,
+    };
+    let setting = |setting, on| edited(GroupEdit::Setting(setting, on));
+    let event = match &update.action {
+        GroupNotificationAction::Add { participants, .. } => {
+            members(MemberChange::Join, participants)
+        }
+        GroupNotificationAction::Remove { participants, .. } => {
+            members(MemberChange::Leave, participants)
+        }
+        GroupNotificationAction::Promote { participants } => {
+            members(MemberChange::Promote, participants)
+        }
+        GroupNotificationAction::Demote { participants } => {
+            members(MemberChange::Demote, participants)
+        }
+        GroupNotificationAction::Subject { subject, .. } => {
+            edited(GroupEdit::Subject(Redacted::new(subject.clone())))
+        }
+        GroupNotificationAction::Description { description, .. } => edited(GroupEdit::Description(
+            Redacted::new(description.clone().unwrap_or_default()),
+        )),
+        GroupNotificationAction::Locked { .. } => setting(GroupSetting::InfoAdminOnly, true),
+        GroupNotificationAction::Unlocked => setting(GroupSetting::InfoAdminOnly, false),
+        GroupNotificationAction::Announce => setting(GroupSetting::MessagesAdminOnly, true),
+        GroupNotificationAction::NotAnnounce => setting(GroupSetting::MessagesAdminOnly, false),
+        GroupNotificationAction::MembershipApprovalMode { enabled } => {
+            setting(GroupSetting::ApprovalRequired, *enabled)
+        }
+        GroupNotificationAction::MemberAddMode { mode } => {
+            setting(GroupSetting::MembersCanAdd, mode == "all_member_add")
+        }
+        _ => return Vec::new(),
+    };
+    vec![event]
+}
+
+fn call_event(
+    kind: CallKind,
+    id: &str,
+    from: &Jid,
+    timestamp_secs: i64,
+    shape: (bool, bool),
+) -> Vec<ProtocolEvent> {
+    chat_id(from)
+        .map(|from| ProtocolEvent::Call {
+            kind,
+            id: id.to_owned(),
+            from,
+            timestamp_secs: u64::try_from(timestamp_secs).unwrap_or_default(),
+            is_video: shape.0,
+            is_group: shape.1,
+        })
+        .into_iter()
+        .collect()
+}
+
+fn incoming_call(call: &IncomingCall) -> Vec<ProtocolEvent> {
+    let shape = match &call.action {
+        CallAction::Offer {
+            is_video,
+            group_jid,
+            ..
+        } => (*is_video, group_jid.is_some()),
+        CallAction::OfferNotice {
+            is_video, is_group, ..
+        } => (*is_video, *is_group),
+        _ => return Vec::new(),
+    };
+    call_event(
+        CallKind::Received,
+        call.action.call_id(),
+        &call.from,
+        call.timestamp.timestamp(),
+        shape,
+    )
+}
+
+fn call_ended(ended: &CallEndedElsewhere) -> Vec<ProtocolEvent> {
+    let kind = match ended.outcome {
+        ElsewhereOutcome::Accepted => CallKind::Accepted,
+        ElsewhereOutcome::Rejected => CallKind::Rejected,
+        _ => return Vec::new(),
+    };
+    call_event(
+        kind,
+        &ended.call_id,
+        &ended.from,
+        ended.timestamp.timestamp(),
+        (false, false),
+    )
+}
+
+fn archive_event(update: &ArchiveUpdate) -> Vec<ProtocolEvent> {
+    chat_id(&update.jid)
+        .map(|chat| ProtocolEvent::ChatArchived {
+            chat,
+            archived: update.action.archived.unwrap_or(false),
+            timestamp_secs: u64::try_from(update.timestamp.timestamp()).unwrap_or_default(),
+        })
+        .into_iter()
+        .collect()
+}
+
+fn waiting_event(undecryptable: &UndecryptableMessage) -> Vec<ProtocolEvent> {
+    let info = &undecryptable.info;
+    let (Some(chat), Ok(id)) = (
+        chat_id(&info.source.chat),
+        MessageId::try_from(info.id.clone()),
     ) else {
         return Vec::new();
     };
-    receipt
-        .message_ids
-        .iter()
-        .filter_map(|id| MessageId::try_from(id.as_str()).ok())
-        .map(|id| ProtocolEvent::Ack {
-            id,
-            chat: chat.clone(),
-            level,
-        })
-        .collect()
+    vec![ProtocolEvent::MessageWaiting {
+        id,
+        chat,
+        from_me: info.source.is_from_me,
+        timestamp_secs: u64::try_from(info.timestamp.timestamp()).unwrap_or_default(),
+    }]
 }
 
 fn server_ack_events(ack: &whatsapp_rust::types::events::ServerAck) -> Vec<ProtocolEvent> {
@@ -226,6 +465,18 @@ pub fn map_event(event: &Event) -> Vec<ProtocolEvent> {
         }
         Event::Messages(batch) => batch.iter().filter_map(message_event).collect(),
         Event::Receipt(receipt) => receipt_events(receipt),
+        Event::GroupUpdate(update) => group_events(update),
+        Event::PinUpdate(update) => pinned(update),
+        Event::MarkChatAsReadUpdate(update) => read_marked(update),
+        Event::DeleteChatUpdate(update) => chat_deleted(update),
+        Event::ContactUpdate(update) => contact_named(update),
+        Event::PushNameUpdate(update) => push_named(update),
+        Event::LabelEditUpdate(update) => label_edited(update),
+        Event::LabelAssociationUpdate(update) => label_associated(update),
+        Event::IncomingCall(call) => incoming_call(call),
+        Event::CallEndedElsewhere(ended) => call_ended(ended),
+        Event::ArchiveUpdate(update) => archive_event(update),
+        Event::UndecryptableMessage(undecryptable) => waiting_event(undecryptable),
         Event::ServerAck(ack) => server_ack_events(ack),
         Event::Presence(update) => presence(
             &update.from,

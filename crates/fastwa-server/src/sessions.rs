@@ -22,7 +22,17 @@ use crate::resources::refresh_or_keep;
 use crate::scopes::is_admin;
 use crate::state::{AppState, Task};
 
-const WEBHOOK_EVENTS: [&str; 8] = [
+const WEBHOOK_EVENTS: [&str; 18] = [
+    "message.ack.group",
+    "message.waiting",
+    "group.v2.join",
+    "group.v2.leave",
+    "group.v2.participants",
+    "group.v2.update",
+    "call.received",
+    "call.accepted",
+    "call.rejected",
+    "chat.archive",
     "message",
     "message.any",
     "message.ack",

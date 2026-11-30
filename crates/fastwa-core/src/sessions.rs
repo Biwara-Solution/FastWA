@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use tokio::sync::{Mutex as AsyncMutex, Notify, Semaphore};
 
+use crate::directory::{Directory, DirectoryChange};
 use crate::domain::{SessionName, SessionStatus as S};
 use crate::events::{outbox_events, status_event};
 use crate::media::{SessionDownloads, resolve_media};
@@ -113,6 +114,7 @@ pub struct Sessions {
     clock: Arc<dyn Clock>,
     jitter: Arc<dyn Jitter>,
     outbox: Option<Arc<dyn Outbox>>,
+    directory: Option<Arc<dyn Directory>>,
     intake: Option<Arc<dyn MediaIntake>>,
     start_slots: Semaphore,
     start_deadline: Duration,
@@ -138,6 +140,7 @@ impl Sessions {
             clock,
             jitter,
             outbox: None,
+            directory: None,
             intake: None,
             start_slots: Semaphore::new(concurrent_starts),
             start_deadline: DEFAULT_START_DEADLINE,
@@ -152,6 +155,12 @@ impl Sessions {
     #[must_use]
     pub fn with_outbox(mut self, outbox: Arc<dyn Outbox>) -> Self {
         self.outbox = Some(outbox);
+        self
+    }
+
+    #[must_use]
+    pub fn with_directory(mut self, directory: Arc<dyn Directory>) -> Self {
+        self.directory = Some(directory);
         self
     }
 
@@ -267,6 +276,7 @@ impl Sessions {
                             if let ProtocolEvent::Presence { chat, state } = &other {
                                 self.presence.record(name, chat, *state);
                             }
+                            self.remember(name, &other).await;
                             let other = self.with_files(name, other).await;
                             let now = self.clock.now_millis();
                             let me = self.state(name).me;
@@ -285,6 +295,20 @@ impl Sessions {
                 .await;
             attempt = attempt.saturating_add(1);
         }
+    }
+
+    async fn remember(&self, name: &SessionName, event: &ProtocolEvent) {
+        let Some(directory) = &self.directory else {
+            return;
+        };
+        let change = match event {
+            ProtocolEvent::Directory(change) => change.clone(),
+            ProtocolEvent::ChatArchived { chat, archived, .. } => {
+                DirectoryChange::ChatArchived(chat.clone(), *archived)
+            }
+            _ => return,
+        };
+        let _ = directory.apply(name, &change).await;
     }
 
     async fn with_files(&self, name: &SessionName, event: ProtocolEvent) -> ProtocolEvent {

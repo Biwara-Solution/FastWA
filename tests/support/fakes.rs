@@ -1,18 +1,21 @@
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
 use std::io::{Cursor, Read};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
+use fastwa_core::channels::ChannelInfo;
+use fastwa_core::domain::{ChatId, MessageId, MessageRef, SessionName, SessionStatus};
+use fastwa_core::groups::{ChatAction, GroupInfo, GroupSetting, ParticipantOp, ParticipantResult};
 use fastwa_core::media::MediaKind;
 use fastwa_core::port::{
-    Clock, ConvertError, Converter, FailureReason, GroupMember, Idempotency, Me, MediaRef,
-    OutboundMedia, Outbox, OutboxEntry, OutboxEvent, Protocol, ProtocolError, ProtocolEvent,
-    Redacted, Reservation, ResourceStats, ResourceUsage, SendKey, SendRecord, SendState,
-    SessionRecord, SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError, StoreError,
-    UnixMillis,
+    Clock, Content, ConvertError, Converter, FailureReason, GroupMember, GroupRole, Idempotency,
+    Me, MediaRef, Outbound, OutboundMedia, Outbox, OutboxEntry, OutboxEvent, PresenceState,
+    Protocol, ProtocolError, ProtocolEvent, Redacted, Reservation, ResourceStats, ResourceUsage,
+    SendKey, SendRecord, SendState, SessionRecord, SessionStore, Spool, SpoolError, SpoolId,
+    StateOp, StatsError, StoreError, UnixMillis,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -27,6 +30,86 @@ pub fn fixture_me() -> Me {
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub const GROUP_ID: &str = "120363000000000001@g.us";
+
+#[allow(clippy::missing_panics_doc)]
+#[must_use]
+pub fn fixture_group() -> GroupInfo {
+    GroupInfo {
+        id: ChatId::try_from(GROUP_ID).unwrap(),
+        subject: Redacted::new("Team".to_owned()),
+        description: Redacted::new("Daily".to_owned()),
+        members: vec![
+            GroupMember {
+                id: ChatId::try_from("628000000001@c.us").unwrap(),
+                pn: None,
+                role: GroupRole::Superadmin,
+            },
+            GroupMember {
+                id: ChatId::try_from("628000000002@c.us").unwrap(),
+                pn: None,
+                role: GroupRole::Participant,
+            },
+        ],
+        enabled: vec![GroupSetting::InfoAdminOnly, GroupSetting::MembersCanAdd],
+    }
+}
+
+pub const CHANNEL_ID: &str = "120363111111111111@newsletter";
+
+#[allow(clippy::missing_panics_doc)]
+#[must_use]
+pub fn fixture_channel() -> ChannelInfo {
+    ChannelInfo {
+        id: ChatId::try_from(CHANNEL_ID).unwrap(),
+        name: Redacted::new("Promo".to_owned()),
+        description: Redacted::new("Weekly deals".to_owned()),
+        subscribers: 42,
+        verified: false,
+        role: Some("OWNER".to_owned()),
+        invite: Some("0029VaFake".to_owned()),
+        picture: None,
+        preview: None,
+    }
+}
+
+fn summary(message: &Outbound) -> String {
+    let mut text = match &message.content {
+        Content::Text(text) => format!("text {}", text.expose()),
+        Content::Location {
+            latitude,
+            longitude,
+            title,
+        } => format!(
+            "location {latitude} {longitude} {}",
+            title.as_ref().map_or("", Redacted::expose)
+        ),
+        Content::LinkPreview {
+            text, url, title, ..
+        } => format!("preview {} {url} {}", text.expose(), title.expose()),
+        Content::Contacts(contacts) => format!(
+            "contacts {}",
+            contacts
+                .iter()
+                .map(|contact| format!(
+                    "{}|{}",
+                    contact.display_name.expose(),
+                    contact.vcard.expose()
+                ))
+                .collect::<Vec<_>>()
+                .join(";")
+        ),
+    };
+    if let Some(reply) = &message.quote.reply_to {
+        let _ = write!(text, " reply {} {} {}", reply.from_me, reply.chat, reply.id);
+    }
+    if !message.quote.mentions.is_empty() {
+        let mentions: Vec<&str> = message.quote.mentions.iter().map(ChatId::as_str).collect();
+        let _ = write!(text, " mentions {}", mentions.join(" "));
+    }
+    text
 }
 
 fn millis(duration: Duration) -> u64 {
@@ -48,6 +131,37 @@ pub enum Call {
         session: SessionName,
         chat: ChatId,
         id: MessageId,
+    },
+    SendContent {
+        session: SessionName,
+        chat: ChatId,
+        id: MessageId,
+        summary: String,
+    },
+    Group {
+        session: SessionName,
+        action: String,
+    },
+    Account {
+        session: SessionName,
+        action: String,
+    },
+    SendPoll {
+        session: SessionName,
+        chat: ChatId,
+        name: String,
+        options: Vec<String>,
+        selectable: u32,
+    },
+    React {
+        session: SessionName,
+        target: MessageRef,
+        emoji: String,
+    },
+    Star {
+        session: SessionName,
+        target: MessageRef,
+        star: bool,
     },
     DownloadMedia {
         session: SessionName,
@@ -252,6 +366,20 @@ impl FakeProtocol {
         *locked(&self.refuse_code) = Some(code);
     }
 
+    fn account_call(&self, session: &SessionName, action: String) -> Result<(), ProtocolError> {
+        self.record(Call::Account {
+            session: session.clone(),
+            action,
+        })
+    }
+
+    fn group_call(&self, session: &SessionName, action: String) -> Result<(), ProtocolError> {
+        self.record(Call::Group {
+            session: session.clone(),
+            action,
+        })
+    }
+
     fn record(&self, call: Call) -> Result<(), ProtocolError> {
         if !self.discard_calls.load(Ordering::SeqCst) {
             locked(&self.calls).push(call);
@@ -333,6 +461,393 @@ impl Protocol for FakeProtocol {
             session: session.clone(),
             chat: chat.clone(),
             id: id.clone(),
+        })
+    }
+
+    async fn send_content(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+        message: &Outbound,
+    ) -> Result<(), ProtocolError> {
+        self.record(Call::SendContent {
+            session: session.clone(),
+            chat: chat.clone(),
+            id: id.clone(),
+            summary: summary(message),
+        })
+    }
+
+    async fn send_poll(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        name: &str,
+        options: &[String],
+        selectable: u32,
+    ) -> Result<MessageId, ProtocolError> {
+        self.record(Call::SendPoll {
+            session: session.clone(),
+            chat: chat.clone(),
+            name: name.to_owned(),
+            options: options.to_vec(),
+            selectable,
+        })?;
+        Ok(MessageId::try_from("3EB0POLLFAKE000001").unwrap())
+    }
+
+    async fn group_create(
+        &self,
+        session: &SessionName,
+        name: &str,
+        participants: &[ChatId],
+    ) -> Result<GroupInfo, ProtocolError> {
+        self.group_call(session, format!("create {name} {}", participants.len()))?;
+        Ok(fixture_group())
+    }
+
+    async fn group_list(&self, session: &SessionName) -> Result<Vec<GroupInfo>, ProtocolError> {
+        self.group_call(session, "list".to_owned())?;
+        Ok(vec![fixture_group()])
+    }
+
+    async fn group_get(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<GroupInfo, ProtocolError> {
+        self.group_call(session, format!("get {group}"))?;
+        Ok(fixture_group())
+    }
+
+    async fn group_leave(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<(), ProtocolError> {
+        self.group_call(session, format!("leave {group}"))
+    }
+
+    async fn group_set_subject(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        subject: &str,
+    ) -> Result<(), ProtocolError> {
+        self.group_call(session, format!("subject {group} {subject}"))
+    }
+
+    async fn group_set_description(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        description: &str,
+    ) -> Result<(), ProtocolError> {
+        self.group_call(session, format!("description {group} {description}"))
+    }
+
+    async fn group_invite_code(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        reset: bool,
+    ) -> Result<Redacted, ProtocolError> {
+        self.group_call(session, format!("invite {group} reset={reset}"))?;
+        Ok(Redacted::new(
+            "https://chat.whatsapp.com/FAKECODE".to_owned(),
+        ))
+    }
+
+    async fn group_join(&self, session: &SessionName, code: &str) -> Result<ChatId, ProtocolError> {
+        self.group_call(session, format!("join {code}"))?;
+        Ok(ChatId::try_from(GROUP_ID).unwrap())
+    }
+
+    async fn group_join_info(
+        &self,
+        session: &SessionName,
+        code: &str,
+    ) -> Result<GroupInfo, ProtocolError> {
+        self.group_call(session, format!("join-info {code}"))?;
+        Ok(fixture_group())
+    }
+
+    async fn group_change_members(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        op: ParticipantOp,
+        ids: &[ChatId],
+    ) -> Result<Vec<ParticipantResult>, ProtocolError> {
+        self.group_call(session, format!("{op:?} {group} {}", ids.len()))?;
+        Ok(ids
+            .iter()
+            .map(|id| ParticipantResult {
+                id: id.clone(),
+                error: None,
+            })
+            .collect())
+    }
+
+    async fn group_set(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        setting: GroupSetting,
+        value: bool,
+    ) -> Result<(), ProtocolError> {
+        self.group_call(session, format!("set {setting:?} {group} {value}"))
+    }
+
+    async fn group_join_requests(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<Vec<ChatId>, ProtocolError> {
+        self.group_call(session, format!("requests {group}"))?;
+        Ok(vec![ChatId::try_from("628000000003@c.us").unwrap()])
+    }
+
+    async fn group_decide_requests(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        approve: bool,
+        ids: &[ChatId],
+    ) -> Result<Vec<ParticipantResult>, ProtocolError> {
+        self.group_call(session, format!("decide {group} {approve} {}", ids.len()))?;
+        Ok(ids
+            .iter()
+            .map(|id| ParticipantResult {
+                id: id.clone(),
+                error: None,
+            })
+            .collect())
+    }
+
+    async fn profile_set_name(
+        &self,
+        session: &SessionName,
+        name: &str,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("name {name}"))
+    }
+
+    async fn profile_set_about(
+        &self,
+        session: &SessionName,
+        about: &str,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("about {about}"))
+    }
+
+    async fn profile_set_picture(
+        &self,
+        session: &SessionName,
+        image: Option<&[u8]>,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("picture {}", image.map_or(0, <[u8]>::len)))
+    }
+
+    async fn set_presence(
+        &self,
+        session: &SessionName,
+        chat: Option<&ChatId>,
+        state: PresenceState,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(
+            session,
+            format!("presence {state:?} {}", chat.map_or("-", ChatId::as_str)),
+        )
+    }
+
+    async fn chat_action(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        action: ChatAction,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("chat {action:?} {chat}"))
+    }
+
+    async fn contact_block(
+        &self,
+        session: &SessionName,
+        contact: &ChatId,
+        block: bool,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("block {contact} {block}"))
+    }
+
+    async fn contact_about(
+        &self,
+        session: &SessionName,
+        contact: &ChatId,
+    ) -> Result<Option<Redacted>, ProtocolError> {
+        self.account_call(session, format!("about-of {contact}"))?;
+        Ok(Some(Redacted::new("Hey there".to_owned())))
+    }
+
+    async fn contact_save(
+        &self,
+        session: &SessionName,
+        contact: &ChatId,
+        name: &str,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("save {contact} {name}"))
+    }
+
+    async fn channel_list(&self, session: &SessionName) -> Result<Vec<ChannelInfo>, ProtocolError> {
+        self.account_call(session, "channels".to_owned())?;
+        Ok(vec![fixture_channel()])
+    }
+
+    async fn channel_get(
+        &self,
+        session: &SessionName,
+        channel: &ChatId,
+    ) -> Result<ChannelInfo, ProtocolError> {
+        self.account_call(session, format!("channel {channel}"))?;
+        Ok(fixture_channel())
+    }
+
+    async fn channel_create(
+        &self,
+        session: &SessionName,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<ChannelInfo, ProtocolError> {
+        self.account_call(
+            session,
+            format!("channel-create {name} {}", description.unwrap_or("-")),
+        )?;
+        Ok(fixture_channel())
+    }
+
+    async fn channel_follow(
+        &self,
+        session: &SessionName,
+        channel: &ChatId,
+        follow: bool,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("follow {channel} {follow}"))
+    }
+
+    async fn channel_mute(
+        &self,
+        session: &SessionName,
+        channel: &ChatId,
+        mute: bool,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("mute {channel} {mute}"))
+    }
+
+    async fn call_reject(
+        &self,
+        session: &SessionName,
+        from: &ChatId,
+        call_id: &str,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("reject-call {from} {call_id}"))
+    }
+
+    async fn new_message_id(&self, session: &SessionName) -> Result<MessageId, ProtocolError> {
+        self.account_call(session, "new-id".to_owned())?;
+        Ok(MessageId::try_from("3EB0NEWID000000001").unwrap())
+    }
+
+    async fn status_text(
+        &self,
+        session: &SessionName,
+        text: &str,
+        background_argb: u32,
+        recipients: &[ChatId],
+    ) -> Result<MessageId, ProtocolError> {
+        self.account_call(
+            session,
+            format!("status {text} {background_argb:08x} {}", recipients.len()),
+        )?;
+        Ok(MessageId::try_from("3EB0STATUS00000001").unwrap())
+    }
+
+    async fn status_delete(
+        &self,
+        session: &SessionName,
+        id: &MessageId,
+        recipients: &[ChatId],
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("status-delete {id} {}", recipients.len()))
+    }
+
+    async fn group_picture_set(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        image: Option<&[u8]>,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(
+            session,
+            format!("group-picture {group} {}", image.map_or(0, <[u8]>::len)),
+        )
+    }
+
+    async fn group_tag(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        tag: &str,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("group-tag {group} {tag}"))
+    }
+
+    async fn label_save(
+        &self,
+        session: &SessionName,
+        id: &str,
+        name: &str,
+        color: i32,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("label {id} {name} {color}"))
+    }
+
+    async fn label_delete(&self, session: &SessionName, id: &str) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("label-delete {id}"))
+    }
+
+    async fn label_chat(
+        &self,
+        session: &SessionName,
+        label: &str,
+        chat: &ChatId,
+        on: bool,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("label-chat {label} {chat} {on}"))
+    }
+
+    async fn react(
+        &self,
+        session: &SessionName,
+        target: &MessageRef,
+        emoji: &str,
+    ) -> Result<(), ProtocolError> {
+        self.record(Call::React {
+            session: session.clone(),
+            target: target.clone(),
+            emoji: emoji.to_owned(),
+        })
+    }
+
+    async fn star(
+        &self,
+        session: &SessionName,
+        target: &MessageRef,
+        star: bool,
+    ) -> Result<(), ProtocolError> {
+        self.record(Call::Star {
+            session: session.clone(),
+            target: target.clone(),
+            star,
         })
     }
 

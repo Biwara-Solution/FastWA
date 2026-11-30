@@ -30,12 +30,19 @@ An empty `sessions` list reaches no session, and an empty `recipients` list reac
 
 | Scope | Routes |
 | --- | --- |
-| `sessions:read` | `GET /api/sessions` (lists only the key's sessions), `GET /api/sessions/{name}`, `GET /api/sessions/{name}/capping` |
-| `sessions:write` | `PUT` and `DELETE /api/sessions/{name}`, `POST /api/sessions/{name}/start`, `/stop`, `/restart`, `/logout`, `GET /api/{session}/auth/qr`, `POST /api/{session}/auth/request-code` |
-| `messages:send` | `POST /api/sendText`, `/sendSeen`, `/startTyping`, `/stopTyping`, `/sendImage`, `/sendVideo`, `/sendVoice`, `/sendFile`, `POST /api/v2/send/media`, `PUT` and `DELETE /api/{session}/chats/{chat}/messages/{id}`, `GET /api/v2/sends/{key}` |
-| `messages:read` | `GET /api/{session}/chats/{chat}/messages`, `GET /api/files/{token}` |
-| `contacts:read` | `GET /api/contacts/check-exists`, `GET /api/contacts/profile-picture`, `GET /api/{session}/lids/{id}`, `GET /api/{session}/lids/pn/{phone}`, `GET /api/{session}/groups/{chat}/participants/v2` |
-| `presence:read` | `POST /api/{session}/presence/{chat}/subscribe`, `GET /api/{session}/presence/{chat}` |
+| `sessions:read` | `GET /api/sessions` (lists only the key's sessions), `GET /api/sessions/{name}`, `GET /api/sessions/{name}/me`, `GET /api/{session}/profile`, `GET /api/sessions/{name}/capping` |
+| `sessions:write` | `PUT` and `DELETE /api/sessions/{name}`, `PUT /api/{session}/profile/name`, `/profile/status` and `/profile/picture`, `DELETE /api/{session}/profile/picture`, `POST /api/sessions/{name}/start`, `/stop`, `/restart`, `/logout`, `GET /api/{session}/auth/qr`, `POST /api/{session}/auth/request-code` |
+| `messages:send` | `POST /api/sendText`, `/sendLocation`, `/sendContactVcard`, `/sendPoll`, `/send/link-custom-preview`, `/sendSeen`, `/startTyping`, `/stopTyping`, `/sendImage`, `/sendVideo`, `/sendVoice`, `/sendFile`, `POST /api/v2/send/media`, `PUT` and `DELETE /api/{session}/chats/{chat}/messages/{id}`, `PUT /api/reaction`, `PUT /api/star`, `POST /api/{session}/status/text` and `/status/delete`, `GET /api/{session}/status/new-message-id` and `/new-message-id`, `POST /api/{session}/calls/reject`, `POST /api/{session}/chats/{chat}/archive`, `/unarchive`, `/unread` and `/messages/read`, `DELETE /api/{session}/chats/{chat}` and `/messages`, `POST /api/{session}/presence`, `GET /api/v2/sends/{key}` |
+| `messages:read` | `GET /api/{session}/chats`, `GET` and `POST /api/{session}/chats/overview`, `GET /api/{session}/chats/{chat}/messages`, `GET /api/files/{token}` |
+| `channels:read` | `GET /api/{session}/channels` and `GET /api/{session}/channels/{id}`. The scope covers every channel of the key's sessions. |
+| `channels:write` | `POST /api/{session}/channels` and `POST /api/{session}/channels/{id}/follow`, `/unfollow`, `/mute` and `/unmute`. |
+| `labels:read` | `GET /api/{session}/labels`, `GET /api/{session}/labels/chats/{chat}` and `GET /api/{session}/labels/{label}/chats`. |
+| `labels:write` | `POST /api/{session}/labels`, `PUT` and `DELETE /api/{session}/labels/{label}` and `PUT /api/{session}/labels/chats/{chat}`. |
+| `groups:read` | `GET /api/{session}/groups`, `GET /api/{session}/groups/count`, `POST /api/{session}/groups/refresh`, `GET /api/{session}/groups/join-info`, `GET /api/{session}/groups/{chat}` and its `picture`, `participants`, `participants/join-requests`, `invite-code` and `settings/security/*` reads. See [groups-admin.md](groups-admin.md). A route that names a group needs it in `recipients`. |
+| `groups:write` | `POST /api/{session}/groups`, `POST /api/{session}/groups/join`, `DELETE /api/{session}/groups/{chat}`, `DELETE /api/{session}/groups/{chat}/picture`, and the `POST` and `PUT` routes under `/api/{session}/groups/{chat}`. A route that names a group needs it in `recipients`. |
+| `contacts:write` | `POST /api/contacts/block`, `POST /api/contacts/unblock`, `PUT /api/{session}/contacts/{chat}`. |
+| `contacts:read` | `GET /api/contacts/check-exists`, `GET /api/contacts/profile-picture`, `GET /api/contacts/about`, `GET /api/contacts/all`, `GET /api/contacts`, `GET /api/{session}/contacts/{chat}`, `GET /api/{session}/lids` and `/lids/count`, `GET /api/{session}/chats/{chat}/picture`, `GET /api/{session}/lids/{id}`, `GET /api/{session}/lids/pn/{phone}`, `GET /api/{session}/groups/{chat}/participants/v2` |
+| `presence:read` | `GET /api/{session}/presence`, `POST /api/{session}/presence/{chat}/subscribe`, `GET /api/{session}/presence/{chat}` |
 | `server:read` | `GET /api/server/version`, `GET /api/v2/server/load` |
 | `backup:export` | `GET /api/v2/backup`. Reads every session, so the session list does not limit it. |
 | any valid key | `GET /api/v2/keys/self` |
