@@ -2,7 +2,7 @@
 
 `fastwa-mcp` lets an AI agent pair a number, send messages and read status through FastWA's HTTP API. It is a second binary in the same image. It holds no state and no WhatsApp connection: every tool call is one request to a FastWA worker with the configured key.
 
-It is meant for operators and for FastWA used on its own. In Wavely's SaaS the tenants do not reach a worker, so a tenant-facing MCP belongs on Wavely's platform API.
+It is meant for operators and for FastWA used on its own. Do not expose it to end users of a multi-tenant product: a tenant-facing MCP belongs on that product's own API.
 
 ## Run
 

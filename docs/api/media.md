@@ -116,7 +116,7 @@ Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
 
 ## POST /api/sendImage, /api/sendVideo, /api/sendVoice and /api/sendFile
 
-Send one file from a base64 string, the way WAHA's routes do. Wavely uses these against workers that lack `media.stream`. The body is held in memory whole, up to about 1.4 times the file limit, so prefer `POST /api/v2/send/media` for anything large. The bytes are decoded into the same spool and checked the same way.
+Send one file from a base64 string. The body is held in memory whole, up to about 1.4 times the file limit, so prefer `POST /api/v2/send/media` for anything large. The bytes are decoded into the same spool and checked the same way.
 
 Request:
 
@@ -138,7 +138,7 @@ Request:
 | `caption` | Optional. Ignored by `/api/sendVoice`. |
 | `convert` | Optional. Read by `/api/sendVideo`, which converts the video as described under `POST /api/v2/send/media`. |
 
-Other WAHA fields (`reply_to`, `mentions`, `asNote`) are accepted and ignored. `file.url` is refused: the worker never fetches an address it is given.
+The fields `reply_to`, `mentions` and `asNote` are accepted and ignored. `file.url` is refused: the worker never fetches an address it is given.
 
 Response `201` is the same as `POST /api/v2/send/media`.
 

@@ -1,8 +1,8 @@
 # Contacts
 
-Check a number, read a profile picture URL and resolve a LID. The shapes follow WAHA's contact routes, as far as Wavely uses them. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
+Check a number, read a profile picture URL and resolve a LID. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
 
-Every route needs a `WORKING` session. A session that does not exist or has another status answers `422`, as WAHA does.
+Every route needs a `WORKING` session. A session that does not exist or has another status answers `422`.
 
 ## GET /api/contacts/check-exists
 

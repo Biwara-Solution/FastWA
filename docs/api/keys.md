@@ -10,7 +10,7 @@ Request header:
 X-Api-Key: <key>
 ```
 
-The worker key is the value of `WAHA_API_KEY`. It is hashed with Argon2id into the store at every start. A request is compared in constant time against a keyed hash held in memory, so a check costs one HMAC. It is an admin key: it may call every route.
+The worker key is the value of `FASTWA_API_KEY`. It is hashed with Argon2id into the store at every start. A request is compared in constant time against a keyed hash held in memory, so a check costs one HMAC. It is an admin key: it may call every route.
 
 A key that fails the check gets `401`. A peer address with 10 failed checks in 60 seconds gets `429` with `Retry-After` until the minute ends, even when it then sends a right key.
 
@@ -55,7 +55,7 @@ A key with `dailySendCap` may start that many sends per UTC day: `POST /api/send
 Rotation replaces a secret and keeps the old one working for an overlap, so a caller can switch without a gap. Only one old secret is kept: rotating again during an overlap ends the earlier one. An overlap ends at the first whole second after `overlapSeconds` has passed, and may last up to one second less than asked.
 
 - A scoped key rotates through `POST /api/v2/keys/{id}/rotate`. The id stays the same and FastWA makes the new secret.
-- The worker key rotates through the same route with the id `admin`. The caller supplies the new key, because Wavely holds the key it sealed. The rotation lasts until the worker restarts: a start replaces the stored key with `WAHA_API_KEY` and ends any overlap, so set the new value in `WAHA_API_KEY` before the next start.
+- The worker key rotates through the same route with the id `admin`. The caller supplies the new key, because the caller holds the key it sealed. The rotation lasts until the worker restarts: a start replaces the stored key with `FASTWA_API_KEY` and ends any overlap, so set the new value in `FASTWA_API_KEY` before the next start.
 - A session's webhook key rotates through `POST /api/v2/sessions/{name}/webhook-key/rotate`. During the overlap each delivery carries `X-Webhook-Hmac` signed with the new key and `X-Webhook-Hmac-Previous` signed with the old one, so a receiver that holds either key can verify it.
 
 ## POST /api/v2/keys
@@ -165,7 +165,7 @@ Response `204`, empty body.
 | --- | --- |
 | `403` | The caller is not the worker key. |
 | `404` | No key has this id. |
-| `422` | The id is `admin`. Rotate the worker key, or change `WAHA_API_KEY` and restart. |
+| `422` | The id is `admin`. Rotate the worker key, or change `FASTWA_API_KEY` and restart. |
 
 ## POST /api/v2/sessions/{name}/webhook-key/rotate
 
