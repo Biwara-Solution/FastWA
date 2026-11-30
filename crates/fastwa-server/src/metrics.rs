@@ -31,9 +31,10 @@ struct MetricsState {
     last_usage: Arc<Mutex<Option<ResourceUsage>>>,
 }
 
-const READ_SERIES: [&str; 3] = ["dead_letters", "last_backup", "resources"];
+const READ_SERIES: [&str; 4] = ["dead_letters", "last_backup", "resources", "sessions"];
+const STATUS_SERIES: [&str; 5] = ["STOPPED", "STARTING", "SCAN_QR_CODE", "WORKING", "FAILED"];
 
-fn settled(state: &MetricsState, series: &'static str, fresh: Option<u64>) -> u64 {
+fn remember(state: &MetricsState, series: &'static str, fresh: Option<u64>) -> u64 {
     let mut memory = state
         .remembered
         .lock()
@@ -42,8 +43,20 @@ fn settled(state: &MetricsState, series: &'static str, fresh: Option<u64>) -> u6
         memory.values.insert(series, value);
         return value;
     }
-    *memory.errors.entry(series).or_default() += 1;
     memory.values.get(series).copied().unwrap_or(0)
+}
+
+fn settled(state: &MetricsState, series: &'static str, fresh: Option<u64>) -> u64 {
+    if fresh.is_none() {
+        *state
+            .remembered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .errors
+            .entry(series)
+            .or_default() += 1;
+    }
+    remember(state, series, fresh)
 }
 
 struct Page(String);
@@ -361,7 +374,13 @@ async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError>
         state.started_at_seconds,
     );
     page.family("fastwa_sessions", "gauge", "Sessions by status.");
-    for (status, count) in session_counts(app).await? {
+    let counts = session_counts(app).await.ok();
+    settled(&state, "sessions", counts.as_ref().map(|_| 0));
+    for status in STATUS_SERIES {
+        let fresh = counts
+            .as_ref()
+            .map(|counts| counts.get(status).copied().unwrap_or(0));
+        let count = remember(&state, status, fresh);
         page.sample(&format!("fastwa_sessions{{status=\"{status}\"}}"), count);
     }
     outbox_series(&mut page, app, now_millis);

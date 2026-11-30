@@ -1,6 +1,6 @@
 # Operations
 
-What an operator does with a running worker: backups, metrics and alerts, five incident runbooks, and the soak results that size a worker.
+What an operator does with a running worker: backups, metrics and alerts, incident runbooks, and the soak results that size a worker.
 
 | Incident | Runbook |
 | --- | --- |
@@ -41,11 +41,16 @@ After every restore, before Wavely sends real traffic, send one probe message fr
 
 ## Metrics and alerts
 
-`GET /metrics` answers in the Prometheus text format on port 9090, a separate listener from the API (`FASTWA_METRICS_BIND`). It needs no key, answers while the worker is sealed, and never carries a session name, chat id, phone number or key: the only label is `status` on `fastwa_sessions`.
+`GET /metrics` answers in the Prometheus text format on port 9090, a separate listener from the API (`FASTWA_METRICS_BIND`). It needs no key, answers while the worker is sealed, and never carries a session name, chat id, phone number or key. The labels are `status`, `reason`, `kind`, `outcome`, `series` and `le`, and each takes its values from a fixed list.
 
 | Series | Meaning |
 | --- | --- |
 | `fastwa_sessions{status}` | Sessions by status, with every status present. |
+| `fastwa_sessions_failed{reason}` | Sessions now `FAILED`, by reason. |
+| `fastwa_session_failures_total{reason}` | Times a session moved to `FAILED` since the process started, by reason. |
+| `fastwa_sends_total{kind,outcome}` | Sends settled, by kind and outcome. |
+| `fastwa_send_duration_seconds` | Histogram of the time a send took. |
+| `fastwa_scrape_errors_total{series}` | Times a series could not be read and the page showed the last good value: `dead_letters`, `last_backup`, `resources` or `sessions`. |
 | `fastwa_sealed` | 1 while the store waits for the master key. |
 | `fastwa_accepting` | 1 while the worker takes new sessions. |
 | `fastwa_outbox_pending` | Events waiting for delivery. |

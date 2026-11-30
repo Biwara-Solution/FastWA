@@ -289,3 +289,17 @@ async fn failed_sessions_sends_and_scrape_errors_are_labelled_on_the_page() {
         assert!(has_sample(&page, line), "{line}");
     }
 }
+
+#[tokio::test]
+async fn every_family_on_the_page_is_described_in_the_operations_page() {
+    let rig = rig(false).await;
+    let page = scrape(&rig).await;
+    let operations = include_str!("../../docs/operations.md");
+    let mut families = 0;
+    for line in page.lines().filter_map(|line| line.strip_prefix("# TYPE ")) {
+        let name = line.split_whitespace().next().unwrap();
+        families += 1;
+        assert!(operations.contains(name), "{name} is not in docs/operations.md");
+    }
+    assert!(families > 20, "{families}");
+}
