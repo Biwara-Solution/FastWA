@@ -24,7 +24,7 @@ A scoped key may call a route only when all of these hold:
 
 - Its scopes include the scope the route needs.
 - For a route that acts on one session, that session is in the key's `sessions` list. The session is read from the path, from the `session` query field and from the `session` field of the JSON body. If a request names more than one session, every one must be listed.
-- For a request that names a chat in the path, in `chatId`, `phone` or `contactId` of the query or in `chatId` of the body, the number before `@` is in the key's `recipients` list, or the list holds `*`. `GET /api/contacts/check-exists` names its chat in `phone` and `GET /api/contacts/profile-picture` in `contactId`.
+- For a request that names a chat in the path, in `chatId`, `phone` or `contactId` of the query or in `chatId` of the body, the part before `@` is in the key's `recipients` list, or the list holds `*`. For a group chat that part is the group id without `@g.us`. `GET /api/contacts/check-exists` names its chat in `phone` and `GET /api/contacts/profile-picture` in `contactId`.
 
 An empty `sessions` list reaches no session, and an empty `recipients` list reaches no chat. A route that is not in the table below, and every `/api/v2/keys` route except `GET /api/v2/keys/self`, `POST /api/sessions`, `POST /api/v2/unseal` and the webhook key route, answer only to the worker key: a scoped key gets `403`.
 
@@ -34,7 +34,7 @@ An empty `sessions` list reaches no session, and an empty `recipients` list reac
 | `sessions:write` | `PUT` and `DELETE /api/sessions/{name}`, `POST /api/sessions/{name}/start`, `/stop`, `/restart`, `/logout`, `GET /api/{session}/auth/qr`, `POST /api/{session}/auth/request-code` |
 | `messages:send` | `POST /api/sendText`, `/sendSeen`, `/startTyping`, `/stopTyping`, `/sendImage`, `/sendVideo`, `/sendVoice`, `/sendFile`, `POST /api/v2/send/media`, `PUT` and `DELETE /api/{session}/chats/{chat}/messages/{id}`, `GET /api/v2/sends/{key}` |
 | `messages:read` | `GET /api/{session}/chats/{chat}/messages`, `GET /api/files/{token}` |
-| `contacts:read` | `GET /api/contacts/check-exists`, `GET /api/contacts/profile-picture`, `GET /api/{session}/lids/{id}` |
+| `contacts:read` | `GET /api/contacts/check-exists`, `GET /api/contacts/profile-picture`, `GET /api/{session}/lids/{id}`, `GET /api/{session}/lids/pn/{phone}`, `GET /api/{session}/groups/{chat}/participants/v2` |
 | `presence:read` | `POST /api/{session}/presence/{chat}/subscribe`, `GET /api/{session}/presence/{chat}` |
 | `server:read` | `GET /api/server/version`, `GET /api/v2/server/load` |
 | `backup:export` | `GET /api/v2/backup`. Reads every session, so the session list does not limit it. |
@@ -73,7 +73,7 @@ Request:
 }
 ```
 
-`scopes` is required and takes the scopes in the table above. `sessions` and `recipients` default to empty. `recipients` entries are phone numbers of 7 to 15 digits, or `*` for every chat. `dailySendCap` is optional. Unknown fields are refused.
+`scopes` is required and takes the scopes in the table above. `sessions` and `recipients` default to empty. `recipients` entries are phone numbers of 7 to 15 digits, group ids without `@g.us` (16 or more digits, or `<number>-<digits>` for an old group), or `*` for every chat. `dailySendCap` is optional. Unknown fields are refused.
 
 Response `201`:
 

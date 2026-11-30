@@ -54,6 +54,11 @@ async fn every_route_answers_to_at_most_one_scope_and_admin_routes_to_none() {
         ("GET /api/v2/server/load", "server:read"),
         ("GET /api/{session}/chats/{chat}/messages", "messages:read"),
         ("GET /api/contacts/check-exists", "contacts:read"),
+        ("GET /api/{session}/lids/pn/{phone}", "contacts:read"),
+        (
+            "GET /api/{session}/groups/{chat}/participants/v2",
+            "contacts:read",
+        ),
         ("GET /api/{session}/presence/{chat}", "presence:read"),
         ("GET /api/v2/sends/{key}", "messages:send"),
     ] {

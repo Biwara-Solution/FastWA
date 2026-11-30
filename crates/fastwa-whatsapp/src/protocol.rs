@@ -7,8 +7,8 @@ use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::media::SpoolFiles;
 use fastwa_core::port::{
-    FailureReason, Me, MediaDownloader, MediaRef, OutboundMedia, Protocol, ProtocolError,
-    ProtocolEvent, Redacted, SessionProxies, SignalState, Spool, SpoolId,
+    FailureReason, GroupMember, GroupRole, Me, MediaDownloader, MediaRef, OutboundMedia, Protocol,
+    ProtocolError, ProtocolEvent, Redacted, SessionProxies, SignalState, Spool, SpoolId,
 };
 use tokio::sync::mpsc;
 use whatsapp_rust::http::UreqHttpClient;
@@ -18,7 +18,9 @@ use whatsapp_rust::proto_helpers::MessageBuilderExt;
 use whatsapp_rust::store::Backend;
 use whatsapp_rust::wacore::iq::devices::RemoveCompanionDeviceSpec;
 use whatsapp_rust::wacore::net::WHATSAPP_WEB_WS_URL;
-use whatsapp_rust::{ClientError, IqError, Jid, RevokeType, SendError, SendOptions};
+use whatsapp_rust::{
+    ClientError, GroupParticipant, IqError, Jid, RevokeType, SendError, SendOptions,
+};
 
 use crate::backend::SessionBackend;
 use crate::chat::{chat_id, jid};
@@ -113,6 +115,25 @@ async fn unlink(client: &Client, wait: Duration) -> Result<(), ProtocolError> {
         })?;
     tracing::info!("the device was unlinked");
     Ok(())
+}
+
+fn member(participant: &GroupParticipant) -> Option<GroupMember> {
+    let pn = participant
+        .phone_number
+        .as_ref()
+        .or_else(|| participant.jid.is_pn().then_some(&participant.jid));
+    let role = if participant.is_super_admin() {
+        GroupRole::Superadmin
+    } else if participant.is_admin() {
+        GroupRole::Admin
+    } else {
+        GroupRole::Participant
+    };
+    Some(GroupMember {
+        id: chat_id(&participant.jid)?,
+        pn: pn.and_then(chat_id),
+        role,
+    })
 }
 
 enum Route {
@@ -462,6 +483,20 @@ impl Protocol for WhatsappProtocol {
             }
         });
         Ok(counterpart.and_then(|text| ChatId::try_from(text).ok()))
+    }
+
+    async fn group_participants(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<Vec<GroupMember>, ProtocolError> {
+        let metadata = self
+            .client(session)?
+            .groups()
+            .get_metadata(&jid(group))
+            .await
+            .map_err(|error| failure(&error))?;
+        Ok(metadata.participants.iter().filter_map(member).collect())
     }
 
     async fn subscribe_presence(

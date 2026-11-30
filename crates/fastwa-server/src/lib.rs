@@ -12,6 +12,7 @@ pub mod convert;
 pub mod dead_letters;
 pub mod error;
 pub mod files;
+pub mod groups;
 pub mod hardening;
 pub mod healthcheck;
 pub mod json;
@@ -65,6 +66,7 @@ pub fn router(state: AppState) -> Router {
         .merge(files::routes())
         .merge(messages::routes())
         .merge(contacts::routes())
+        .merge(groups::routes())
         .merge(presence::routes())
         .fallback(unknown_route)
         .layer(from_fn_with_state(state.clone(), auth::require_key))
