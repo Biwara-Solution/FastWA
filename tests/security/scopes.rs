@@ -184,6 +184,7 @@ async fn the_daily_send_cap_stops_the_next_send_with_retry_after() {
 #[tokio::test]
 async fn keys_are_created_listed_and_revoked_by_the_admin_key_alone() {
     let rig = open_rig().await;
+    fastwa_tests::seed::sessions(&rig.store, &["alpha"]).await;
     let created = rig
         .post(
             "/api/v2/keys",
