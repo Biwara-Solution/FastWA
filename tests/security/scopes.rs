@@ -607,3 +607,51 @@ async fn an_admin_only_route_refuses_every_scoped_key() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_sessions_write_key_cannot_set_the_webhook_key_or_the_proxy_and_keeps_both() {
+    let rig = open_rig().await;
+    let (status, reply) = rig
+        .post(
+            "/api/sessions",
+            &json!({"name": "alpha", "config": {
+                "webhooks": [{"url": "http://channels:8090/h", "hmac": {"key": "stored-secret"}}],
+                "proxy": {"server": "proxy.example:3128"},
+            }}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+    let key = key_for(&rig, &["sessions:write"], &["alpha"], &[], None).await;
+    let put = |config: Value| {
+        let rig = &rig;
+        let key = key.clone();
+        async move {
+            rig.send(
+                Method::PUT,
+                "/api/sessions/alpha",
+                Some(&key),
+                serde_json::to_vec(&json!({"config": config})).unwrap(),
+            )
+            .await
+        }
+    };
+
+    let with_hmac = put(json!({"webhooks": [{"url": "http://channels:8090/h", "hmac": {"key": "mine"}}]})).await;
+    assert_eq!(with_hmac.status, StatusCode::FORBIDDEN);
+    let with_proxy = put(json!({"proxy": {"server": "other.example:3128"}})).await;
+    assert_eq!(with_proxy.status, StatusCode::FORBIDDEN);
+
+    let metadata = put(json!({
+        "metadata": {"note": "x"},
+        "webhooks": [{"url": "http://channels:8090/h"}],
+    }))
+    .await;
+    assert_eq!(metadata.status, StatusCode::OK, "{}", metadata.body);
+    let network = rig
+        .store
+        .session_network(&SessionName::try_from("alpha").unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(network.webhook_hmac_key.unwrap().expose(), "stored-secret");
+    assert!(network.proxy.is_some());
+}

@@ -230,10 +230,18 @@ async fn show(State(state): State<AppState>, Path(name): Path<String>) -> Reply 
 
 async fn update(
     State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
     Path(name): Path<String>,
     ApiJson(request): ApiJson<UpdateIn>,
 ) -> Reply {
-    let prepared = request
+    if !is_admin(&caller)
+        && request.config.as_ref().is_some_and(|config| {
+            config.proxy.is_some() || config.webhooks.iter().any(|webhook| webhook.hmac.is_some())
+        })
+    {
+        return Err(ApiError::Forbidden);
+    }
+    let mut prepared = request
         .config
         .map(|config| prepare(&state, config))
         .transpose()?;
@@ -241,8 +249,14 @@ async fn update(
     let _task = state.running.lock(&name).await;
     let mut record = existing(&state, name.as_str()).await?;
     ensure_not_held(&state, &record.name).await?;
-    if let Some(prepared) = prepared {
-        record.config = prepared.config_json;
+    if let Some(prepared) = prepared.as_mut() {
+        if !is_admin(&caller)
+            && let Some(kept) = state.store.session_network(&record.name)?
+        {
+            prepared.network.proxy = kept.proxy;
+            prepared.network.webhook_hmac_key = kept.webhook_hmac_key;
+        }
+        record.config.clone_from(&prepared.config_json);
         state
             .store
             .replace_session_settings(&record.name, &record.config, &prepared.network)

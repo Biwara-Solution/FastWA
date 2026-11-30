@@ -103,7 +103,7 @@ Request: no body.
 
 ## PUT /api/sessions/{name}
 
-Replaces the config. A body without `config` changes nothing. The webhook and metadata take effect at once. A new proxy applies the next time the session starts, and a running session is not restarted.
+Replaces the config, the webhook key and the proxy: a config without `hmac.key` removes the stored key and one without `proxy` removes the stored proxy. A key that is not the worker key may not send `hmac` or `proxy`, and its update keeps the stored webhook key and proxy. A body without `config` changes nothing. The webhook and metadata take effect at once. A new proxy applies the next time the session starts, and a running session is not restarted.
 
 Request: `{"config": {...}}`, with the same fields as create. `name` in the body is ignored.
 
@@ -111,6 +111,7 @@ Response `200`: the session object.
 
 | Status | When |
 | --- | --- |
+| `403` | A key that is not the worker key sent `hmac` or `proxy`. Nothing changes. |
 | `404` | No session has this name. |
 | `409` | An export of this session waits for a confirm or a rollback. Nothing changes. |
 | `422` | The config is refused for a reason listed under create. Nothing changes. |
