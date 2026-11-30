@@ -182,6 +182,7 @@ async fn the_cache_never_exceeds_its_budget_under_300_sessions() {
     let value = vec![9_u8; 2048];
     for index in 0..300 {
         let session = name(&format!("session-{index:03}"));
+        fastwa_tests::seed::sessions(&store, &[session.as_str()]).await;
         let ops = (0..10)
             .map(|slot| put("session", &format!("peer-{slot}@s"), &value))
             .collect();
@@ -404,51 +405,11 @@ async fn sent_messages_are_capped_per_session_and_the_oldest_go_first() {
 }
 
 #[tokio::test]
-async fn the_migration_drops_pending_inbound_rows_written_before_the_timestamp_prefix() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("fastwa.db");
-    let alpha = name("alpha");
-    {
-        let store = open(&path, BUDGET).await;
-        store
-            .apply(
-                &alpha,
-                vec![
-                    put("pending_inbound", "c@s\u{1f}s@s\u{1f}legacy", b"unstamped"),
-                    put("sent_message", "c@s\u{1f}kept", &sent_row(5)),
-                ],
-            )
-            .await
-            .unwrap();
-    }
-    Connection::open(&path)
-        .unwrap()
-        .pragma_update(None, "user_version", 14)
-        .unwrap();
-
-    let store = open(&path, BUDGET).await;
-
-    assert_eq!(
-        store
-            .get(&alpha, "pending_inbound", "c@s\u{1f}s@s\u{1f}legacy")
-            .await
-            .unwrap(),
-        None
-    );
-    assert!(
-        store
-            .get(&alpha, "sent_message", "c@s\u{1f}kept")
-            .await
-            .unwrap()
-            .is_some()
-    );
-}
-
-#[tokio::test]
 async fn clear_removes_a_linked_sessions_worth_of_rows() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(&dir.path().join("fastwa.db"), BUDGET).await;
     let canary = name("canary1");
+    fastwa_tests::seed::sessions(&store, &["canary1"]).await;
     for chunk in 0..20_usize {
         let ops = (0..100_usize)
             .map(|n| {

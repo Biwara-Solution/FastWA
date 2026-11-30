@@ -26,7 +26,7 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
         store.unseal(MasterKey::from_bytes([3; 32])).await.unwrap();
-        fastwa_tests::seed::sessions(&store, &["alpha"]).await;
+        fastwa_tests::seed::sessions(&store, &["alpha", "beta"]).await;
         Self {
             dir,
             store,

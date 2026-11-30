@@ -203,9 +203,15 @@ async fn a_snapshot_is_no_larger_than_the_live_pages_of_the_store() {
          DELETE FROM outbox;",
     )
     .unwrap();
-    let pages: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0)).unwrap();
-    let free: i64 = conn.pragma_query_value(None, "freelist_count", |row| row.get(0)).unwrap();
-    let size: i64 = conn.pragma_query_value(None, "page_size", |row| row.get(0)).unwrap();
+    let pages: i64 = conn
+        .pragma_query_value(None, "page_count", |row| row.get(0))
+        .unwrap();
+    let free: i64 = conn
+        .pragma_query_value(None, "freelist_count", |row| row.get(0))
+        .unwrap();
+    let size: i64 = conn
+        .pragma_query_value(None, "page_size", |row| row.get(0))
+        .unwrap();
     assert!(free > 100, "the test needs free pages: {free}");
 
     let snapshot = download(&rig, ADMIN_KEY).await;

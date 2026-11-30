@@ -14,7 +14,10 @@ fn dependencies(krate: &str) -> Vec<String> {
             inside = line == "[dependencies]";
             continue;
         }
-        if inside && let Some((name, _)) = line.split_once(['=', ' ']) && !name.is_empty() {
+        if inside
+            && let Some((name, _)) = line.split_once(['=', ' '])
+            && !name.is_empty()
+        {
             found.push(name.to_owned());
         }
     }
@@ -27,7 +30,10 @@ fn each_crate_depends_on_the_crates_the_layout_table_allows() {
         ("fastwa-core", &[]),
         ("fastwa-store", &["fastwa-core"]),
         ("fastwa-whatsapp", &["fastwa-core"]),
-        ("fastwa-server", &["fastwa-core", "fastwa-store", "fastwa-whatsapp"]),
+        (
+            "fastwa-server",
+            &["fastwa-core", "fastwa-store", "fastwa-whatsapp"],
+        ),
         ("fastwa-mcp", &[]),
     ];
     for (krate, internal) in allowed {
@@ -36,15 +42,26 @@ fn each_crate_depends_on_the_crates_the_layout_table_allows() {
             .filter(|name| name.starts_with("fastwa-"))
             .collect();
         for name in &found {
-            assert!(internal.contains(&name.as_str()), "{krate} depends on {name}");
+            assert!(
+                internal.contains(&name.as_str()),
+                "{krate} depends on {name}"
+            );
         }
     }
 }
 
 #[test]
 fn only_the_store_opens_sqlite_and_only_the_whatsapp_crate_imports_the_library() {
-    for krate in ["fastwa-core", "fastwa-whatsapp", "fastwa-server", "fastwa-mcp"] {
-        assert!(!dependencies(krate).iter().any(|name| name == "rusqlite"), "{krate}");
+    for krate in [
+        "fastwa-core",
+        "fastwa-whatsapp",
+        "fastwa-server",
+        "fastwa-mcp",
+    ] {
+        assert!(
+            !dependencies(krate).iter().any(|name| name == "rusqlite"),
+            "{krate}"
+        );
     }
     for krate in ["fastwa-core", "fastwa-store", "fastwa-server", "fastwa-mcp"] {
         let names = dependencies(krate);
@@ -69,7 +86,9 @@ fn the_sources_import_only_what_their_crate_may() {
                     let text = fs::read_to_string(&path).unwrap();
                     for name in forbidden {
                         assert!(
-                            !text.lines().any(|line| line.trim_start().starts_with(&format!("use {name}"))),
+                            !text
+                                .lines()
+                                .any(|line| line.trim_start().starts_with(&format!("use {name}"))),
                             "{} imports {name}",
                             path.display()
                         );
@@ -102,7 +121,11 @@ fn the_shared_helpers_are_written_once() {
     for krate in ["fastwa-store", "fastwa-whatsapp", "fastwa-server"] {
         for (path, text) in crate_sources(krate) {
             for copy in ["fn hex(", "fn locked<", "fn millis(duration"] {
-                assert!(!text.contains(copy), "{} carries its own {copy}", path.display());
+                assert!(
+                    !text.contains(copy),
+                    "{} carries its own {copy}",
+                    path.display()
+                );
             }
         }
     }
@@ -112,7 +135,11 @@ fn the_shared_helpers_are_written_once() {
 fn no_port_file_passes_two_hundred_lines() {
     for (path, text) in crate_sources("fastwa-core") {
         if path.components().any(|part| part.as_os_str() == "port") {
-            assert!(text.lines().count() <= 200, "{} is too long", path.display());
+            assert!(
+                text.lines().count() <= 200,
+                "{} is too long",
+                path.display()
+            );
         }
     }
 }

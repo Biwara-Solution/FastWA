@@ -141,6 +141,7 @@ async fn a_missing_wrapped_key_with_sealed_rows_is_corruption_and_mints_nothing(
     let path = db_path(&dir);
     {
         let store = unsealed(&path, 1).await;
+        fastwa_tests::seed::sessions(&store, &["alpha"]).await;
         let name = SessionName::try_from("alpha").unwrap();
         store
             .apply(

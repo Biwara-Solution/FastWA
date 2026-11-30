@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
-use fastwa_core::port::{Clock, Outbox, OutboxEvent, OutboxQueue, Redacted, SessionRecord, SessionStore};
+use fastwa_core::port::{
+    Clock, Outbox, OutboxEvent, OutboxQueue, Redacted, SessionRecord, SessionStore,
+};
 use fastwa_core::sessions::Jitter;
 use fastwa_server::config::WebhookAllow;
 use fastwa_server::webhooks::WebhookSender;
@@ -38,6 +40,7 @@ fn event(session: &str, chat: &str, key: &str) -> OutboxEvent {
 }
 
 async fn dead_letter(rig: &Rig, session: &str, chat: &str, key: &str) {
+    fastwa_tests::seed::sessions(&rig.store, &[session]).await;
     let now = rig.clock.now_millis();
     Outbox::commit(
         &*rig.store,
@@ -50,7 +53,9 @@ async fn dead_letter(rig: &Rig, session: &str, chat: &str, key: &str) {
     .unwrap();
     let entries = OutboxQueue::due(&*rig.store, now, 10).await.unwrap();
     let entry = entries.iter().find(|entry| entry.event.key == key).unwrap();
-    OutboxQueue::dead_letter(&*rig.store, entry.id).await.unwrap();
+    OutboxQueue::dead_letter(&*rig.store, entry.id)
+        .await
+        .unwrap();
 }
 
 fn count_rows(rig: &Rig, table: &str) -> i64 {
@@ -237,13 +242,14 @@ async fn more_than_a_thousand_ids_are_refused_with_400() {
 #[tokio::test]
 async fn a_large_replay_runs_in_several_writer_commits() {
     let rig = rig(false).await;
+    fastwa_tests::seed::sessions(&rig.store, &["alpha"]).await;
     let path = rig.dir.path().join("fastwa.db");
     Connection::open(&path)
         .unwrap()
         .execute_batch(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
-             INSERT INTO dead_letters (seq, session, chat, event, event_id, body, attempts, enqueued_at) \
-             SELECT i, 'alpha', x'01', 'message', 'dead' || i, x'aa', 9, 1 FROM n;",
+             INSERT INTO dead_letters (seq, session, chat, event, event_id, body, attempts, enqueued_at_ms, dead_at_ms) \
+             SELECT i, 'alpha', x'01', 'message', 'dead' || i, x'aa', 9, 1, 9999999999999 FROM n;",
         )
         .unwrap();
     let before = rig.store.commit_count();

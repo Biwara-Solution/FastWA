@@ -78,8 +78,12 @@ fn a_build_names_both_versions_when_it_refuses_a_newer_store() {
     let path = db_path(&dir);
     drop(Store::open(&path).unwrap());
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.pragma_update(None, "user_version", i64::try_from(SCHEMA_VERSION + 1).unwrap())
-        .unwrap();
+    conn.pragma_update(
+        None,
+        "user_version",
+        i64::try_from(SCHEMA_VERSION + 1).unwrap(),
+    )
+    .unwrap();
     drop(conn);
 
     let error = Store::open(&path).err().unwrap();

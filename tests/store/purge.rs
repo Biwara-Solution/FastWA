@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
-use fastwa_core::port::{Outbox, OutboxEvent, Redacted, SessionRecord, SessionStore, SignalState, StateOp};
+use fastwa_core::port::{
+    Outbox, OutboxEvent, Redacted, SessionRecord, SessionStore, SignalState, StateOp,
+};
 use fastwa_store::{MasterKey, NewKey, Store};
 use rusqlite::Connection;
 
@@ -52,14 +54,15 @@ async fn fill(store: &Store, path: &Path, session: &str) {
     let conn = Connection::open(path).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO dead_letters (seq, session, chat, event, event_id, body, attempts, enqueued_at_ms, dead_at_ms) \
-         VALUES (9001, '{session}', NULL, 'message', 'dead', x'aa', 1, 1, 1); \
+         VALUES ({seq}, '{session}', NULL, 'message', 'dead', x'aa', 1, 1, 1); \
          INSERT INTO sends (session, key_id, key, message_id, state, created_at_ms) \
          VALUES ('{session}', 'k', 's', 'M1', 'sent', 1); \
          INSERT INTO recent_messages (session, chat, id, from_me, at_ms) VALUES ('{session}', x'01', 'R1', 0, 1); \
-         INSERT INTO inbound_files (token_hash, session, chat_hash, spool_id, sealed_key, mimetype, length, expires_at) \
+         INSERT INTO inbound_files (token_hash, session, chat_hash, spool_id, sealed_key, mimetype, length, expires_at_ms) \
          VALUES (x'{n}', '{session}', x'01', 7, x'ff', 'image/jpeg', 1, 99999); \
          INSERT INTO meta (key, value) VALUES ('export_hold:{session}', x'01');",
-        n = if session == "alpha" { "aa" } else { "bb" }
+        n = if session == "alpha" { "aa" } else { "bb" },
+        seq = if session == "alpha" { 9001 } else { 9002 }
     ))
     .unwrap();
 }
@@ -71,10 +74,12 @@ fn tables_with_a_session_column(conn: &Connection) -> Vec<String> {
         .unwrap()
         .map(Result::unwrap)
         .filter(|table| {
-            conn.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = 'session'"))
-                .unwrap()
-                .exists([])
-                .unwrap()
+            conn.prepare(&format!(
+                "SELECT 1 FROM pragma_table_info('{table}') WHERE name = 'session'"
+            ))
+            .unwrap()
+            .exists([])
+            .unwrap()
         })
         .collect()
 }
@@ -118,21 +123,36 @@ async fn deleting_a_session_leaves_no_row_of_it_in_any_table() {
                 |row| row.get(0),
             )
             .unwrap();
-        assert!(beta > 0 || table == "api_key_sessions", "{table} lost beta's rows");
+        assert!(
+            beta > 0 || table == "api_key_sessions",
+            "{table} lost beta's rows"
+        );
     }
     let held: i64 = conn
-        .query_row("SELECT COUNT(*) FROM meta WHERE key = 'export_hold:alpha'", [], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM meta WHERE key = 'export_hold:alpha'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(held, 0);
     let keys = store.list_api_keys().await.unwrap();
-    let after = keys.iter().find(|candidate| candidate.id == key.id).unwrap();
+    let after = keys
+        .iter()
+        .find(|candidate| candidate.id == key.id)
+        .unwrap();
     assert_eq!(after.sessions, vec![name("beta")]);
     assert_eq!(
         store.outbox_stats().pending,
         1,
         "only beta's event is still pending"
     );
-    assert_eq!(store.get(&name("alpha"), "session", "a@s").await.unwrap(), None);
+    assert_eq!(
+        SignalState::get(&store, &name("alpha"), "session", "a@s")
+            .await
+            .unwrap(),
+        None
+    );
 }
 
 #[tokio::test]
@@ -155,6 +175,9 @@ async fn a_session_created_again_under_the_name_starts_with_nothing_of_the_old_o
     register(&store, "alpha").await;
 
     let keys = store.list_api_keys().await.unwrap();
-    let reborn = keys.iter().find(|candidate| candidate.id == key.id).unwrap();
-    assert!(reborn.sessions.is_empty());
+    let reborn = keys
+        .iter()
+        .find(|candidate| candidate.id == key.id)
+        .unwrap();
+    assert_eq!(reborn.sessions.len(), 0);
 }

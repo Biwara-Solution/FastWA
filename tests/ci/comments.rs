@@ -45,7 +45,7 @@ fn comment_at(text: &str) -> Option<usize> {
         if current == '"' {
             index += 1;
             while index < chars.len() && chars[index] != '"' {
-                if chars[index] == '\' {
+                if chars[index] == '\\' {
                     index += 1;
                 }
                 if chars.get(index) == Some(&'\n') {
@@ -54,7 +54,9 @@ fn comment_at(text: &str) -> Option<usize> {
                 index += 1;
             }
         } else if current == 'r'
-            && index.checked_sub(1).is_none_or(|before| !chars[before].is_alphanumeric() && chars[before] != '_')
+            && index
+                .checked_sub(1)
+                .is_none_or(|before| !chars[before].is_alphanumeric() && chars[before] != '_')
             && matches!(chars.get(index + 1), Some('"' | '#'))
         {
             let mut hashes = 0;
@@ -64,10 +66,17 @@ fn comment_at(text: &str) -> Option<usize> {
                 cursor += 1;
             }
             if chars.get(cursor) == Some(&'"') {
-                let closing: String = std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
+                let closing: String = std::iter::once('"')
+                    .chain(std::iter::repeat_n('#', hashes))
+                    .collect();
                 let closing: Vec<char> = closing.chars().collect();
                 cursor += 1;
-                while cursor < chars.len() && chars[cursor..].iter().take(closing.len()).ne(closing.iter()) {
+                while cursor < chars.len()
+                    && chars[cursor..]
+                        .iter()
+                        .take(closing.len())
+                        .ne(closing.iter())
+                {
                     if chars[cursor] == '\n' {
                         line += 1;
                     }
@@ -76,7 +85,7 @@ fn comment_at(text: &str) -> Option<usize> {
                 index = cursor + closing.len() - 1;
             }
         } else if current == '\'' {
-            if chars.get(index + 1) == Some(&'\') {
+            if chars.get(index + 1) == Some(&'\\') {
                 index += 2;
                 while index < chars.len() && chars[index] != '\'' {
                     index += 1;

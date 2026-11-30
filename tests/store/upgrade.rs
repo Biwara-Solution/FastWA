@@ -159,7 +159,11 @@ async fn recent_ids_are_written_to_both_tables_until_the_new_one_has_held_seven_
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fastwa.db");
-    database_at(SHIPPED, &path).execute_batch(SEED_AT_15).unwrap();
+    database_at(SHIPPED, &path)
+        .execute_batch(
+            "INSERT INTO sessions (name, config, status) VALUES ('alpha', '{}', 'WORKING');              INSERT INTO recent_messages (session, chat, id, from_me, at)              VALUES ('alpha', x'11', 'R1', 0, 500), ('alpha', x'11', 'R2', 1, 501);",
+        )
+        .unwrap();
     let store = Store::open(&path).unwrap();
     store.unseal(MasterKey::from_bytes([5; 32])).await.unwrap();
     let session = SessionName::try_from("alpha").unwrap();
@@ -174,12 +178,17 @@ async fn recent_ids_are_written_to_both_tables_until_the_new_one_has_held_seven_
 
     let conn = Connection::open(&path).unwrap();
     let count = |table: &str| -> i64 {
-        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
-            .unwrap()
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })
+        .unwrap()
     };
     assert_eq!(count("recent_messages"), 3);
     assert_eq!(count("recent_messages_v2"), 1);
-    assert_eq!(store.recent(&session, &chat, 5).await.unwrap(), vec![message.clone()]);
+    assert_eq!(
+        store.recent(&session, &chat, 5).await.unwrap(),
+        vec![message.clone()]
+    );
 
     conn.execute(
         "UPDATE meta SET value = CAST('1' AS BLOB) WHERE key = 'recent_expanded_at_ms'",
@@ -204,5 +213,31 @@ async fn recent_ids_are_written_to_both_tables_until_the_new_one_has_held_seven_
         )
         .unwrap();
     assert_eq!(tables, 0);
-    assert_eq!(store.recent(&session, &chat, 5).await.unwrap(), vec![message]);
+    assert_eq!(
+        store.recent(&session, &chat, 5).await.unwrap(),
+        vec![message]
+    );
+}
+
+#[test]
+fn the_migration_drops_pending_inbound_rows_and_keeps_the_rest_of_the_signal_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fastwa.db");
+    database_at(14, &path)
+        .execute_batch(
+            "INSERT INTO sessions (name, config, status) VALUES ('alpha', '{}', 'WORKING');              INSERT INTO signal_state (session, kind, key, value) VALUES              ('alpha', 'pending_inbound', 'c@s', x'01'), ('alpha', 'sent_message', 'c@s', x'02');",
+        )
+        .unwrap();
+
+    drop(Store::open(&path).unwrap());
+
+    let kinds: Vec<String> = Connection::open(&path)
+        .unwrap()
+        .prepare("SELECT kind FROM signal_state ORDER BY kind")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(kinds, ["sent_message"]);
 }

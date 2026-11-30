@@ -57,7 +57,10 @@ async fn the_sender_delivers_a_row_from_a_queue_that_is_not_the_store() {
                 .to_string(),
         ),
     };
-    queue.commit(&session, Vec::new(), vec![event], START).await.unwrap();
+    queue
+        .commit(&session, Vec::new(), vec![event], START)
+        .await
+        .unwrap();
 
     let sender = Arc::new(
         WebhookSender::new(
@@ -78,6 +81,6 @@ async fn the_sender_delivers_a_row_from_a_queue_that_is_not_the_store() {
     task.abort();
 
     assert_eq!(server.requests().len(), 1);
-    assert!(queue.pending().is_empty());
-    assert!(queue.dead_letters().is_empty());
+    assert_eq!(queue.pending().len(), 0);
+    assert_eq!(queue.dead_letters().len(), 0);
 }

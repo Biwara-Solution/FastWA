@@ -19,7 +19,7 @@ use fastwa_server::clock::SystemClock;
 use fastwa_server::config::WebhookAllow;
 use fastwa_server::resources::refresh_or_keep;
 use fastwa_server::webhooks::WebhookSender;
-use fastwa_server::{AppState, files, router, sending};
+use fastwa_server::{AppState, files, maintenance, router};
 use fastwa_store::{MasterKey, Store};
 use fastwa_tests::fakes::{FakeProtocol, fixture_me};
 use fastwa_tests::rig::{ADMIN_KEY, config};
@@ -360,7 +360,10 @@ async fn boot(ledger: &Arc<Ledger>) -> (Live, Arc<FakeProtocol>, String) {
         WebhookAllow::parse("127.0.0.1").unwrap(),
     ));
     tasks.push(tokio::spawn(sender.run()));
-    tasks.push(tokio::spawn(sending::maintain(state.messages.clone(), state.store.clone())));
+    tasks.push(tokio::spawn(maintenance::sends(
+        state.messages.clone(),
+        state.store.clone(),
+    )));
     tasks.push(tokio::spawn(files::maintain(state.files.clone())));
     tasks.push(tokio::spawn({
         let capacity: Arc<Capacity> = state.capacity.clone();

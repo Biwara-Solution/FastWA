@@ -272,25 +272,37 @@ async fn shutdown_cuts_a_stuck_connection_after_the_drain_window() {
 fn the_signal_cache_setting_has_no_default_and_refuses_zero() {
     let defaults = lookup(&[("WAHA_API_KEY", ADMIN_KEY)]).unwrap();
     assert_eq!(defaults.signal_cache_bytes, None);
-    let set = lookup(&[("FASTWA_SIGNAL_CACHE_BYTES", "1048576")]).unwrap();
+    let set = lookup(&[
+        ("WAHA_API_KEY", ADMIN_KEY),
+        ("FASTWA_SIGNAL_CACHE_BYTES", "1048576"),
+    ])
+    .unwrap();
     assert_eq!(set.signal_cache_bytes, Some(1_048_576));
-    assert!(lookup(&[("FASTWA_SIGNAL_CACHE_BYTES", "0")]).is_err());
+    assert!(
+        lookup(&[
+            ("WAHA_API_KEY", ADMIN_KEY),
+            ("FASTWA_SIGNAL_CACHE_BYTES", "0"),
+        ])
+        .is_err()
+    );
 }
 
 const ALIASED_KEY: &str = "0123456789abcdef0123456789abcdef-aliased";
 
 #[test]
 fn an_admin_key_shorter_than_32_characters_is_refused_at_start() {
-    let short = "x".repeat(31);
+    const SHORT: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+    const EXACT: &str = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+    assert_eq!(SHORT.len(), 31);
+    assert_eq!(EXACT.len(), 32);
     assert!(matches!(
-        lookup(&[("WAHA_API_KEY", short.as_str())]),
+        lookup(&[("WAHA_API_KEY", SHORT)]),
         Err(fastwa_server::config::ConfigError::Invalid {
             name: "WAHA_API_KEY",
             ..
         })
     ));
-    let exact = "x".repeat(32);
-    assert!(lookup(&[("WAHA_API_KEY", exact.as_str())]).is_ok());
+    assert!(lookup(&[("WAHA_API_KEY", EXACT)]).is_ok());
 }
 
 #[test]
@@ -299,7 +311,14 @@ fn the_server_sources_assign_no_field_of_the_state_after_it_is_built() {
     for entry in std::fs::read_dir(root).unwrap() {
         let path = entry.unwrap().path();
         let text = std::fs::read_to_string(&path).unwrap();
-        for field in ["capacity", "webhook_stats", "converter", "media_jobs", "spool", "files"] {
+        for field in [
+            "capacity",
+            "webhook_stats",
+            "converter",
+            "media_jobs",
+            "spool",
+            "files",
+        ] {
             assert!(
                 !text.contains(&format!("state.{field} =")),
                 "{} assigns state.{field} after construction",
@@ -311,7 +330,8 @@ fn the_server_sources_assign_no_field_of_the_state_after_it_is_built() {
 
 #[test]
 fn the_process_entry_points_call_the_supervisor_and_not_a_route_module() {
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/fastwa-server/src");
+    let source =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/fastwa-server/src");
     for file in ["main.rs", "unseal.rs"] {
         let text = std::fs::read_to_string(source.join(file)).unwrap();
         for module in ["sessions::", "sending::"] {

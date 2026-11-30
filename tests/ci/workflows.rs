@@ -11,7 +11,10 @@ fn workflows() -> Vec<(String, String)> {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|extension| extension == "yml") {
             let text = fs::read_to_string(&path).unwrap();
-            found.push((path.file_name().unwrap().to_string_lossy().into_owned(), text));
+            found.push((
+                path.file_name().unwrap().to_string_lossy().into_owned(),
+                text,
+            ));
         }
     }
     assert!(found.len() >= 3);
@@ -22,7 +25,9 @@ fn workflows() -> Vec<(String, String)> {
 fn every_cargo_command_in_a_workflow_is_locked() {
     for (name, text) in workflows() {
         for line in text.lines().map(str::trim) {
-            let command = line.trim_start_matches("- run: ").trim_start_matches("run: ");
+            let command = line
+                .trim_start_matches("- run: ")
+                .trim_start_matches("run: ");
             let builds = ["build", "test", "clippy", "check", "install"]
                 .iter()
                 .any(|verb| command.starts_with(&format!("cargo {verb}")));
@@ -37,7 +42,10 @@ fn every_cargo_command_in_a_workflow_is_locked() {
 fn every_action_and_image_in_a_workflow_is_pinned_by_digest() {
     for (name, text) in workflows() {
         for line in text.lines().map(str::trim) {
-            if let Some(action) = line.strip_prefix("- uses: ").or_else(|| line.strip_prefix("uses: ")) {
+            if let Some(action) = line
+                .strip_prefix("- uses: ")
+                .or_else(|| line.strip_prefix("uses: "))
+            {
                 if action.starts_with("./") {
                     continue;
                 }

@@ -85,6 +85,7 @@ async fn adapter_refuses_to_log_out_a_paired_session_it_cannot_reach() {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
     store.unseal(MasterKey::from_bytes([7; 32])).await.unwrap();
+    fastwa_tests::seed::sessions(&store, &["contract"]).await;
     let mut device = Device::new();
     device.pn = Some("628000000001@s.whatsapp.net".parse().unwrap());
     SessionBackend::new(store.clone(), session())

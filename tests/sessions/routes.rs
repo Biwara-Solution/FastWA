@@ -4,7 +4,7 @@ use axum::http::{Method, StatusCode};
 use fastwa_core::domain::{SessionName, SessionStatus};
 use fastwa_core::port::{FailureReason, ProtocolEvent, SessionStore};
 use fastwa_tests::fakes::Call;
-use fastwa_tests::rig::{Rig, rig};
+use fastwa_tests::rig::{Rig, rig, rig_with};
 use serde_json::{Value, json};
 
 const HMAC_KEY: &str = "hmac-secret-for-alpha";
@@ -505,18 +505,23 @@ async fn shutdown_waits_for_each_loop_to_end_before_it_stops_the_client() {
 
 #[tokio::test]
 async fn shutdown_stops_many_sessions_side_by_side_inside_the_window() {
-    let rig = rig(false).await;
+    let rig = rig_with(false, &[("FASTWA_CONCURRENT_STARTS", "64")]).await;
     rig.protocol.hold_starts();
     for number in 0..32 {
         created(&rig, &format!("s{number}"), true).await;
     }
     wait_for_starts(&rig, 32).await;
-    rig.protocol.slow_stops(std::time::Duration::from_millis(100));
+    rig.protocol
+        .slow_stops(std::time::Duration::from_millis(100));
     let began = std::time::Instant::now();
 
     fastwa_server::supervisor::stop_all(&rig.state).await;
 
-    assert!(began.elapsed() < std::time::Duration::from_millis(1500), "{:?}", began.elapsed());
+    assert!(
+        began.elapsed() < std::time::Duration::from_millis(1500),
+        "{:?}",
+        began.elapsed()
+    );
     let stopped = rig
         .protocol
         .calls()

@@ -719,10 +719,10 @@ impl std::io::Write for Captured {
 async fn a_logout_writes_one_line_with_the_session_and_the_reason() {
     let captured = Captured::default();
     let sink = captured.clone();
-    let subscriber = fastwa_server::logging::subscriber(
-        tracing::level_filters::LevelFilter::INFO,
-        move || sink.clone(),
-    );
+    let subscriber =
+        fastwa_server::logging::subscriber(tracing::level_filters::LevelFilter::INFO, move || {
+            sink.clone()
+        });
     let _guard = tracing::subscriber::set_default(subscriber);
     let rig = rig(
         vec![
@@ -737,7 +737,9 @@ async fn a_logout_writes_one_line_with_the_session_and_the_reason() {
     let session = name("alpha");
     register(&rig.store, &session).await;
     let runner = run_in_background(&rig, &session);
-    settle().await;
+    for _ in 0..20 {
+        settle().await;
+    }
     runner.abort();
 
     let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();

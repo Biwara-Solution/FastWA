@@ -28,6 +28,7 @@ fn chat_event(key: &str) -> OutboxEvent {
 }
 
 async fn enqueue(rig: &Rig, key: &str, now: u64) {
+    fastwa_tests::seed::sessions(&rig.store, &[SESSION]).await;
     Outbox::commit(
         &*rig.store,
         &SessionName::try_from(SESSION).unwrap(),
@@ -71,8 +72,13 @@ async fn no_label_or_value_carries_a_chat_id_number_or_session_secret() {
     assert_eq!(status, StatusCode::CREATED);
     enqueue(&rig, "evt_one", 0).await;
     enqueue(&rig, "evt_two", 0).await;
-    let entry = OutboxQueue::due(&*rig.store, 0, 10).await.unwrap().remove(0);
-    OutboxQueue::dead_letter(&*rig.store, entry.id).await.unwrap();
+    let entry = OutboxQueue::due(&*rig.store, 0, 10)
+        .await
+        .unwrap()
+        .remove(0);
+    OutboxQueue::dead_letter(&*rig.store, entry.id)
+        .await
+        .unwrap();
 
     let body = scrape(&rig).await;
     for secret in [
@@ -91,9 +97,9 @@ async fn no_label_or_value_carries_a_chat_id_number_or_session_secret() {
     for line in body.lines().filter(|line| line.contains('{')) {
         let (_, labels) = line.split_once('{').unwrap();
         let (labels, _) = labels.split_once('}').unwrap();
-        let allowed = STATUSES.map(|status| format!("status=\"{status}\""));
+        let (name, _) = labels.split_once('=').unwrap();
         assert!(
-            allowed.contains(&labels.to_owned()),
+            ["status", "outcome", "kind", "le", "reason", "series"].contains(&name),
             "unexpected labels: {line}"
         );
     }
@@ -122,7 +128,8 @@ async fn the_series_the_alerts_read_follow_the_worker() {
         assert!(has_sample(&body, line), "missing {line}\n{body}");
     }
     for status in STATUSES {
-        let line = format!("fastwa_sessions{{status=\"{status}\"}} 0");
+        let count = u8::from(status == "STOPPED");
+        let line = format!("fastwa_sessions{{status=\"{status}\"}} {count}");
         assert!(has_sample(&body, &line), "missing {line}");
     }
 
@@ -130,7 +137,9 @@ async fn the_series_the_alerts_read_follow_the_worker() {
         .await
         .unwrap()
         .remove(0);
-    OutboxQueue::dead_letter(&*rig.store, entry.id).await.unwrap();
+    OutboxQueue::dead_letter(&*rig.store, entry.id)
+        .await
+        .unwrap();
     let body = scrape(&rig).await;
     for line in [
         "fastwa_outbox_pending 0",
@@ -196,7 +205,8 @@ async fn the_signal_cache_is_visible_on_the_metrics_page() {
         "fastwa_signal_cache_misses_total",
     ] {
         assert!(
-            page.lines().any(|line| line.starts_with(&format!("{name} "))),
+            page.lines()
+                .any(|line| line.starts_with(&format!("{name} "))),
             "{name}"
         );
     }
@@ -233,7 +243,10 @@ fn every_alert_names_a_runbook_heading_that_exists() {
             .find_map(|line| line.trim().strip_prefix("runbook: \"docs/operations.md#"))
             .unwrap_or_else(|| panic!("{name} has no runbook"));
         let anchor = runbook.trim_end_matches('"');
-        assert!(headings.iter().any(|heading| heading == anchor), "{name}: {anchor}");
+        assert!(
+            headings.iter().any(|heading| heading == anchor),
+            "{name}: {anchor}"
+        );
     }
 }
 

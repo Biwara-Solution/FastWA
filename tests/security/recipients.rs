@@ -61,14 +61,31 @@ async fn a_recipient_limited_key_cannot_turn_a_lid_into_someone_elses_number() {
         &lid,
         fastwa_core::domain::ChatId::try_from("628000000002@c.us").unwrap(),
     );
-    let narrow = key_for(&rig, &["contacts:read"], &["alpha"], &["628000000001"], None).await;
+    let narrow = key_for(
+        &rig,
+        &["contacts:read"],
+        &["alpha"],
+        &["628000000001"],
+        None,
+    )
+    .await;
     let wide = key_for(&rig, &["contacts:read"], &["alpha"], &["*"], None).await;
 
     let refused = rig
-        .send(Method::GET, "/api/alpha/lids/12345", Some(&narrow), Vec::new())
+        .send(
+            Method::GET,
+            "/api/alpha/lids/12345",
+            Some(&narrow),
+            Vec::new(),
+        )
         .await;
     let allowed = rig
-        .send(Method::GET, "/api/alpha/lids/12345", Some(&wide), Vec::new())
+        .send(
+            Method::GET,
+            "/api/alpha/lids/12345",
+            Some(&wide),
+            Vec::new(),
+        )
         .await;
 
     assert_eq!(refused.status, StatusCode::NOT_FOUND);

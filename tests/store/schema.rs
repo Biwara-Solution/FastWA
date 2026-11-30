@@ -19,9 +19,17 @@ fn refused(conn: &Connection, sql: &str) -> String {
 fn the_catalogues_are_checked_by_the_database() {
     let dir = tempfile::tempdir().unwrap();
     let (_, conn) = fresh(&dir);
-    conn.execute_batch("INSERT INTO sessions (name, config, status) VALUES ('alpha', '{}', 'WORKING');")
-        .unwrap();
-    assert!(refused(&conn, "INSERT INTO sessions (name, config, status) VALUES ('b', '{}', 'ASLEEP');").contains("sessions_status"));
+    conn.execute_batch(
+        "INSERT INTO sessions (name, config, status) VALUES ('alpha', '{}', 'WORKING');",
+    )
+    .unwrap();
+    assert!(
+        refused(
+            &conn,
+            "INSERT INTO sessions (name, config, status) VALUES ('b', '{}', 'ASLEEP');"
+        )
+        .contains("sessions_status")
+    );
     assert!(refused(&conn, "INSERT INTO sends (session, key_id, key, message_id, state, created_at_ms) VALUES ('alpha', 'k', 's', 'M', 'lost', 1);").contains("sends_state"));
     assert!(refused(&conn, "INSERT INTO sends (session, key_id, key, message_id, state, created_at_ms) VALUES ('alpha', 'k', 's', 'M', 'failed', 1);").contains("sends_code"));
     assert!(refused(&conn, "INSERT INTO sends (session, key_id, key, message_id, state, code, created_at_ms) VALUES ('alpha', 'k', 's', 'M', 'sent', 502, 1);").contains("sends_code"));
@@ -88,7 +96,9 @@ fn a_dead_letter_and_an_outbox_row_keep_the_last_failure() {
 fn a_new_store_reclaims_freed_pages_and_uses_incremental_vacuum() {
     let dir = tempfile::tempdir().unwrap();
     let (path, conn) = fresh(&dir);
-    let mode: i64 = conn.pragma_query_value(None, "auto_vacuum", |row| row.get(0)).unwrap();
+    let mode: i64 = conn
+        .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
+        .unwrap();
     assert_eq!(mode, 2);
     assert!(Path::new(&path).exists());
 }

@@ -133,7 +133,9 @@ async fn healthz_fails_when_a_watched_task_has_ended() {
     assert_eq!(status, axum::http::StatusCode::OK);
 
     let sender = tokio::spawn(std::future::pending::<()>());
-    rig.state.watched.watch("webhook sender", sender.abort_handle());
+    rig.state
+        .watched
+        .watch("webhook sender", sender.abort_handle());
     sender.abort();
     let _ = sender.await;
     let (status, body) = rig.get("/healthz").await;

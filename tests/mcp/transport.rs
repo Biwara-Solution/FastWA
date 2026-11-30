@@ -78,10 +78,7 @@ async fn a_notification_is_accepted_without_a_body_and_bad_json_is_refused() {
         post(None, Some(BEARER), &notification).await,
         StatusCode::ACCEPTED
     );
-    assert_eq!(
-        post(None, Some(BEARER), "{").await,
-        StatusCode::BAD_REQUEST
-    );
+    assert_eq!(post(None, Some(BEARER), "{").await, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

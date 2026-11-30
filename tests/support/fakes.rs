@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
-use std::io::{Cursor, Read};
+use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -7,7 +7,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::media::MediaKind;
-use fastwa_core::port::{Clock, FailureReason, Me, MediaRef, OutboundMedia, Outbox, OutboxEntry, OutboxEvent, OutboxQueue, Protocol, ProtocolError, ProtocolEvent, RecentMessage, Redacted, ResourceStats, ResourceUsage, SessionRecord, SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError, StoreError, UnixMillis};
+use fastwa_core::port::{
+    Clock, FailureReason, Me, MediaRef, OutboundMedia, Outbox, OutboxEntry, OutboxEvent,
+    OutboxQueue, Protocol, ProtocolError, ProtocolEvent, RecentMessage, Redacted, ResourceStats,
+    ResourceUsage, SessionRecord, SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError,
+    StoreError, UnixMillis,
+};
 use tokio::sync::{mpsc, watch};
 
 #[allow(clippy::missing_panics_doc)]
@@ -779,7 +784,11 @@ impl OutboxQueue for FakeOutbox {
         for entry in locked(&self.entries).iter() {
             let lane = (
                 entry.event.session.as_str().to_owned(),
-                entry.event.chat.as_ref().map(|chat| chat.as_str().to_owned()),
+                entry
+                    .event
+                    .chat
+                    .as_ref()
+                    .map(|chat| chat.as_str().to_owned()),
             );
             if !chats.insert(lane) {
                 continue;

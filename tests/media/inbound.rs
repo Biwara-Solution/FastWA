@@ -168,6 +168,7 @@ async fn the_file_is_gone_after_its_ttl() {
     rig.clock.advance(Duration::from_secs(2));
 
     assert_eq!(fetch(&rig, &path).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(rig.state.files.sweep().await, 1);
     assert_eq!(rig.state.files.kept(), 0);
     assert_eq!(rig.state.spool.files(), 0);
 }
@@ -274,6 +275,7 @@ async fn a_file_outlives_a_restart_and_the_lifetime_while_the_webhook_retries() 
     rig.clock.advance(RETRY_WINDOW + Duration::from_secs(700));
     let expired = fetch_from(router(restarted.clone()), &path).await;
     assert_eq!(expired.status(), StatusCode::NOT_FOUND);
+    assert_eq!(restarted.files.sweep().await, 1);
     assert_eq!(restarted.files.kept(), 0);
     assert_eq!(
         std::fs::read_dir(rig.dir.path().join("spool"))

@@ -1,9 +1,13 @@
 use std::path::Path;
 
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
-use fastwa_core::port::{Idempotency, MessageStore, Outbox, OutboxEvent, OutboxQueue, RecentMessage, Redacted, SendKey, SendState};
+use fastwa_core::port::{
+    Idempotency, MessageStore, Outbox, OutboxEvent, OutboxQueue, RecentMessage, Redacted, SendKey,
+    SendState,
+};
 use fastwa_store::statements::{
-    OUTBOX_DELIVERED_BEFORE, OUTBOX_DUE, OUTBOX_OLDEST_DELIVERED, RECENT_BEFORE, SEND_STATUS,
+    OUTBOX_DELIVERED_BEFORE, OUTBOX_DUE, OUTBOX_OLDEST_DELIVERED, RECENT_BEFORE_CURRENT,
+    SEND_STATUS,
 };
 use fastwa_store::{MasterKey, Store};
 use rusqlite::{Connection, Params};
@@ -64,7 +68,9 @@ async fn seeded(path: &Path) -> Store {
             .unwrap();
     }
     for entry in OutboxQueue::due(&store, 2_000, 5).await.unwrap() {
-        OutboxQueue::delivered(&store, entry.id, 3_000).await.unwrap();
+        OutboxQueue::delivered(&store, entry.id, 3_000)
+            .await
+            .unwrap();
     }
     store
 }
@@ -126,7 +132,7 @@ async fn the_recent_sweep_seeks_the_age_index() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fastwa.db");
     let _store = seeded(&path).await;
-    let lines = plan(&path, RECENT_BEFORE, (200_i64, 5_000_i64));
+    let lines = plan(&path, RECENT_BEFORE_CURRENT, (200_000_i64, 5_000_i64));
     assert_no_table_scan(&lines, &["recent_messages"]);
     names(&lines, "recent_messages_by_age");
 }

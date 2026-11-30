@@ -199,6 +199,7 @@ async fn the_sweep_forgets_ids_older_than_seven_days() {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
     store.unseal(MasterKey::from_bytes([4; 32])).await.unwrap();
+    fastwa_tests::seed::sessions(&store, &[alpha().as_str()]).await;
     let clock = Arc::new(FakeClock::new(0));
     let messages = Messages::new(
         Arc::new(FakeProtocol::new(Vec::new())),

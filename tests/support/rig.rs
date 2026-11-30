@@ -89,9 +89,15 @@ pub async fn rig_on(
         capacity: Arc::new(Capacity::new(fake_usage.clone())),
         ..fastwa_server::state::Wiring::standard(&config, &store, &shared_clock)
     };
-    let state = AppState::assemble(config, store.clone(), protocol.clone(), shared_clock, wiring)
-        .await
-        .unwrap();
+    let state = AppState::assemble(
+        config,
+        store.clone(),
+        protocol.clone(),
+        shared_clock,
+        wiring,
+    )
+    .await
+    .unwrap();
     Rig {
         dir,
         store,

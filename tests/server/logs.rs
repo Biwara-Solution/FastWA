@@ -30,9 +30,8 @@ impl Write for Capture {
 async fn a_failing_send_a_refused_webhook_and_a_qr_request_log_none_of_their_content() {
     let captured = Capture::default();
     let sink = captured.clone();
-    let _guard = tracing::subscriber::set_default(subscriber(LevelFilter::TRACE, move || {
-        sink.clone()
-    }));
+    let _guard =
+        tracing::subscriber::set_default(subscriber(LevelFilter::TRACE, move || sink.clone()));
     let rig = working_rig().await;
     rig.protocol.refuse_every_call_with(463);
 
@@ -56,7 +55,12 @@ async fn a_failing_send_a_refused_webhook_and_a_qr_request_log_none_of_their_con
         )
         .await;
     let _ = rig
-        .send(Method::GET, "/api/alpha/auth/qr", Some(fastwa_tests::rig::ADMIN_KEY), Vec::new())
+        .send(
+            Method::GET,
+            "/api/alpha/auth/qr",
+            Some(fastwa_tests::rig::ADMIN_KEY),
+            Vec::new(),
+        )
         .await;
 
     let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();

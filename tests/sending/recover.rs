@@ -21,6 +21,7 @@ async fn dir_with_a_pending_send() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("fastwa.db")).unwrap();
     store.unseal(MasterKey::from_bytes([1; 32])).await.unwrap();
+    fastwa_tests::seed::sessions(&store, &["alpha"]).await;
     let id = MessageId::try_from("true_628000000000@c.us_3EB0AAAAAAAAAAAAAAAAAA").unwrap();
     let request = Redacted::new("alpha\n628000000000@c.us\npesanan siap".to_owned());
     store

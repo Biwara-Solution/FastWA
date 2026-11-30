@@ -61,7 +61,9 @@ async fn the_byte_total_follows_every_way_a_row_changes() {
     }
 
     let heads = OutboxQueue::due(&store, u64::MAX, 10).await.unwrap();
-    OutboxQueue::delivered(&store, heads[0].id, 2_000).await.unwrap();
+    OutboxQueue::delivered(&store, heads[0].id, 2_000)
+        .await
+        .unwrap();
     assert_eq!(store.outbox_bytes(), counted(&path));
 
     let next = OutboxQueue::due(&store, u64::MAX, 10).await.unwrap();
@@ -71,7 +73,9 @@ async fn the_byte_total_follows_every_way_a_row_changes() {
     store.replay_dead_letters(None, None, 3_000).await.unwrap();
     assert_eq!(store.outbox_bytes(), counted(&path));
 
-    OutboxQueue::compact(&store, u64::MAX, u64::MAX).await.unwrap();
+    OutboxQueue::compact(&store, u64::MAX, u64::MAX)
+        .await
+        .unwrap();
     assert_eq!(store.outbox_bytes(), counted(&path));
     drop(store);
     assert_eq!(open(&path).await.outbox_bytes(), counted(&path));
@@ -85,7 +89,7 @@ async fn compaction_removes_delivered_rows_in_chunks_and_keeps_the_pending_ones(
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12000) \
-         INSERT INTO outbox (session, chat, event, event_id, body, due_at, enqueued_at, delivered_at) \
+         INSERT INTO outbox (session, chat, event, event_id, body, due_at_ms, enqueued_at_ms, delivered_at_ms) \
          SELECT 'alpha', x'01', 'message', 'old' || i, x'', 1, 1, 10 FROM n;",
     )
     .unwrap();
@@ -100,7 +104,10 @@ async fn compaction_removes_delivered_rows_in_chunks_and_keeps_the_pending_ones(
     assert_eq!(removed, 12_000);
     assert!(store.commit_count() - before >= 3);
     assert_eq!(store.outbox_bytes(), counted(&path));
-    assert_eq!(OutboxQueue::due(&store, u64::MAX, 10).await.unwrap().len(), 1);
+    assert_eq!(
+        OutboxQueue::due(&store, u64::MAX, 10).await.unwrap().len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -126,7 +133,7 @@ async fn the_cap_drops_the_oldest_delivered_rows_first() {
     let remaining: i64 = Connection::open(&path)
         .unwrap()
         .query_row(
-            "SELECT COUNT(*) FROM outbox WHERE delivered_at IS NULL",
+            "SELECT COUNT(*) FROM outbox WHERE delivered_at_ms IS NULL",
             [],
             |row| row.get(0),
         )
@@ -159,5 +166,8 @@ async fn one_undecodable_row_moves_to_the_dead_letters_and_the_rest_still_flow()
     assert_eq!(store.outbox_undecodable(), 1);
     assert_eq!(store.dead_letter_count().await.unwrap(), 1);
     assert_eq!(store.outbox_bytes(), counted(&path));
-    assert_eq!(OutboxQueue::due(&store, u64::MAX, 10).await.unwrap().len(), 1);
+    assert_eq!(
+        OutboxQueue::due(&store, u64::MAX, 10).await.unwrap().len(),
+        1
+    );
 }

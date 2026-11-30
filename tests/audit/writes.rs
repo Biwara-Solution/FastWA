@@ -50,7 +50,10 @@ async fn a_change_whose_audit_row_cannot_be_written_is_rolled_back() {
 
     let outcome = rig
         .store
-        .revoke_api_key_noted(&info.id, Some(AuditNote::new("admin", "key.revoke", &info.id)))
+        .revoke_api_key_noted(
+            &info.id,
+            Some(AuditNote::new("admin", "key.revoke", &info.id)),
+        )
         .await;
 
     assert!(outcome.is_err());

@@ -52,8 +52,12 @@ async fn the_stats_follow_enqueue_delivery_dead_letter_and_replay() {
     assert_eq!(store.outbox_stats(), stats(3, Some(1_000)));
 
     let heads = OutboxQueue::due(&store, u64::MAX, 10).await.unwrap();
-    OutboxQueue::delivered(&store, heads[0].id, 5_000).await.unwrap();
-    OutboxQueue::delivered(&store, heads[0].id, 5_000).await.unwrap();
+    OutboxQueue::delivered(&store, heads[0].id, 5_000)
+        .await
+        .unwrap();
+    OutboxQueue::delivered(&store, heads[0].id, 5_000)
+        .await
+        .unwrap();
     assert_eq!(store.outbox_stats(), stats(2, Some(2_000)));
 
     let next = OutboxQueue::due(&store, u64::MAX, 10).await.unwrap();
@@ -73,7 +77,9 @@ async fn a_restart_reads_the_pending_rows_back_once() {
         enqueue(&store, "one", 1_000).await;
         enqueue(&store, "two", 3_000).await;
         let heads = OutboxQueue::due(&store, u64::MAX, 10).await.unwrap();
-        OutboxQueue::delivered(&store, heads[0].id, 5_000).await.unwrap();
+        OutboxQueue::delivered(&store, heads[0].id, 5_000)
+            .await
+            .unwrap();
     }
     let store = open(&path).await;
     assert_eq!(store.outbox_stats(), stats(1, Some(3_000)));
@@ -87,7 +93,7 @@ async fn reading_the_stats_runs_no_query() {
     enqueue(&store, "one", 1_000).await;
     Connection::open(&path)
         .unwrap()
-        .execute("UPDATE outbox SET delivered_at = 1", [])
+        .execute("UPDATE outbox SET delivered_at_ms = 1", [])
         .unwrap();
     assert_eq!(store.outbox_stats(), stats(1, Some(1_000)));
 }

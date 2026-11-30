@@ -324,7 +324,13 @@ async fn script<T: Outbox + OutboxQueue>(outbox: &T) -> Vec<Vec<String>> {
     let behind = (event(1, "evt_behind"), false);
     let other = (event(2, "evt_other"), false);
     let first = outbox
-        .commit_held(&session(), Vec::new(), vec![held.clone(), behind, other], Vec::new(), 1_000)
+        .commit_held(
+            &session(),
+            Vec::new(),
+            vec![held.clone(), behind, other],
+            Vec::new(),
+            1_000,
+        )
         .await
         .unwrap();
     seen.push(first);
@@ -336,7 +342,12 @@ async fn script<T: Outbox + OutboxQueue>(outbox: &T) -> Vec<Vec<String>> {
     );
     seen.push(keys(outbox.due(u64::MAX, 10).await.unwrap()));
     outbox
-        .release(&session(), "evt_held", Redacted::new("{}".to_owned()), 2_000)
+        .release(
+            &session(),
+            "evt_held",
+            Redacted::new("{}".to_owned()),
+            2_000,
+        )
         .await
         .unwrap();
     seen.push(keys(outbox.due(u64::MAX, 10).await.unwrap()));

@@ -57,7 +57,10 @@ async fn every_route_answers_to_at_most_one_scope_and_admin_routes_to_none() {
         ("GET /api/{session}/presence/{chat}", "presence:read"),
         ("GET /api/v2/sends/{key}", "messages:send"),
     ] {
-        assert_eq!(granted[route], vec![scope], "{route}");
+        let found = granted
+            .get(route)
+            .unwrap_or_else(|| panic!("{route} was granted to no scope"));
+        assert_eq!(*found, vec![scope], "{route}");
     }
 }
 
@@ -454,6 +457,7 @@ async fn a_key_reads_a_send_by_the_session_the_ledger_stored() {
     let rig = working_rig().await;
     let own = worker(&rig, &["alpha"], &["*"]).await;
     let id = MessageId::try_from("true_628000000001@c.us_3EB0AAAAAAAAAAAAAAAAAA").unwrap();
+    fastwa_tests::seed::sessions(&rig.store, &["alpha", "beta"]).await;
     for session in ["alpha", "beta"] {
         let key = SendKey {
             key_id: own.id.clone(),
@@ -538,12 +542,22 @@ async fn a_session_write_key_cannot_point_the_proxy_at_the_worker_itself() {
     let rig = fastwa_tests::rig::working_rig().await;
     let key = crate::probe::key_for(&rig, &["sessions:write"], &["alpha"], &["*"], None).await;
     for server in ["127.0.0.1:5432", "169.254.169.254:80", "[::1]:5432"] {
-        let body = serde_json::to_vec(&serde_json::json!({"config": {"proxy": {"server": server}}}))
-            .unwrap();
+        let body =
+            serde_json::to_vec(&serde_json::json!({"config": {"proxy": {"server": server}}}))
+                .unwrap();
         let reply = rig
-            .send(axum::http::Method::PUT, "/api/sessions/alpha", Some(&key), body)
+            .send(
+                axum::http::Method::PUT,
+                "/api/sessions/alpha",
+                Some(&key),
+                body,
+            )
             .await;
-        assert_eq!(reply.status, axum::http::StatusCode::UNPROCESSABLE_ENTITY, "{server}");
+        assert_eq!(
+            reply.status,
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "{server}"
+        );
     }
 }
 
@@ -561,7 +575,9 @@ async fn every_route_has_a_scope_row_or_is_named_admin_only_and_every_row_is_liv
         let ruled = rules().any(|(m, p)| m == method && p == path);
         let admin = ADMIN_ROUTES.iter().any(|(m, p)| m == method && p == path);
         if ruled == admin {
-            gaps.push(format!("{method} {path}: ruled {ruled}, admin only {admin}"));
+            gaps.push(format!(
+                "{method} {path}: ruled {ruled}, admin only {admin}"
+            ));
         }
     }
     for (method, path) in rules().chain(ADMIN_ROUTES.iter().copied()) {
@@ -582,7 +598,11 @@ async fn an_admin_only_route_refuses_every_scoped_key() {
         for (method, path) in ADMIN_ROUTES {
             let method = Method::from_bytes(method.as_bytes()).unwrap();
             let reply = probe(&rig, &method, path, "alpha", &key).await;
-            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path} {scope}");
+            assert_eq!(
+                reply.status,
+                StatusCode::FORBIDDEN,
+                "{method} {path} {scope}"
+            );
         }
     }
 }
