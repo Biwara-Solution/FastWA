@@ -88,7 +88,10 @@ pub fn routes() -> Router<AppState> {
             "/api/{session}/groups/{chat}/invite-code/revoke",
             post(revoke_invite_code),
         )
-        .route("/api/{session}/groups/{chat}/participants", get(participants))
+        .route(
+            "/api/{session}/groups/{chat}/participants",
+            get(participants),
+        )
         .route(
             "/api/{session}/groups/{chat}/participants/add",
             post(|state, path, body| change(state, path, body, ParticipantOp::Add)),

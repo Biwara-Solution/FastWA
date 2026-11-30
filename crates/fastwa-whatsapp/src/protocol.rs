@@ -9,9 +9,9 @@ use fastwa_core::domain::{ChatId, MessageId, MessageRef, SessionName};
 use fastwa_core::groups::{ChatAction, GroupInfo, GroupSetting, ParticipantOp, ParticipantResult};
 use fastwa_core::media::SpoolFiles;
 use fastwa_core::port::{
-    FailureReason, GroupMember, GroupRole, Me, MediaDownloader, MediaRef, Outbound,
-    OutboundMedia, PresenceState, Protocol,
-    ProtocolError, ProtocolEvent, Redacted, SessionProxies, SignalState, Spool, SpoolId,
+    FailureReason, GroupMember, GroupRole, Me, MediaDownloader, MediaRef, Outbound, OutboundMedia,
+    PresenceState, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionProxies, SignalState,
+    Spool, SpoolId,
 };
 use tokio::sync::mpsc;
 use whatsapp_rust::http::UreqHttpClient;
