@@ -46,5 +46,5 @@ ENV FASTWA_DATA_DIR=/data
 ENV MALLOC_ARENA_MAX=2
 VOLUME /data
 EXPOSE 3000 9090
-HEALTHCHECK CMD ["fastwa","healthcheck"]
+HEALTHCHECK --start-period=15m --interval=30s CMD ["fastwa","healthcheck"]
 ENTRYPOINT ["/usr/bin/tini", "--", "fastwa"]

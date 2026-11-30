@@ -180,7 +180,7 @@ Signs: `FastwaDiskHigh` fires above 85%. `GET /api/v2/server/load` shows `disk.u
 Migrations run when the worker opens its store and only go forward. A build that finds a store newer than itself stops with `database schema version <found> is newer than the <supported> this build supports`, so an image swapped back after a migration cannot open the store.
 
 1. Take a snapshot: `GET /api/v2/backup` with the `backup:export` key, and note `PRAGMA user_version` of the file (or the schema version in the release notes).
-2. Deploy one worker. Wait for `/readyz` to answer `200` and for `fastwa_sessions{status="WORKING"}` to return to its count. A migration that rebuilds a table holds the writer while it runs: [Migrations](#migrations) lists what each one costs.
+2. Deploy one worker. The worker opens its listeners only after its store is open and migrated, so nothing answers while a migration runs. The image's healthcheck has a 15 minute start period for that reason; a stack file that sets its own healthcheck needs a start period as long as the slowest migration in [Migrations](#migrations), or the orchestrator kills the worker mid-migration and the migration starts over. Wait for `/readyz` to answer `200` and for `fastwa_sessions{status="WORKING"}` to return to its count. A migration that rebuilds a table holds the writer while it runs: [Migrations](#migrations) lists what each one costs.
 3. Check `fastwa_outbox_pending`, `fastwa_scrape_errors_total` and the log line `the store passed its full integrity check`.
 4. Deploy the next worker.
 
