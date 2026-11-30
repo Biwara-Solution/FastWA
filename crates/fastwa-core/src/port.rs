@@ -63,6 +63,28 @@ pub enum AckLevel {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberChange {
+    Join,
+    Leave,
+    Promote,
+    Demote,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupEdit {
+    Subject(Redacted),
+    Description(Redacted),
+    Setting(GroupSetting, bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallKind {
+    Received,
+    Accepted,
+    Rejected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresenceState {
     Offline,
     Online,
@@ -148,6 +170,42 @@ pub enum ProtocolEvent {
         timestamp_secs: u64,
         text: Option<Redacted>,
         media: Option<MediaRef>,
+    },
+    GroupMembers {
+        group: ChatId,
+        change: MemberChange,
+        members: Vec<ChatId>,
+        timestamp_secs: u64,
+    },
+    GroupEdited {
+        group: ChatId,
+        edit: GroupEdit,
+        timestamp_secs: u64,
+    },
+    GroupAck {
+        id: MessageId,
+        chat: ChatId,
+        participant: ChatId,
+        level: AckLevel,
+    },
+    Call {
+        kind: CallKind,
+        id: String,
+        from: ChatId,
+        timestamp_secs: u64,
+        is_video: bool,
+        is_group: bool,
+    },
+    ChatArchived {
+        chat: ChatId,
+        archived: bool,
+        timestamp_secs: u64,
+    },
+    MessageWaiting {
+        id: MessageId,
+        chat: ChatId,
+        from_me: bool,
+        timestamp_secs: u64,
     },
     GroupMessage {
         id: MessageId,

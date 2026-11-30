@@ -66,9 +66,19 @@ Message ids in payloads read `{fromMe}_{chat}_{id}`. On `message`, `message.any`
 | `message.revoked` | A message is deleted for everyone. | `after` as `message` with an empty `body`, `before` null, `revokedMessageId` |
 | `message.reaction` | A reaction is added or removed. | `id`, `timestamp`, `from`, `to`, `fromMe`, `reaction.text` (empty when removed), `reaction.messageId` |
 | `presence.update` | A contact's presence changes. | `id`, `presences[]` with `participant`, `lastKnownPresence` (`offline`, `online`, `typing`, `recording`, `paused`) and `lastSeen` null |
+| `message.ack.group` | A member receives or reads a message FastWA's account sent to a group. | as `message.ack`, with `from` the group and `participant` the member |
+| `message.waiting` | A direct message arrived that the worker cannot read yet. | as `message` with an empty `body` |
+| `group.v2.participants` | Members join, leave, or become admins or members again. | `type` (`join`, `leave`, `promote`, `demote`), `timestamp`, `group.id`, `participants[]` with `id` and `role` (`participant`, `admin`, `left`), `_data` |
+| `group.v2.join` | The linked account is added to a group. | `timestamp`, `group.id`, `_data`. WAHA sends the whole group here; FastWA sends only the id, so read the group with `GET /api/{session}/groups/{chat}`. |
+| `group.v2.leave` | The linked account leaves or is removed from a group. | `timestamp`, `group.id`, `_data` |
+| `group.v2.update` | A group's subject, description or settings change. | `timestamp`, `group` with `id` and the changed field (`subject`, `description`, `membersCanSendMessages`, `membersCanAddNewMember` or `newMembersApprovalRequired`), `_data`. The admins-only edit setting is in `_data.infoAdminOnly`. |
+| `call.received` | A call rings on the account. | `id`, `from`, `timestamp`, `isVideo`, `isGroup`, `_data` |
+| `call.accepted` | Another linked device answers a call. | as `call.received`; `isVideo` and `isGroup` are false |
+| `call.rejected` | Another linked device declines a call. | as `call.accepted` |
+| `chat.archive` | A chat is archived or unarchived. | `id`, `archived`, `timestamp` |
 | `session.status` | The session changes status. | `name`, `status` (`STOPPED`, `STARTING`, `SCAN_QR_CODE`, `WORKING`, `FAILED`), `statuses[]` with the new status and its time, and `reason` when the status is `FAILED` (see the values in [sessions.md](sessions.md)) |
 
-Direct chats produce every event. A group chat produces only `message` and `message.any`, for a text message, as described below. Channel, broadcast and status chats, and every other group event, are dropped before anything is stored. Events the session's `events` list does not name are dropped when they come up for delivery, and so is every event of a session with no webhook. An empty `events` list means all eight.
+Direct chats produce every message event. A group chat produces `message` and `message.any` for a text message, as described below, plus `message.ack.group` and the `group.v2.*` events. A call produces the `call.*` events and an archive produces `chat.archive`. Channel, broadcast and status chats, and every other group event, are dropped before anything is stored. Events the session's `events` list does not name are dropped when they come up for delivery, and so is every event of a session with no webhook. An empty `events` list means every event in this table.
 
 ### Group messages
 

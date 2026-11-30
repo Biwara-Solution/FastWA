@@ -94,4 +94,4 @@ The list is taken from WAHA 2026.10.1.
 
 ## Webhook events
 
-FastWA sends `message`, `message.any`, `message.ack`, `message.edited`, `message.revoked`, `message.reaction`, `presence.update` and `session.status`; see [webhooks.md](webhooks.md). It does not send `message.ack.group`, `message.waiting`, `state.change`, `engine.event`, `group.join`, `group.leave`, `group.v2.join`, `group.v2.leave`, `group.v2.participants`, `group.v2.participants.join-request`, `group.v2.participants.tag`, `group.v2.update`, `poll.vote`, `poll.vote.failed`, `chat.archive`, `call.received`, `call.accepted`, `call.rejected`, `label.upsert`, `label.deleted`, `label.chat.added`, `label.chat.deleted`, `event.response`, `event.response.failed` or `private-note`.
+FastWA sends the events in the table in [webhooks.md](webhooks.md). It does not send `state.change`, `engine.event`, `group.join`, `group.leave`, `group.v2.participants.join-request`, `group.v2.participants.tag`, `poll.vote`, `poll.vote.failed`, `label.upsert`, `label.deleted`, `label.chat.added`, `label.chat.deleted`, `event.response`, `event.response.failed` or `private-note`.

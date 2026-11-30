@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::domain::{ChatId, MessageId, SessionName, SessionStatus};
+use crate::group_events;
 use crate::port::{
     AckLevel, FailureReason, Me, MediaRef, OutboxEvent, PresenceState, ProtocolEvent, Redacted,
     UnixMillis,
@@ -21,11 +22,11 @@ pub fn hex(bytes: &[u8]) -> String {
     })
 }
 
-fn wire_message_id(from_me: bool, chat: &ChatId, id: &MessageId) -> String {
+pub(crate) fn wire_message_id(from_me: bool, chat: &ChatId, id: &MessageId) -> String {
     format!("{from_me}_{chat}_{id}")
 }
 
-fn digest(parts: &[&str]) -> String {
+pub(crate) fn digest(parts: &[&str]) -> String {
     let mut hasher = Sha256::new();
     for part in parts {
         hasher.update(part.as_bytes());
@@ -36,7 +37,7 @@ fn digest(parts: &[&str]) -> String {
     text
 }
 
-fn millis(secs: u64) -> UnixMillis {
+pub(crate) fn millis(secs: u64) -> UnixMillis {
     secs.saturating_mul(1000)
 }
 
@@ -60,12 +61,13 @@ fn chat_of(event: &ProtocolEvent) -> Option<&ChatId> {
         | ProtocolEvent::Edited { chat, .. }
         | ProtocolEvent::Revoked { chat, .. }
         | ProtocolEvent::Reaction { chat, .. }
+        | ProtocolEvent::MessageWaiting { chat, .. }
         | ProtocolEvent::Presence { chat, .. } => Some(chat),
         _ => None,
     }
 }
 
-fn envelope(
+pub(crate) fn envelope(
     session: &SessionName,
     me: Option<&Me>,
     chat: Option<&ChatId>,
@@ -101,7 +103,7 @@ struct Content<'a> {
     sender: Option<(&'a ChatId, &'a str)>,
 }
 
-fn message_payload(
+pub(crate) fn message_payload(
     me: Option<&Me>,
     from_me: bool,
     chat: &ChatId,
@@ -132,7 +134,7 @@ fn message_payload(
     payload
 }
 
-fn ack_number(level: AckLevel) -> (u8, &'static str) {
+pub(crate) fn ack_number(level: AckLevel) -> (u8, &'static str) {
     match level {
         AckLevel::Server => (1, "SERVER"),
         AckLevel::Device => (2, "DEVICE"),
@@ -458,7 +460,7 @@ pub fn outbox_events(
             (*from_me, *target_from_me, *timestamp_secs, emoji),
         ),
         ProtocolEvent::Presence { chat, state } => presence_events(session, me, chat, *state, now),
-        _ => Vec::new(),
+        other => group_events::outbox(session, other, now, me),
     }
 }
 

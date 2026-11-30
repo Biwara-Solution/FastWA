@@ -39,7 +39,12 @@ use crate::transport::{Dialer, SessionTransport, TcpDialer};
 
 const EVENT_QUEUE: usize = 256;
 const UNLINK_WAIT: Duration = Duration::from_secs(10);
-const WATCHED: [EventKind; 16] = [
+const WATCHED: [EventKind; 21] = [
+    EventKind::GroupUpdate,
+    EventKind::IncomingCall,
+    EventKind::CallEndedElsewhere,
+    EventKind::ArchiveUpdate,
+    EventKind::UndecryptableMessage,
     EventKind::Connected,
     EventKind::Disconnected,
     EventKind::LoggedOut,
