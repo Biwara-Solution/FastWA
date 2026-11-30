@@ -75,6 +75,10 @@ Message ids in payloads read `{fromMe}_{chat}_{id}`. On `message`, `message.any`
 | `call.received` | A call rings on the account. | `id`, `from`, `timestamp`, `isVideo`, `isGroup`, `_data` |
 | `call.accepted` | Another linked device answers a call. | as `call.received`; `isVideo` and `isGroup` are false |
 | `call.rejected` | Another linked device declines a call. | as `call.accepted` |
+| `label.upsert` | A label is created or changed. | the label object of [directory.md](directory.md#label-object) |
+| `label.deleted` | A label is deleted. | the label object |
+| `label.chat.added` | A label is put on a chat. | `labelId`, `chatId`, `label` null |
+| `label.chat.deleted` | A label is taken off a chat. | as `label.chat.added` |
 | `chat.archive` | A chat is archived or unarchived. | `id`, `archived`, `timestamp` |
 | `session.status` | The session changes status. | `name`, `status` (`STOPPED`, `STARTING`, `SCAN_QR_CODE`, `WORKING`, `FAILED`), `statuses[]` with the new status and its time, and `reason` when the status is `FAILED` (see the values in [sessions.md](sessions.md)) |
 

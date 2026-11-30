@@ -2,6 +2,8 @@
 
 FastWA is a headless WhatsApp gateway. One process holds many WhatsApp sessions and exposes them over HTTP. It has a session, send, media and webhook API under `/api`, and native `v2` routes for streamed media, scoped keys, backups and moving sessions between workers. It is one Rust binary, shipped as a Docker image on GHCR, with no dashboard and no frontend.
 
+The routes follow [WAHA](https://waha.devlike.pro/) for sessions, sending, groups, chats, contacts, labels, channels, status and profile, so a WAHA client can point at FastWA. [docs/api/unsupported.md](docs/api/unsupported.md) lists the WAHA routes FastWA does not provide; they answer `501`.
+
 The target is 300 sessions in a 2 GiB container. Soak numbers are in [docs/operations.md](docs/operations.md).
 
 ## Start in 60 seconds

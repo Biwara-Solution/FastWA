@@ -31,6 +31,7 @@ pub enum GroupSetting {
     MessagesAdminOnly,
     MembersCanAdd,
     ApprovalRequired,
+    ShareHistory,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

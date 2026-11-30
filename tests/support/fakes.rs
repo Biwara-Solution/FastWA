@@ -752,6 +752,79 @@ impl Protocol for FakeProtocol {
         self.account_call(session, format!("reject-call {from} {call_id}"))
     }
 
+    async fn new_message_id(&self, session: &SessionName) -> Result<MessageId, ProtocolError> {
+        self.account_call(session, "new-id".to_owned())?;
+        Ok(MessageId::try_from("3EB0NEWID000000001").unwrap())
+    }
+
+    async fn status_text(
+        &self,
+        session: &SessionName,
+        text: &str,
+        background_argb: u32,
+        recipients: &[ChatId],
+    ) -> Result<MessageId, ProtocolError> {
+        self.account_call(
+            session,
+            format!("status {text} {background_argb:08x} {}", recipients.len()),
+        )?;
+        Ok(MessageId::try_from("3EB0STATUS00000001").unwrap())
+    }
+
+    async fn status_delete(
+        &self,
+        session: &SessionName,
+        id: &MessageId,
+        recipients: &[ChatId],
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("status-delete {id} {}", recipients.len()))
+    }
+
+    async fn group_picture_set(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        image: Option<&[u8]>,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(
+            session,
+            format!("group-picture {group} {}", image.map_or(0, <[u8]>::len)),
+        )
+    }
+
+    async fn group_tag(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        tag: &str,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("group-tag {group} {tag}"))
+    }
+
+    async fn label_save(
+        &self,
+        session: &SessionName,
+        id: &str,
+        name: &str,
+        color: i32,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("label {id} {name} {color}"))
+    }
+
+    async fn label_delete(&self, session: &SessionName, id: &str) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("label-delete {id}"))
+    }
+
+    async fn label_chat(
+        &self,
+        session: &SessionName,
+        label: &str,
+        chat: &ChatId,
+        on: bool,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("label-chat {label} {chat} {on}"))
+    }
+
     async fn react(
         &self,
         session: &SessionName,

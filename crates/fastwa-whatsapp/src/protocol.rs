@@ -23,8 +23,9 @@ use whatsapp_rust::wacore::iq::devices::RemoveCompanionDeviceSpec;
 use whatsapp_rust::wacore::net::WHATSAPP_WEB_WS_URL;
 use whatsapp_rust::{
     ClientError, GroupCreateOptions, GroupDescription, GroupParticipant, GroupParticipantOptions,
-    GroupSubject, IqError, Jid, JoinGroupResult, MemberAddMode, MembershipApprovalMode,
-    PreviousDescription, RevokeType, SendError, SendOptions,
+    GroupSubject, IqError, Jid, JoinGroupResult, MemberAddMode, MemberShareHistoryMode,
+    MembershipApprovalMode, PreviousDescription, RevokeType, SendError, SendOptions,
+    StatusSendOptions,
 };
 
 use crate::backend::SessionBackend;
@@ -39,7 +40,14 @@ use crate::transport::{Dialer, SessionTransport, TcpDialer};
 
 const EVENT_QUEUE: usize = 256;
 const UNLINK_WAIT: Duration = Duration::from_secs(10);
-const WATCHED: [EventKind; 21] = [
+const WATCHED: [EventKind; 28] = [
+    EventKind::PinUpdate,
+    EventKind::MarkChatAsReadUpdate,
+    EventKind::DeleteChatUpdate,
+    EventKind::ContactUpdate,
+    EventKind::PushNameUpdate,
+    EventKind::LabelEditUpdate,
+    EventKind::LabelAssociationUpdate,
     EventKind::GroupUpdate,
     EventKind::IncomingCall,
     EventKind::CallEndedElsewhere,
@@ -590,6 +598,14 @@ impl Protocol for WhatsappProtocol {
                 };
                 groups.set_member_add_mode(group, mode).await
             }
+            GroupSetting::ShareHistory => {
+                let mode = if value {
+                    MemberShareHistoryMode::AllMemberShare
+                } else {
+                    MemberShareHistoryMode::AdminShare
+                };
+                groups.set_member_share_history_mode(&group, mode).await
+            }
             GroupSetting::ApprovalRequired => {
                 let mode = if value {
                     MembershipApprovalMode::On
@@ -862,6 +878,123 @@ impl Protocol for WhatsappProtocol {
             .reject_call(call_id, &peer, &peer)
             .await
             .map_err(|error| failure(&error))
+    }
+
+    async fn new_message_id(&self, session: &SessionName) -> Result<MessageId, ProtocolError> {
+        MessageId::try_from(self.client(session)?.generate_message_id())
+            .map_err(|_| ProtocolError::Failed("the message id is not valid".into()))
+    }
+
+    async fn status_text(
+        &self,
+        session: &SessionName,
+        text: &str,
+        background_argb: u32,
+        recipients: &[ChatId],
+    ) -> Result<MessageId, ProtocolError> {
+        let sent = self
+            .client(session)?
+            .status()
+            .send_text(
+                text,
+                background_argb,
+                wa::message::extended_text_message::FontType::SystemText,
+                &ids_of(recipients),
+                StatusSendOptions::default(),
+            )
+            .await
+            .map_err(|error| failure(&error))?;
+        MessageId::try_from(sent.message_id)
+            .map_err(|_| ProtocolError::Failed("the message id is not valid".into()))
+    }
+
+    async fn status_delete(
+        &self,
+        session: &SessionName,
+        id: &MessageId,
+        recipients: &[ChatId],
+    ) -> Result<(), ProtocolError> {
+        self.client(session)?
+            .status()
+            .revoke(
+                id.as_str().to_owned(),
+                &ids_of(recipients),
+                StatusSendOptions::default(),
+            )
+            .await
+            .map(drop)
+            .map_err(|error| failure(&error))
+    }
+
+    async fn group_picture_set(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        image: Option<&[u8]>,
+    ) -> Result<(), ProtocolError> {
+        let client = self.client(session)?;
+        let groups = client.groups();
+        match image {
+            Some(bytes) => groups
+                .set_profile_picture(jid(group), bytes.to_vec())
+                .await
+                .map(drop),
+            None => groups.remove_profile_picture(jid(group)).await.map(drop),
+        }
+        .map_err(|error| failure(&error))
+    }
+
+    async fn group_tag(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        tag: &str,
+    ) -> Result<(), ProtocolError> {
+        self.client(session)?
+            .groups()
+            .update_member_label(jid(group), tag)
+            .await
+            .map_err(|error| failure(&error))
+    }
+
+    async fn label_save(
+        &self,
+        session: &SessionName,
+        id: &str,
+        name: &str,
+        color: i32,
+    ) -> Result<(), ProtocolError> {
+        self.client(session)?
+            .labels()
+            .create_label(id, name, color)
+            .await
+            .map_err(|error| failure(&error))
+    }
+
+    async fn label_delete(&self, session: &SessionName, id: &str) -> Result<(), ProtocolError> {
+        self.client(session)?
+            .labels()
+            .delete_label(id)
+            .await
+            .map_err(|error| failure(&error))
+    }
+
+    async fn label_chat(
+        &self,
+        session: &SessionName,
+        label: &str,
+        chat: &ChatId,
+        on: bool,
+    ) -> Result<(), ProtocolError> {
+        let client = self.client(session)?;
+        let labels = client.labels();
+        let target = jid(chat);
+        if on {
+            labels.add_chat_label(label, &target).await
+        } else {
+            labels.remove_chat_label(label, &target).await
+        }
+        .map_err(|error| failure(&error))
     }
 
     async fn react(

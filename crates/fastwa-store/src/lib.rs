@@ -7,6 +7,7 @@ mod cache;
 mod crypto;
 mod db;
 mod dead;
+mod directory;
 mod error;
 mod files;
 mod keys;

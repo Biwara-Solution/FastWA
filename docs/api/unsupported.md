@@ -1,14 +1,14 @@
 # WAHA routes FastWA does not provide
 
-FastWA follows WAHA's request and response shapes for the routes in the other pages of this folder. These WAHA routes do not exist. A request for one answers `404` with the same body as any unknown route.
+FastWA follows WAHA's request and response shapes for the routes in the other pages of this folder. These WAHA routes do not exist. A request for one answers `501` with the same error body as any other error. A path that WAHA does not have either answers `404`.
 
-The list is taken from WAHA 2026.10.1.
+`tests/compat/parity.rs` checks the list: every route of WAHA 2026.10.1 is either served or matched by `crates/fastwa-server/src/unsupported.rs`.
 
 ## Why a route is missing
 
 | Reason | Meaning |
 | --- | --- |
-| Not stored | The worker keeps no chat list, contact list, label list or message bodies, so it cannot answer. |
+| Not stored | The worker keeps no message bodies, so it cannot answer. |
 | Library | The WhatsApp library has no call for it yet. |
 | Not built | The library can do it and FastWA has not built the route yet. |
 | Out of scope | FastWA is a headless gateway: no dashboard, no integrations, no debug tools. |
@@ -22,39 +22,26 @@ The list is taken from WAHA 2026.10.1.
 | `POST /api/sendSticker` | Not built. |
 | `POST /api/sendList`, `POST /api/sendButtons`, `POST /api/send/buttons/reply` | Library: WhatsApp no longer shows these on most clients. |
 | `POST /api/sendLinkPreview` | Use `POST /api/send/link-custom-preview`. |
-| `GET /api/{session}/new-message-id` | Not built. |
 | `GET /api/sendText`, `GET /api/messages`, `GET /api/checkNumberStatus`, `POST /api/reply` | Deprecated in WAHA. |
 
 ## Chats
 
 | Route | Reason |
 | --- | --- |
-| `GET /api/{session}/chats`, `GET` and `POST /api/{session}/chats/overview` | Not stored. |
 | `GET /api/{session}/chats/{chatId}/messages/{messageId}` | Not stored. |
 | `POST /api/{session}/chats/{chatId}/messages/{messageId}/pin` and `/unpin` | Library. |
-
-## Contacts
-
-| Route | Reason |
-| --- | --- |
-| `GET /api/contacts/all`, `GET /api/contacts`, `GET /api/{session}/contacts/{id}` | Not stored. |
-| `GET /api/{session}/lids`, `GET /api/{session}/lids/count` | Not stored. |
 
 ## Groups
 
 | Route | Reason |
 | --- | --- |
-| `GET`, `PUT` and `DELETE /api/{session}/groups/{id}/picture` | Not built. |
-| `GET` and `PUT /api/{session}/groups/{id}/settings/security/member-share-history-mode` | Not built. |
-| `GET /api/{session}/groups/{id}/participants/v2/tags`, `.../tags/my`, `.../tags/{participantId}` and `PUT .../tags/my` | Not built. |
+| `GET /api/{session}/groups/{id}/participants/v2/tags`, `.../tags/my` and `.../tags/{participantId}` | Not built: the worker can set its own tag but not read tags. |
 
-## Profile, status and labels
+## Status and events
 
 | Route | Reason |
 | --- | --- |
-| `GET /api/{session}/presence` | Not stored: presence is kept only for chats you subscribed to, read with `GET /api/{session}/presence/{chat}`. |
-| `POST /api/{session}/status/text`, `/image`, `/voice`, `/video`, `/delete` and `GET /api/{session}/status/new-message-id` | Not built. |
-| Every route under `/api/{session}/labels` | Not stored. |
+| `POST /api/{session}/status/image`, `/voice` and `/video` | Not built. |
 | `POST /api/{session}/events` | Not built. |
 
 ## Channels
@@ -94,4 +81,4 @@ The list is taken from WAHA 2026.10.1.
 
 ## Webhook events
 
-FastWA sends the events in the table in [webhooks.md](webhooks.md). It does not send `state.change`, `engine.event`, `group.join`, `group.leave`, `group.v2.participants.join-request`, `group.v2.participants.tag`, `poll.vote`, `poll.vote.failed`, `label.upsert`, `label.deleted`, `label.chat.added`, `label.chat.deleted`, `event.response`, `event.response.failed` or `private-note`.
+FastWA sends the events in the table in [webhooks.md](webhooks.md). It does not send `state.change`, `engine.event`, `group.join`, `group.leave`, `group.v2.participants.join-request`, `group.v2.participants.tag`, `poll.vote`, `poll.vote.failed`, `event.response`, `event.response.failed` or `private-note`.

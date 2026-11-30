@@ -336,3 +336,86 @@ Response `200`: `GET` answers `{"newMembersApprovalRequired": false}`. `PUT` ans
 | `404` | The session does not exist or is `STOPPED`. |
 | `422` | `newMembersApprovalRequired` is missing, or `chat` is not a group id. |
 | `502` | WhatsApp refused the request. |
+
+## GET /api/{session}/groups/{chat}/picture
+
+Reads the URL of the group's picture.
+
+Request: no body. The query field `refresh` is accepted and ignored.
+
+Response `200`: `{"url": "https://..."}`. `url` is `null` when the group has no picture.
+
+| Status | When |
+| --- | --- |
+| `403` | A scoped key does not hold the group. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `422` | `chat` is not a group id, or the session is not `WORKING` after the wait. |
+| `502` | WhatsApp refused the request, or the connection failed. |
+
+## PUT /api/{session}/groups/{chat}/picture
+
+Sets the group's picture.
+
+Request: `file.data` is a JPEG as base64, 1 byte to 5 MiB. `file.url` is refused: the worker never fetches an address it is given.
+
+```json
+{"file": {"mimetype": "image/jpeg", "data": "/9j/4AAQSkZJRg..."}}
+```
+
+Response `200`: `{"success": true}`.
+
+| Status | When |
+| --- | --- |
+| `403` | A scoped key does not hold the group. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `422` | `file.data` is missing, not base64, empty or over 5 MiB, `file.url` is given, `chat` is not a group id, or the session is not `WORKING` after the wait. |
+| `502` | WhatsApp refused the picture, for example when the session is not an admin. |
+
+## DELETE /api/{session}/groups/{chat}/picture
+
+Removes the group's picture.
+
+Request: no body.
+
+Response `200`: `{"success": true}`.
+
+| Status | When |
+| --- | --- |
+| `403` | A scoped key does not hold the group. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `422` | `chat` is not a group id, or the session is not `WORKING` after the wait. |
+| `502` | WhatsApp refused the change. |
+
+## PUT /api/{session}/groups/{chat}/participants/v2/tags/my
+
+Sets the account's own member tag in the group. An empty `tag` clears it. WAHA's routes that read tags are not provided; see [unsupported.md](unsupported.md).
+
+Request:
+
+```json
+{"tag": "Kasir"}
+```
+
+Response `200`: `true`.
+
+| Status | When |
+| --- | --- |
+| `403` | A scoped key does not hold the group. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `422` | `tag` is missing, `chat` is not a group id, or the session is not `WORKING` after the wait. |
+| `502` | WhatsApp refused the change. |
+
+## GET /api/{session}/groups/{chat}/settings/security/member-share-history-mode and PUT /api/{session}/groups/{chat}/settings/security/member-share-history-mode
+
+Reads or sets whether any member may share the message history with new members.
+
+Request: `GET` has no body. `PUT` takes `{"membersCanShareHistory": true}`.
+
+Response `200`: `GET` answers `{"membersCanShareHistory": false}`. `PUT` answers the new value as a JSON boolean.
+
+| Status | When |
+| --- | --- |
+| `403` | A scoped key does not hold the group. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `422` | `membersCanShareHistory` is missing, or `chat` is not a group id. |
+| `502` | WhatsApp refused the request. |
