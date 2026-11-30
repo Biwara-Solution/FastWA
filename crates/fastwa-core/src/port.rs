@@ -8,7 +8,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use tokio::sync::mpsc;
 use zeroize::Zeroize;
 
-use crate::domain::{ChatId, MessageId, SessionName, SessionStatus};
+use crate::channels::ChannelInfo;
+use crate::domain::{ChatId, MessageId, MessageRef, SessionName, SessionStatus};
+use crate::groups::{ChatAction, GroupInfo, GroupSetting, ParticipantOp, ParticipantResult};
 use crate::media::MediaKind;
 
 pub type UnixMillis = u64;
@@ -221,6 +223,171 @@ pub trait Protocol: Send + Sync {
         chat: &ChatId,
         id: &MessageId,
         media: &OutboundMedia,
+    ) -> Result<(), ProtocolError>;
+    async fn send_content(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+        message: &Outbound,
+    ) -> Result<(), ProtocolError>;
+    async fn send_poll(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        name: &str,
+        options: &[String],
+        selectable: u32,
+    ) -> Result<MessageId, ProtocolError>;
+    async fn group_create(
+        &self,
+        session: &SessionName,
+        name: &str,
+        participants: &[ChatId],
+    ) -> Result<GroupInfo, ProtocolError>;
+    async fn group_list(&self, session: &SessionName) -> Result<Vec<GroupInfo>, ProtocolError>;
+    async fn group_get(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<GroupInfo, ProtocolError>;
+    async fn group_leave(&self, session: &SessionName, group: &ChatId)
+    -> Result<(), ProtocolError>;
+    async fn group_set_subject(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        subject: &str,
+    ) -> Result<(), ProtocolError>;
+    async fn group_set_description(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        description: &str,
+    ) -> Result<(), ProtocolError>;
+    async fn group_invite_code(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        reset: bool,
+    ) -> Result<Redacted, ProtocolError>;
+    async fn group_join(&self, session: &SessionName, code: &str) -> Result<ChatId, ProtocolError>;
+    async fn group_join_info(
+        &self,
+        session: &SessionName,
+        code: &str,
+    ) -> Result<GroupInfo, ProtocolError>;
+    async fn group_change_members(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        op: ParticipantOp,
+        ids: &[ChatId],
+    ) -> Result<Vec<ParticipantResult>, ProtocolError>;
+    async fn group_set(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        setting: GroupSetting,
+        value: bool,
+    ) -> Result<(), ProtocolError>;
+    async fn group_join_requests(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<Vec<ChatId>, ProtocolError>;
+    async fn group_decide_requests(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        approve: bool,
+        ids: &[ChatId],
+    ) -> Result<Vec<ParticipantResult>, ProtocolError>;
+    async fn profile_set_name(
+        &self,
+        session: &SessionName,
+        name: &str,
+    ) -> Result<(), ProtocolError>;
+    async fn profile_set_about(
+        &self,
+        session: &SessionName,
+        about: &str,
+    ) -> Result<(), ProtocolError>;
+    async fn profile_set_picture(
+        &self,
+        session: &SessionName,
+        image: Option<&[u8]>,
+    ) -> Result<(), ProtocolError>;
+    async fn set_presence(
+        &self,
+        session: &SessionName,
+        chat: Option<&ChatId>,
+        state: PresenceState,
+    ) -> Result<(), ProtocolError>;
+    async fn chat_action(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        action: ChatAction,
+    ) -> Result<(), ProtocolError>;
+    async fn contact_block(
+        &self,
+        session: &SessionName,
+        contact: &ChatId,
+        block: bool,
+    ) -> Result<(), ProtocolError>;
+    async fn contact_about(
+        &self,
+        session: &SessionName,
+        contact: &ChatId,
+    ) -> Result<Option<Redacted>, ProtocolError>;
+    async fn contact_save(
+        &self,
+        session: &SessionName,
+        contact: &ChatId,
+        name: &str,
+    ) -> Result<(), ProtocolError>;
+    async fn channel_list(&self, session: &SessionName) -> Result<Vec<ChannelInfo>, ProtocolError>;
+    async fn channel_get(
+        &self,
+        session: &SessionName,
+        channel: &ChatId,
+    ) -> Result<ChannelInfo, ProtocolError>;
+    async fn channel_create(
+        &self,
+        session: &SessionName,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<ChannelInfo, ProtocolError>;
+    async fn channel_follow(
+        &self,
+        session: &SessionName,
+        channel: &ChatId,
+        follow: bool,
+    ) -> Result<(), ProtocolError>;
+    async fn channel_mute(
+        &self,
+        session: &SessionName,
+        channel: &ChatId,
+        mute: bool,
+    ) -> Result<(), ProtocolError>;
+    async fn call_reject(
+        &self,
+        session: &SessionName,
+        from: &ChatId,
+        call_id: &str,
+    ) -> Result<(), ProtocolError>;
+    async fn react(
+        &self,
+        session: &SessionName,
+        target: &MessageRef,
+        emoji: &str,
+    ) -> Result<(), ProtocolError>;
+    async fn star(
+        &self,
+        session: &SessionName,
+        target: &MessageRef,
+        star: bool,
     ) -> Result<(), ProtocolError>;
     async fn download_media(
         &self,
@@ -514,6 +681,48 @@ pub trait MediaIntake: Send + Sync {
         media: MediaRef,
         downloader: &dyn MediaDownloader,
     ) -> MediaRef;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Quote {
+    pub reply_to: Option<MessageRef>,
+    pub mentions: Vec<ChatId>,
+}
+
+impl Quote {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.reply_to.is_none() && self.mentions.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VcardContact {
+    pub display_name: Redacted,
+    pub vcard: Redacted,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Content {
+    Text(Redacted),
+    Location {
+        latitude: f64,
+        longitude: f64,
+        title: Option<Redacted>,
+    },
+    Contacts(Vec<VcardContact>),
+    LinkPreview {
+        text: Redacted,
+        url: String,
+        title: Redacted,
+        description: Redacted,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outbound {
+    pub content: Content,
+    pub quote: Quote,
 }
 
 pub struct OutboundMedia {

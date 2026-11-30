@@ -5,14 +5,18 @@ pub mod access;
 pub mod audit;
 pub mod auth;
 pub mod backup;
+pub mod channels;
+pub mod chats;
 pub mod clock;
 pub mod config;
 pub mod contacts;
+pub mod content;
 pub mod convert;
 pub mod dead_letters;
 pub mod error;
 pub mod files;
 pub mod groups;
+pub mod groups_admin;
 pub mod hardening;
 pub mod healthcheck;
 pub mod json;
@@ -25,6 +29,7 @@ pub mod moves;
 pub mod multipart;
 pub mod pairing;
 pub mod presence;
+pub mod profile;
 pub mod request_id;
 pub mod resources;
 pub mod sandbox;
@@ -62,6 +67,11 @@ pub fn router(state: AppState) -> Router {
         .merge(sessions::routes())
         .merge(pairing::routes())
         .merge(sending::routes())
+        .merge(content::routes())
+        .merge(groups_admin::routes())
+        .merge(profile::routes())
+        .merge(chats::routes())
+        .merge(channels::routes())
         .merge(media::routes(state.config.max_media_bytes))
         .merge(files::routes())
         .merge(messages::routes())

@@ -120,3 +120,7 @@ path = "mcp/main.rs"
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[[test]]
+name = "groups_admin"
+path = "groups_admin/main.rs"
