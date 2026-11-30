@@ -1,20 +1,20 @@
 # Sending
 
-Send text, mark a chat as read, show typing, and look up what became of a send. The shapes follow WAHA's routes, as far as Wavely uses them. Every route needs `X-Api-Key`; see [keys.md](keys.md) for the errors every route can return.
+Send text, mark a chat as read, show typing, and look up what became of a send. Every route needs `X-Api-Key`; see [keys.md](keys.md) for the errors every route can return.
 
 Media sends have their own page, [media.md](media.md).
 
 Every route here needs a session in status `WORKING`. A session that does not exist or is `STOPPED` answers `404`. A session in any other status answers `422`.
 
-`sendSeen`, `startTyping` and `stopTyping` wait up to 10 seconds for a `STARTING` session to reach `WORKING`, as WAHA does, and answer `422` only if it does not. A session that is `FAILED` or `SCAN_QR_CODE` answers `422` at once, and one that is `STOPPED` answers `404` at once. `sendText` and the media sends never wait: a session that is not `WORKING` answers at once, so a caller can queue the send and retry.
+`sendSeen`, `startTyping` and `stopTyping` wait up to 10 seconds for a `STARTING` session to reach `WORKING` and answer `422` only if it does not. A session that is `FAILED` or `SCAN_QR_CODE` answers `422` at once, and one that is `STOPPED` answers `404` at once. `sendText` and the media sends never wait: a session that is not `WORKING` answers at once, so a caller can queue the send and retry.
 
 ## Message ids
 
-A message id in a response is WAHA's serialized form: `true_<chat>_<id>`, for example `true_628000000000@c.us_3EB0A1B2C3D4E5F60718`. `sendSeen` accepts this form or the bare id after the last `_`.
+A message id in a response has the serialized form `true_<chat>_<id>`, for example `true_628000000000@c.us_3EB0A1B2C3D4E5F60718`. `sendSeen` accepts this form or the bare id after the last `_`.
 
 ## Idempotency-Key
 
-`POST /api/sendText` takes an optional `Idempotency-Key` header of 1 to 256 visible ASCII characters. Wavely sends `<channel_outbound id>:<attempt fence>`.
+`POST /api/sendText` takes an optional `Idempotency-Key` header of 1 to 256 visible ASCII characters. Use one key per logical send, for example `<outbox row id>:<attempt>`.
 
 - The ledger keeps a key per API key and per session. The same `Idempotency-Key` sent with another API key, or for another session, is a different send.
 - The first request with a key writes the key as `pending` with the message id, sends, then records `sent` or `failed`.
@@ -28,7 +28,7 @@ A request that was in flight when the worker stopped leaves its key `pending`. A
 
 ## POST /api/sendText
 
-Sends a text message.
+Sends a text message. `chatId` is a contact (`628000000000@c.us`) or a group (`120363000000000001@g.us`). For a group, `to` in the response is the group id.
 
 Request:
 
@@ -55,7 +55,7 @@ Response `201`:
 | `404` | The session does not exist or is `STOPPED`. |
 | `409` | The key is `pending` or `unknown`. |
 | `422` | `session`, `chatId` or `text` is missing or not valid, `text` is empty, or the session is not `WORKING`. |
-| `502` | WhatsApp refused the send, or the connection failed. A refusal puts `server returned error <code>` in `message`: `463` is the restriction on messaging new contacts and `475` is the message cap. Wavely finds both by that text. The key is recorded `failed` and the same key answers the same error. |
+| `502` | WhatsApp refused the send, or the connection failed. A refusal puts `server returned error <code>` in `message`: `463` is the restriction on messaging new contacts and `475` is the message cap. The key is recorded `failed` and the same key answers the same error. |
 
 ## POST /api/sendSeen
 
@@ -95,7 +95,7 @@ Response `201`: `{}`.
 
 ## GET /api/v2/sends/{key}
 
-Reads the outcome of a send by its idempotency key. Wavely uses it to settle a send whose call timed out.
+Reads the outcome of a send by its idempotency key. Use it to settle a send whose call timed out.
 
 Request: no body. The lookup finds only sends made with the same API key. The worker reads the session from the ledger row, not from the request, and ignores a `session` query field.
 

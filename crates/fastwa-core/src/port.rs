@@ -69,6 +69,21 @@ pub enum PresenceState {
     Paused,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GroupRole {
+    Participant,
+    Admin,
+    Superadmin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GroupMember {
+    pub id: ChatId,
+    pub pn: Option<ChatId>,
+    pub role: GroupRole,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Me {
     pub id: ChatId,
@@ -131,6 +146,15 @@ pub enum ProtocolEvent {
         timestamp_secs: u64,
         text: Option<Redacted>,
         media: Option<MediaRef>,
+    },
+    GroupMessage {
+        id: MessageId,
+        chat: ChatId,
+        participant: ChatId,
+        from_me: bool,
+        timestamp_secs: u64,
+        text: Redacted,
+        push_name: Redacted,
     },
     Ack {
         id: MessageId,
@@ -245,6 +269,11 @@ pub trait Protocol: Send + Sync {
         session: &SessionName,
         id: &ChatId,
     ) -> Result<Option<ChatId>, ProtocolError>;
+    async fn group_participants(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<Vec<GroupMember>, ProtocolError>;
     async fn subscribe_presence(
         &self,
         session: &SessionName,

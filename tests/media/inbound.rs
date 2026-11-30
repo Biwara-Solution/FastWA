@@ -189,8 +189,8 @@ async fn the_lifetime_and_the_base_url_come_from_config() {
     let rig = rig_with(
         false,
         &[
-            ("WHATSAPP_FILES_LIFETIME", "30"),
-            ("WAHA_BASE_URL", "http://worker-7:3000/"),
+            ("FASTWA_FILES_LIFETIME", "30"),
+            ("FASTWA_BASE_URL", "http://worker-7:3000/"),
         ],
     )
     .await;

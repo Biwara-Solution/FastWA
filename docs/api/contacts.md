@@ -1,8 +1,8 @@
 # Contacts
 
-Check a number, read a profile picture URL and resolve a LID. The shapes follow WAHA's contact routes, as far as Wavely uses them. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
+Check a number, read a profile picture URL and resolve a LID or a phone number. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
 
-Every route needs a `WORKING` session. A session that does not exist or has another status answers `422`, as WAHA does.
+Every route needs a `WORKING` session. A session that does not exist or has another status answers `422`.
 
 ## GET /api/contacts/check-exists
 
@@ -60,3 +60,22 @@ Response `200`:
 | --- | --- |
 | `422` | `id` does not end with `@lid` after the suffix is added, or the session does not exist or is not `WORKING`. |
 | `502` | WhatsApp refused the lookup, or the session has no connection. |
+
+## GET /api/{session}/lids/pn/{phone}
+
+Maps a phone number to its LID. `phone` is the digits, as in `628000000001`, or the full `628000000001@c.us`.
+
+Request: no body.
+
+Response `200`:
+
+```json
+{"lid": "123123123@lid", "pn": "628000000001@c.us"}
+```
+
+`lid` is `null` when the session does not know a LID for this number. The session learns the pairs from the messages and groups it sees, and this route does not ask WhatsApp.
+
+| Status | When |
+| --- | --- |
+| `422` | `phone` is not 7 to 15 digits (with or without `@c.us`), or the session does not exist or is not `WORKING`. |
+| `502` | The session has no connection. |

@@ -4,6 +4,8 @@ Send images, video, voice notes and documents, and read the files that arrive. E
 
 Every send needs a session in status `WORKING`. A session that does not exist or is `STOPPED` answers `404`. A session in any other status answers `422`.
 
+`chatId` of a send may be a group id such as `120363000000000001@g.us`; the media goes to the group.
+
 A send takes an optional `Idempotency-Key` header with the same rules as `POST /api/sendText`; see [sending.md](sending.md).
 
 A key made through `/api/v2/keys` may send media only through its listed sessions and to its listed recipients, and each media send counts against its `dailySendCap`; a send outside them answers `403`, one over the cap `429`. The same key reads `GET /api/files/{token}` with the `messages:read` scope, only for files that arrived on its sessions and in a chat of its recipients. See [keys.md](keys.md#scoped-keys).
@@ -116,7 +118,7 @@ Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
 
 ## POST /api/sendImage, /api/sendVideo, /api/sendVoice and /api/sendFile
 
-Send one file from a base64 string, the way WAHA's routes do. Wavely uses these against workers that lack `media.stream`. The body is held in memory whole, up to about 1.4 times the file limit, so prefer `POST /api/v2/send/media` for anything large. The bytes are decoded into the same spool and checked the same way.
+Send one file from a base64 string. The body is held in memory whole, up to about 1.4 times the file limit, so prefer `POST /api/v2/send/media` for anything large. The bytes are decoded into the same spool and checked the same way.
 
 Request:
 
@@ -138,7 +140,7 @@ Request:
 | `caption` | Optional. Ignored by `/api/sendVoice`. |
 | `convert` | Optional. Read by `/api/sendVideo`, which converts the video as described under `POST /api/v2/send/media`. |
 
-Other WAHA fields (`reply_to`, `mentions`, `asNote`) are accepted and ignored. `file.url` is refused: the worker never fetches an address it is given.
+The fields `reply_to`, `mentions` and `asNote` are accepted and ignored. `file.url` is refused: the worker never fetches an address it is given.
 
 Response `201` is the same as `POST /api/v2/send/media`.
 

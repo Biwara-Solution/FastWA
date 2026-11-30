@@ -82,9 +82,27 @@ fn media_ref(base: &wa::Message) -> Option<MediaRef> {
     None
 }
 
+fn group_message_event(inbound: &InboundMessage, chat: ChatId) -> Option<ProtocolEvent> {
+    let info = &inbound.info;
+    let text = inbound.message.get_base_message().text_content()?;
+    Some(ProtocolEvent::GroupMessage {
+        id: MessageId::try_from(info.id.clone()).ok()?,
+        chat,
+        participant: chat_id(&info.source.sender)?,
+        from_me: info.source.is_from_me,
+        timestamp_secs: u64::try_from(info.timestamp.timestamp()).unwrap_or_default(),
+        text: Redacted::new(text.to_owned()),
+        push_name: Redacted::new(info.push_name.clone()),
+    })
+}
+
 pub(crate) fn message_event(inbound: &InboundMessage) -> Option<ProtocolEvent> {
     let info = &inbound.info;
-    let chat = direct_chat(&info.source.chat)?;
+    let source_chat = chat_id(&info.source.chat)?;
+    if source_chat.is_group() {
+        return group_message_event(inbound, source_chat);
+    }
+    let chat = source_chat.is_direct().then_some(source_chat)?;
     let from_me = info.source.is_from_me;
     let timestamp_secs = u64::try_from(info.timestamp.timestamp()).unwrap_or_default();
     let base = inbound.message.get_base_message();

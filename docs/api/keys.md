@@ -10,7 +10,7 @@ Request header:
 X-Api-Key: <key>
 ```
 
-The worker key is the value of `WAHA_API_KEY`. It is hashed with Argon2id into the store at every start. A request is compared in constant time against a keyed hash held in memory, so a check costs one HMAC. It is an admin key: it may call every route.
+The worker key is the value of `FASTWA_API_KEY`. It is hashed with Argon2id into the store at every start. A request is compared in constant time against a keyed hash held in memory, so a check costs one HMAC. It is an admin key: it may call every route.
 
 A key that fails the check gets `401`. A peer address with 10 failed checks in 60 seconds gets `429` with `Retry-After` until the minute ends, even when it then sends a right key.
 
@@ -24,7 +24,7 @@ A scoped key may call a route only when all of these hold:
 
 - Its scopes include the scope the route needs.
 - For a route that acts on one session, that session is in the key's `sessions` list. The session is read from the path, from the `session` query field and from the `session` field of the JSON body. If a request names more than one session, every one must be listed.
-- For a request that names a chat in the path, in `chatId`, `phone` or `contactId` of the query or in `chatId` of the body, the number before `@` is in the key's `recipients` list, or the list holds `*`. `GET /api/contacts/check-exists` names its chat in `phone` and `GET /api/contacts/profile-picture` in `contactId`.
+- For a request that names a chat in the path, in `chatId`, `phone` or `contactId` of the query or in `chatId` of the body, the part before `@` is in the key's `recipients` list, or the list holds `*`. For a group chat that part is the group id without `@g.us`. `GET /api/contacts/check-exists` names its chat in `phone` and `GET /api/contacts/profile-picture` in `contactId`.
 
 An empty `sessions` list reaches no session, and an empty `recipients` list reaches no chat. A route that is not in the table below, and every `/api/v2/keys` route except `GET /api/v2/keys/self`, `POST /api/sessions`, `POST /api/v2/unseal` and the webhook key route, answer only to the worker key: a scoped key gets `403`.
 
@@ -34,7 +34,7 @@ An empty `sessions` list reaches no session, and an empty `recipients` list reac
 | `sessions:write` | `PUT` and `DELETE /api/sessions/{name}`, `POST /api/sessions/{name}/start`, `/stop`, `/restart`, `/logout`, `GET /api/{session}/auth/qr`, `POST /api/{session}/auth/request-code` |
 | `messages:send` | `POST /api/sendText`, `/sendSeen`, `/startTyping`, `/stopTyping`, `/sendImage`, `/sendVideo`, `/sendVoice`, `/sendFile`, `POST /api/v2/send/media`, `PUT` and `DELETE /api/{session}/chats/{chat}/messages/{id}`, `GET /api/v2/sends/{key}` |
 | `messages:read` | `GET /api/{session}/chats/{chat}/messages`, `GET /api/files/{token}` |
-| `contacts:read` | `GET /api/contacts/check-exists`, `GET /api/contacts/profile-picture`, `GET /api/{session}/lids/{id}` |
+| `contacts:read` | `GET /api/contacts/check-exists`, `GET /api/contacts/profile-picture`, `GET /api/{session}/lids/{id}`, `GET /api/{session}/lids/pn/{phone}`, `GET /api/{session}/groups/{chat}/participants/v2` |
 | `presence:read` | `POST /api/{session}/presence/{chat}/subscribe`, `GET /api/{session}/presence/{chat}` |
 | `server:read` | `GET /api/server/version`, `GET /api/v2/server/load` |
 | `backup:export` | `GET /api/v2/backup`. Reads every session, so the session list does not limit it. |
@@ -55,7 +55,7 @@ A key with `dailySendCap` may start that many sends per UTC day: `POST /api/send
 Rotation replaces a secret and keeps the old one working for an overlap, so a caller can switch without a gap. Only one old secret is kept: rotating again during an overlap ends the earlier one. An overlap ends at the first whole second after `overlapSeconds` has passed, and may last up to one second less than asked.
 
 - A scoped key rotates through `POST /api/v2/keys/{id}/rotate`. The id stays the same and FastWA makes the new secret.
-- The worker key rotates through the same route with the id `admin`. The caller supplies the new key, because Wavely holds the key it sealed. The rotation lasts until the worker restarts: a start replaces the stored key with `WAHA_API_KEY` and ends any overlap, so set the new value in `WAHA_API_KEY` before the next start.
+- The worker key rotates through the same route with the id `admin`. The caller supplies the new key, because the caller holds the key it sealed. The rotation lasts until the worker restarts: a start replaces the stored key with `FASTWA_API_KEY` and ends any overlap, so set the new value in `FASTWA_API_KEY` before the next start.
 - A session's webhook key rotates through `POST /api/v2/sessions/{name}/webhook-key/rotate`. During the overlap each delivery carries `X-Webhook-Hmac` signed with the new key and `X-Webhook-Hmac-Previous` signed with the old one, so a receiver that holds either key can verify it.
 
 ## POST /api/v2/keys
@@ -73,7 +73,7 @@ Request:
 }
 ```
 
-`scopes` is required and takes the scopes in the table above. `sessions` and `recipients` default to empty. `recipients` entries are phone numbers of 7 to 15 digits, or `*` for every chat. `dailySendCap` is optional. Unknown fields are refused.
+`scopes` is required and takes the scopes in the table above. `sessions` and `recipients` default to empty. `recipients` entries are phone numbers of 7 to 15 digits, group ids without `@g.us` (16 or more digits, or `<number>-<digits>` for an old group), or `*` for every chat. `dailySendCap` is optional. Unknown fields are refused.
 
 Response `201`:
 
@@ -165,7 +165,7 @@ Response `204`, empty body.
 | --- | --- |
 | `403` | The caller is not the worker key. |
 | `404` | No key has this id. |
-| `422` | The id is `admin`. Rotate the worker key, or change `WAHA_API_KEY` and restart. |
+| `422` | The id is `admin`. Rotate the worker key, or change `FASTWA_API_KEY` and restart. |
 
 ## POST /api/v2/sessions/{name}/webhook-key/rotate
 

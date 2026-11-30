@@ -8,10 +8,11 @@ use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::media::MediaKind;
 use fastwa_core::port::{
-    Clock, ConvertError, Converter, FailureReason, Idempotency, Me, MediaRef, OutboundMedia,
-    Outbox, OutboxEntry, OutboxEvent, Protocol, ProtocolError, ProtocolEvent, Redacted,
-    Reservation, ResourceStats, ResourceUsage, SendKey, SendRecord, SendState, SessionRecord,
-    SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError, StoreError, UnixMillis,
+    Clock, ConvertError, Converter, FailureReason, GroupMember, Idempotency, Me, MediaRef,
+    OutboundMedia, Outbox, OutboxEntry, OutboxEvent, Protocol, ProtocolError, ProtocolEvent,
+    Redacted, Reservation, ResourceStats, ResourceUsage, SendKey, SendRecord, SendState,
+    SessionRecord, SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError, StoreError,
+    UnixMillis,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -83,6 +84,10 @@ pub enum Call {
         session: SessionName,
         id: ChatId,
     },
+    GroupParticipants {
+        session: SessionName,
+        group: ChatId,
+    },
     SubscribePresence {
         session: SessionName,
         chat: ChatId,
@@ -112,6 +117,7 @@ pub struct FakeProtocol {
     known_numbers: Mutex<HashMap<String, ChatId>>,
     picture_url: Mutex<Option<String>>,
     lids: Mutex<HashMap<String, ChatId>>,
+    groups: Mutex<HashMap<String, Vec<GroupMember>>>,
     refuse_code: Mutex<Option<u16>>,
     pair_code: Mutex<String>,
     keep_open: AtomicBool,
@@ -136,6 +142,7 @@ impl FakeProtocol {
             known_numbers: Mutex::new(HashMap::new()),
             picture_url: Mutex::new(None),
             lids: Mutex::new(HashMap::new()),
+            groups: Mutex::new(HashMap::new()),
             refuse_code: Mutex::new(None),
             pair_code: Mutex::new("ABCD-EFGH".to_owned()),
             keep_open: AtomicBool::new(false),
@@ -235,6 +242,10 @@ impl FakeProtocol {
 
     pub fn know_lid(&self, id: &ChatId, counterpart: ChatId) {
         locked(&self.lids).insert(id.as_str().to_owned(), counterpart);
+    }
+
+    pub fn know_group(&self, group: &ChatId, members: Vec<GroupMember>) {
+        locked(&self.groups).insert(group.as_str().to_owned(), members);
     }
 
     pub fn refuse_every_call_with(&self, code: u16) {
@@ -465,6 +476,21 @@ impl Protocol for FakeProtocol {
             id: id.clone(),
         })?;
         Ok(locked(&self.lids).get(id.as_str()).cloned())
+    }
+
+    async fn group_participants(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<Vec<GroupMember>, ProtocolError> {
+        self.record(Call::GroupParticipants {
+            session: session.clone(),
+            group: group.clone(),
+        })?;
+        Ok(locked(&self.groups)
+            .get(group.as_str())
+            .cloned()
+            .unwrap_or_default())
     }
 
     async fn subscribe_presence(
