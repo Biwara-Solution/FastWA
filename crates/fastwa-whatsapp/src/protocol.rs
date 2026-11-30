@@ -39,7 +39,14 @@ use crate::transport::{Dialer, SessionTransport, TcpDialer};
 
 const EVENT_QUEUE: usize = 256;
 const UNLINK_WAIT: Duration = Duration::from_secs(10);
-const WATCHED: [EventKind; 21] = [
+const WATCHED: [EventKind; 28] = [
+    EventKind::PinUpdate,
+    EventKind::MarkChatAsReadUpdate,
+    EventKind::DeleteChatUpdate,
+    EventKind::ContactUpdate,
+    EventKind::PushNameUpdate,
+    EventKind::LabelEditUpdate,
+    EventKind::LabelAssociationUpdate,
     EventKind::GroupUpdate,
     EventKind::IncomingCall,
     EventKind::CallEndedElsewhere,
@@ -862,6 +869,46 @@ impl Protocol for WhatsappProtocol {
             .reject_call(call_id, &peer, &peer)
             .await
             .map_err(|error| failure(&error))
+    }
+
+    async fn label_save(
+        &self,
+        session: &SessionName,
+        id: &str,
+        name: &str,
+        color: i32,
+    ) -> Result<(), ProtocolError> {
+        self.client(session)?
+            .labels()
+            .create_label(id, name, color)
+            .await
+            .map_err(|error| failure(&error))
+    }
+
+    async fn label_delete(&self, session: &SessionName, id: &str) -> Result<(), ProtocolError> {
+        self.client(session)?
+            .labels()
+            .delete_label(id)
+            .await
+            .map_err(|error| failure(&error))
+    }
+
+    async fn label_chat(
+        &self,
+        session: &SessionName,
+        label: &str,
+        chat: &ChatId,
+        on: bool,
+    ) -> Result<(), ProtocolError> {
+        let client = self.client(session)?;
+        let labels = client.labels();
+        let target = jid(chat);
+        if on {
+            labels.add_chat_label(label, &target).await
+        } else {
+            labels.remove_chat_label(label, &target).await
+        }
+        .map_err(|error| failure(&error))
     }
 
     async fn react(

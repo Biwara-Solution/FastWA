@@ -3,6 +3,7 @@
 
 pub mod capacity;
 pub mod channels;
+pub mod directory;
 pub mod domain;
 pub mod duration;
 pub mod events;

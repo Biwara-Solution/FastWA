@@ -1,3 +1,4 @@
+use fastwa_core::directory::{DirectoryChange, LabelRow};
 use fastwa_core::domain::{ChatId, MessageId};
 use fastwa_core::groups::GroupSetting;
 use fastwa_core::media::MediaKind;
@@ -8,7 +9,10 @@ use fastwa_core::port::{
 use whatsapp_rust::Jid;
 use whatsapp_rust::prelude::{Event, InboundMessage, wa};
 use whatsapp_rust::proto_helpers::MessageExt;
-use whatsapp_rust::types::events::{ArchiveUpdate, GroupUpdate, UndecryptableMessage};
+use whatsapp_rust::types::events::{
+    ArchiveUpdate, ContactUpdate, DeleteChatUpdate, GroupUpdate, LabelAssociationUpdate,
+    LabelEditUpdate, MarkChatAsReadUpdate, PinUpdate, PushNameUpdate, UndecryptableMessage,
+};
 use whatsapp_rust::types::events::{ConnectFailure, ConnectFailureReason};
 use whatsapp_rust::types::presence::{ChatPresence, ChatPresenceMedia, ReceiptType};
 use whatsapp_rust::wacore::stanza::groups::{GroupNotificationAction, GroupParticipantInfo};
@@ -219,6 +223,82 @@ fn members_of(participants: &[GroupParticipantInfo]) -> Vec<ChatId> {
         .collect()
 }
 
+fn directory(change: Option<DirectoryChange>) -> Vec<ProtocolEvent> {
+    change.map(ProtocolEvent::Directory).into_iter().collect()
+}
+
+fn pinned(update: &PinUpdate) -> Vec<ProtocolEvent> {
+    directory(
+        chat_id(&update.jid)
+            .map(|chat| DirectoryChange::ChatPinned(chat, update.action.pinned.unwrap_or(false))),
+    )
+}
+
+fn read_marked(update: &MarkChatAsReadUpdate) -> Vec<ProtocolEvent> {
+    directory(
+        chat_id(&update.jid)
+            .map(|chat| DirectoryChange::ChatRead(chat, update.action.read.unwrap_or(true))),
+    )
+}
+
+fn chat_deleted(update: &DeleteChatUpdate) -> Vec<ProtocolEvent> {
+    directory(chat_id(&update.jid).map(DirectoryChange::ChatDeleted))
+}
+
+fn contact_named(update: &ContactUpdate) -> Vec<ProtocolEvent> {
+    let name = update
+        .action
+        .full_name
+        .clone()
+        .or_else(|| update.action.first_name.clone())
+        .filter(|name| !name.is_empty());
+    let pn = update
+        .action
+        .pn_jid
+        .as_deref()
+        .and_then(|raw| raw.parse::<Jid>().ok())
+        .and_then(|jid| chat_id(&jid));
+    directory(
+        chat_id(&update.jid)
+            .zip(name)
+            .map(|(id, name)| DirectoryChange::ContactNamed {
+                id,
+                name: Redacted::new(name),
+                pn,
+            }),
+    )
+}
+
+fn push_named(update: &PushNameUpdate) -> Vec<ProtocolEvent> {
+    directory(chat_id(&update.jid).map(|id| DirectoryChange::PushName {
+        id,
+        name: Redacted::new(update.new_push_name.clone()),
+    }))
+}
+
+fn label_edited(update: &LabelEditUpdate) -> Vec<ProtocolEvent> {
+    let label = LabelRow {
+        id: update.label_id.clone(),
+        name: Redacted::new(update.action.name.clone().unwrap_or_default()),
+        color: update.action.color.unwrap_or_default(),
+    };
+    directory(Some(if update.action.deleted.unwrap_or(false) {
+        DirectoryChange::LabelDeleted(label)
+    } else {
+        DirectoryChange::LabelSaved(label)
+    }))
+}
+
+fn label_associated(update: &LabelAssociationUpdate) -> Vec<ProtocolEvent> {
+    directory(
+        chat_id(&update.chat_jid).map(|chat| DirectoryChange::ChatLabeled {
+            chat,
+            label: update.label_id.clone(),
+            on: update.action.labeled.unwrap_or(false),
+        }),
+    )
+}
+
 fn group_events(update: &GroupUpdate) -> Vec<ProtocolEvent> {
     let Some(group) = chat_id(&update.group_jid) else {
         return Vec::new();
@@ -386,6 +466,13 @@ pub fn map_event(event: &Event) -> Vec<ProtocolEvent> {
         Event::Messages(batch) => batch.iter().filter_map(message_event).collect(),
         Event::Receipt(receipt) => receipt_events(receipt),
         Event::GroupUpdate(update) => group_events(update),
+        Event::PinUpdate(update) => pinned(update),
+        Event::MarkChatAsReadUpdate(update) => read_marked(update),
+        Event::DeleteChatUpdate(update) => chat_deleted(update),
+        Event::ContactUpdate(update) => contact_named(update),
+        Event::PushNameUpdate(update) => push_named(update),
+        Event::LabelEditUpdate(update) => label_edited(update),
+        Event::LabelAssociationUpdate(update) => label_associated(update),
         Event::IncomingCall(call) => incoming_call(call),
         Event::CallEndedElsewhere(ended) => call_ended(ended),
         Event::ArchiveUpdate(update) => archive_event(update),

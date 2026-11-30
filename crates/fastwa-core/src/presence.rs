@@ -61,6 +61,19 @@ impl PresenceBook {
     }
 
     #[must_use]
+    pub fn known(&self, session: &SessionName) -> Vec<(ChatId, PresenceState)> {
+        self.locked()
+            .get(session)
+            .map(|chats| {
+                chats
+                    .iter()
+                    .filter_map(|(chat, last)| last.map(|last| (chat.clone(), last)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[must_use]
     pub fn is_watched(&self, session: &SessionName, chat: &ChatId) -> bool {
         self.locked()
             .get(session)

@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 use zeroize::Zeroize;
 
 use crate::channels::ChannelInfo;
+use crate::directory::DirectoryChange;
 use crate::domain::{ChatId, MessageId, MessageRef, SessionName, SessionStatus};
 use crate::groups::{ChatAction, GroupInfo, GroupSetting, ParticipantOp, ParticipantResult};
 use crate::media::MediaKind;
@@ -234,6 +235,7 @@ pub enum ProtocolEvent {
         from_me: bool,
         timestamp_secs: u64,
     },
+    Directory(DirectoryChange),
     Reaction {
         id: MessageId,
         chat: ChatId,
@@ -434,6 +436,21 @@ pub trait Protocol: Send + Sync {
         session: &SessionName,
         from: &ChatId,
         call_id: &str,
+    ) -> Result<(), ProtocolError>;
+    async fn label_save(
+        &self,
+        session: &SessionName,
+        id: &str,
+        name: &str,
+        color: i32,
+    ) -> Result<(), ProtocolError>;
+    async fn label_delete(&self, session: &SessionName, id: &str) -> Result<(), ProtocolError>;
+    async fn label_chat(
+        &self,
+        session: &SessionName,
+        label: &str,
+        chat: &ChatId,
+        on: bool,
     ) -> Result<(), ProtocolError>;
     async fn react(
         &self,

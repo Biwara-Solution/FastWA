@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+use crate::directory::{DirectoryChange, LabelRow, color_hex};
 use crate::domain::{ChatId, MessageId, SessionName};
 use crate::events::{ack_number, digest, envelope, message_payload, millis, wire_message_id};
 use crate::groups::GroupSetting;
@@ -260,6 +261,46 @@ pub(crate) fn waiting_events(
     )]
 }
 
+fn label_json(label: &LabelRow) -> Value {
+    json!({
+        "id": label.id,
+        "name": label.name.expose(),
+        "color": label.color,
+        "colorHex": color_hex(label.color),
+        "type": 0,
+        "isActive": true,
+    })
+}
+
+pub(crate) fn directory_events(
+    session: &SessionName,
+    me: Option<&Me>,
+    change: &DirectoryChange,
+    now: UnixMillis,
+) -> Vec<OutboxEvent> {
+    let (name, payload, chat) = match change {
+        DirectoryChange::LabelSaved(label) => ("label.upsert", label_json(label), None),
+        DirectoryChange::LabelDeleted(label) => ("label.deleted", label_json(label), None),
+        DirectoryChange::ChatLabeled { chat, label, on } => (
+            if *on {
+                "label.chat.added"
+            } else {
+                "label.chat.deleted"
+            },
+            json!({"labelId": label, "chatId": chat.as_str(), "label": null}),
+            Some(chat),
+        ),
+        _ => return Vec::new(),
+    };
+    let key = digest(&[
+        session.as_str(),
+        name,
+        &payload.to_string(),
+        &now.to_string(),
+    ]);
+    vec![envelope(session, me, chat, name, &key, now, &payload)]
+}
+
 pub(crate) fn outbox(
     session: &SessionName,
     event: &ProtocolEvent,
@@ -309,6 +350,7 @@ pub(crate) fn outbox(
             from_me,
             timestamp_secs,
         } => waiting_events(session, me, (id, chat, *from_me), *timestamp_secs),
+        ProtocolEvent::Directory(change) => directory_events(session, me, change, now),
         _ => Vec::new(),
     }
 }

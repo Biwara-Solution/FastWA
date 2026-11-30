@@ -10,13 +10,15 @@ use serde_json::Value;
 use crate::error::ApiError;
 use crate::state::AppState;
 
-pub const SCOPES: [&str; 13] = [
+pub const SCOPES: [&str; 15] = [
     "sessions:read",
     "sessions:write",
     "messages:send",
     "messages:read",
     "channels:read",
     "channels:write",
+    "labels:read",
+    "labels:write",
     "groups:read",
     "groups:write",
     "contacts:read",
@@ -332,6 +334,54 @@ const RULES: &[(&str, &str, Rule)] = &[
         "POST",
         "/api/{session}/calls/reject",
         bound("messages:send"),
+    ),
+    ("GET", "/api/{session}/chats", bound("messages:read")),
+    (
+        "GET",
+        "/api/{session}/chats/overview",
+        bound("messages:read"),
+    ),
+    (
+        "POST",
+        "/api/{session}/chats/overview",
+        bound("messages:read"),
+    ),
+    ("GET", "/api/contacts/all", bound("contacts:read")),
+    ("GET", "/api/contacts", bound("contacts:read")),
+    (
+        "GET",
+        "/api/{session}/contacts/{chat}",
+        bound("contacts:read"),
+    ),
+    ("GET", "/api/{session}/lids", bound("contacts:read")),
+    ("GET", "/api/{session}/lids/count", bound("contacts:read")),
+    ("GET", "/api/{session}/presence", bound("presence:read")),
+    ("GET", "/api/{session}/labels", bound("labels:read")),
+    ("POST", "/api/{session}/labels", bound("labels:write")),
+    (
+        "PUT",
+        "/api/{session}/labels/{label}",
+        bound("labels:write"),
+    ),
+    (
+        "DELETE",
+        "/api/{session}/labels/{label}",
+        bound("labels:write"),
+    ),
+    (
+        "GET",
+        "/api/{session}/labels/chats/{chat}",
+        bound("labels:read"),
+    ),
+    (
+        "PUT",
+        "/api/{session}/labels/chats/{chat}",
+        bound("labels:write"),
+    ),
+    (
+        "GET",
+        "/api/{session}/labels/{label}/chats",
+        bound("labels:read"),
     ),
     ("POST", "/api/sendText", counted("messages:send")),
     ("POST", "/api/sendLocation", counted("messages:send")),

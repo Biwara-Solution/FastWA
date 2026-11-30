@@ -13,6 +13,7 @@ pub mod contacts;
 pub mod content;
 pub mod convert;
 pub mod dead_letters;
+pub mod directory;
 pub mod error;
 pub mod files;
 pub mod groups;
@@ -71,6 +72,7 @@ pub fn router(state: AppState) -> Router {
         .merge(groups_admin::routes())
         .merge(profile::routes())
         .merge(chats::routes())
+        .merge(directory::routes())
         .merge(channels::routes())
         .merge(media::routes(state.config.max_media_bytes))
         .merge(files::routes())

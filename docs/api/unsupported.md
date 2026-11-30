@@ -8,7 +8,7 @@ The list is taken from WAHA 2026.10.1.
 
 | Reason | Meaning |
 | --- | --- |
-| Not stored | The worker keeps no chat list, contact list, label list or message bodies, so it cannot answer. |
+| Not stored | The worker keeps no message bodies, so it cannot answer. |
 | Library | The WhatsApp library has no call for it yet. |
 | Not built | The library can do it and FastWA has not built the route yet. |
 | Out of scope | FastWA is a headless gateway: no dashboard, no integrations, no debug tools. |
@@ -29,7 +29,6 @@ The list is taken from WAHA 2026.10.1.
 
 | Route | Reason |
 | --- | --- |
-| `GET /api/{session}/chats`, `GET` and `POST /api/{session}/chats/overview` | Not stored. |
 | `GET /api/{session}/chats/{chatId}/messages/{messageId}` | Not stored. |
 | `POST /api/{session}/chats/{chatId}/messages/{messageId}/pin` and `/unpin` | Library. |
 
@@ -37,8 +36,6 @@ The list is taken from WAHA 2026.10.1.
 
 | Route | Reason |
 | --- | --- |
-| `GET /api/contacts/all`, `GET /api/contacts`, `GET /api/{session}/contacts/{id}` | Not stored. |
-| `GET /api/{session}/lids`, `GET /api/{session}/lids/count` | Not stored. |
 
 ## Groups
 
@@ -52,9 +49,7 @@ The list is taken from WAHA 2026.10.1.
 
 | Route | Reason |
 | --- | --- |
-| `GET /api/{session}/presence` | Not stored: presence is kept only for chats you subscribed to, read with `GET /api/{session}/presence/{chat}`. |
 | `POST /api/{session}/status/text`, `/image`, `/voice`, `/video`, `/delete` and `GET /api/{session}/status/new-message-id` | Not built. |
-| Every route under `/api/{session}/labels` | Not stored. |
 | `POST /api/{session}/events` | Not built. |
 
 ## Channels
@@ -94,4 +89,4 @@ The list is taken from WAHA 2026.10.1.
 
 ## Webhook events
 
-FastWA sends the events in the table in [webhooks.md](webhooks.md). It does not send `state.change`, `engine.event`, `group.join`, `group.leave`, `group.v2.participants.join-request`, `group.v2.participants.tag`, `poll.vote`, `poll.vote.failed`, `label.upsert`, `label.deleted`, `label.chat.added`, `label.chat.deleted`, `event.response`, `event.response.failed` or `private-note`.
+FastWA sends the events in the table in [webhooks.md](webhooks.md). It does not send `state.change`, `engine.event`, `group.join`, `group.leave`, `group.v2.participants.join-request`, `group.v2.participants.tag`, `poll.vote`, `poll.vote.failed`, `event.response`, `event.response.failed` or `private-note`.

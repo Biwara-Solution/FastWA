@@ -752,6 +752,30 @@ impl Protocol for FakeProtocol {
         self.account_call(session, format!("reject-call {from} {call_id}"))
     }
 
+    async fn label_save(
+        &self,
+        session: &SessionName,
+        id: &str,
+        name: &str,
+        color: i32,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("label {id} {name} {color}"))
+    }
+
+    async fn label_delete(&self, session: &SessionName, id: &str) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("label-delete {id}"))
+    }
+
+    async fn label_chat(
+        &self,
+        session: &SessionName,
+        label: &str,
+        chat: &ChatId,
+        on: bool,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("label-chat {label} {chat} {on}"))
+    }
+
     async fn react(
         &self,
         session: &SessionName,
