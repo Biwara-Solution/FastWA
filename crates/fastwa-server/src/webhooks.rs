@@ -392,10 +392,19 @@ impl WebhookSender {
         }
     }
 
+    fn hold_back(&self, entry: &OutboxEntry) {
+        let until = self
+            .clock
+            .now_millis()
+            .saturating_add(millis(STORE_RETRY));
+        locked(&self.held_back).insert(entry.id, until);
+    }
+
     async fn dead(&self, entry: &OutboxEntry) {
         self.stats.dead_lettered();
         if let Err(error) = self.queue.dead_letter(entry.id).await {
             self.store_failed(entry, &error);
+            self.hold_back(entry);
         }
     }
 
@@ -410,6 +419,7 @@ impl WebhookSender {
             self.stats.presence_dropped();
             if let Err(error) = self.queue.delivered(entry.id, now).await {
                 self.store_failed(entry, &error);
+                self.hold_back(entry);
             }
             return;
         }
@@ -450,6 +460,7 @@ impl WebhookSender {
                 self.stats.delivered();
                 if let Err(error) = self.queue.delivered(entry.id, now).await {
                     self.store_failed(entry, &error);
+                    self.hold_back(entry);
                 }
             }
             Outcome::DeadLetter => self.dead(entry).await,

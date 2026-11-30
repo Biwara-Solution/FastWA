@@ -612,3 +612,22 @@ async fn a_webhook_added_after_a_delivery_receives_the_next_event() {
 
     requests_reach(&rig, 1).await;
 }
+
+#[tokio::test]
+async fn a_delivery_that_cannot_be_saved_is_not_posted_again_at_once() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    Connection::open(rig.dir.path().join("fastwa.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_delivered BEFORE UPDATE OF delivered_at_ms ON outbox \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    queue(&rig, vec![event("alpha", 1, "evt_a")]).await;
+    requests_reach(&rig, 1).await;
+
+    nothing_more_than(&rig, 1).await;
+
+    assert!(rig.sender.stats().store_errors() >= 1);
+}
