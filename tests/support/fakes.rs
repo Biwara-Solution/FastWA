@@ -113,6 +113,7 @@ pub struct FakeProtocol {
     picture_url: Mutex<Option<String>>,
     lids: Mutex<HashMap<String, ChatId>>,
     refuse_code: Mutex<Option<u16>>,
+    disconnected: AtomicBool,
     pair_code: Mutex<String>,
     keep_open: AtomicBool,
     logout_fails: AtomicBool,
@@ -138,6 +139,7 @@ impl FakeProtocol {
             picture_url: Mutex::new(None),
             lids: Mutex::new(HashMap::new()),
             refuse_code: Mutex::new(None),
+            disconnected: AtomicBool::new(false),
             pair_code: Mutex::new("ABCD-EFGH".to_owned()),
             keep_open: AtomicBool::new(false),
             logout_fails: AtomicBool::new(false),
@@ -243,6 +245,10 @@ impl FakeProtocol {
         locked(&self.lids).insert(id.as_str().to_owned(), counterpart);
     }
 
+    pub fn disconnect_every_call(&self) {
+        self.disconnected.store(true, Ordering::SeqCst);
+    }
+
     pub fn refuse_every_call_with(&self, code: u16) {
         *locked(&self.refuse_code) = Some(code);
     }
@@ -250,6 +256,9 @@ impl FakeProtocol {
     fn record(&self, call: Call) -> Result<(), ProtocolError> {
         if !self.discard_calls.load(Ordering::SeqCst) {
             locked(&self.calls).push(call);
+        }
+        if self.disconnected.load(Ordering::SeqCst) {
+            return Err(ProtocolError::NotConnected);
         }
         match *locked(&self.refuse_code) {
             Some(code) => Err(ProtocolError::Refused { code }),

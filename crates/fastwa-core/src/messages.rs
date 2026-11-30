@@ -351,7 +351,10 @@ impl Messages {
                         .protocol
                         .send_text(&session, &chat, &bare_id(&record.message_id), text)
                         .await;
-                    outcome_state(&outcome)
+                    match outcome {
+                        Err(ProtocolError::NotConnected) => SendState::Unknown,
+                        other => outcome_state(&other),
+                    }
                 }
                 None => SendState::Unknown,
             };

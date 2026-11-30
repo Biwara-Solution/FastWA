@@ -76,3 +76,22 @@ async fn without_the_flag_unseal_resends_nothing() {
         SendState::Pending
     );
 }
+
+#[tokio::test]
+async fn a_resend_before_the_session_is_connected_leaves_the_send_unknown_not_unsent() {
+    let rig = rig_on(
+        dir_with_a_pending_send().await,
+        false,
+        &[("FASTWA_RESEND_PENDING", "true")],
+        Vec::new(),
+    )
+    .await;
+    rig.protocol.disconnect_every_call();
+
+    rig.state.messages.recover().await.unwrap();
+
+    assert_eq!(
+        rig.store.get(KEY_ID, KEY).await.unwrap().unwrap().state,
+        SendState::Unknown
+    );
+}
