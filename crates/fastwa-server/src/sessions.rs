@@ -151,7 +151,10 @@ fn prepare(state: &AppState, config: ConfigIn) -> Result<Prepared, ApiError> {
         let endpoint = ProxyEndpoint::parse(&text).map_err(|_| {
             invalid("proxy.server must be host:port, optionally behind socks5:// or http://")
         })?;
-        if let Ok(ip) = endpoint.host().trim_matches(['[', ']']).parse::<std::net::IpAddr>()
+        if let Ok(ip) = endpoint
+            .host()
+            .trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>()
             && !state
                 .config
                 .webhook_allow

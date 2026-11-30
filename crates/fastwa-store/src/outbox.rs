@@ -5,7 +5,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, SessionName};
 use fastwa_core::port::{
-    Outbox, OutboxEntry, OutboxEvent, OutboxQueue, RecentMessage, Redacted, StateOp, StoreError, UnixMillis,
+    Outbox, OutboxEntry, OutboxEvent, OutboxQueue, RecentMessage, Redacted, StateOp, StoreError,
+    UnixMillis,
 };
 use rusqlite::{Connection, OptionalExtension};
 
@@ -371,7 +372,6 @@ impl Outbox for Store {
         }
         Ok(())
     }
-
 }
 
 #[async_trait]
@@ -567,9 +567,13 @@ impl Store {
                 Err(error) => {
                     tracing::error!(seq = id, %error, "an outbox row cannot be decoded; it moves to the dead letters");
                     self.outbox_undecodable.fetch_add(1, Ordering::Relaxed);
-                    Outbox::dead_letter(self, id).await.map_err(|failure| {
-                        Error::StoreCorrupt(format!("an undecodable row cannot move: {failure}"))
-                    })?;
+                    OutboxQueue::dead_letter(self, id)
+                        .await
+                        .map_err(|failure| {
+                            Error::StoreCorrupt(format!(
+                                "an undecodable row cannot move: {failure}"
+                            ))
+                        })?;
                 }
             }
         }

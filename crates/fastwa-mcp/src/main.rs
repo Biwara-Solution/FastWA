@@ -32,7 +32,9 @@ fn main() -> ExitCode {
         tracing::warn!(%error, "the key could not be read, retrying on the next call");
     }
     if mode.as_deref() == Some("http") && config.bearer.is_none() {
-        tracing::error!("set FASTWA_MCP_BEARER, the token HTTP clients present, apart from the FastWA key");
+        tracing::error!(
+            "set FASTWA_MCP_BEARER, the token HTTP clients present, apart from the FastWA key"
+        );
         return ExitCode::from(2);
     }
     let outcome = match mode.as_deref() {

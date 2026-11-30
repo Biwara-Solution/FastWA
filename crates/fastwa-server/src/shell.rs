@@ -35,7 +35,9 @@ async fn healthz(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
     }
     (
         StatusCode::SERVICE_UNAVAILABLE,
-        Json(json!({"status": "failing", "writer": state.store.writer_alive(), "stopped": stopped})),
+        Json(
+            json!({"status": "failing", "writer": state.store.writer_alive(), "stopped": stopped}),
+        ),
     )
 }
 

@@ -16,8 +16,8 @@ use crate::config::master_key_from_hex;
 use crate::error::ApiError;
 use crate::json::ApiJson;
 use crate::requests::{existing, live_view};
-use crate::supervisor::halt;
 use crate::state::AppState;
+use crate::supervisor::halt;
 
 const IMPORT_BODY_BYTES: usize = 64 * 1024 * 1024;
 const TRANSFER_KEY_BYTES: usize = 32;

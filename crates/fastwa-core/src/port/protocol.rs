@@ -3,10 +3,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 
-use crate::domain::{ChatId, MessageId, SessionName};
 use super::secret::Redacted;
-use super::types::{AckLevel, FailureReason, Me, MediaRef, PresenceState};
 use super::spool::{OutboundMedia, Spool, SpoolId};
+use super::types::{AckLevel, FailureReason, Me, MediaRef, PresenceState};
+use crate::domain::{ChatId, MessageId, SessionName};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtocolEvent {

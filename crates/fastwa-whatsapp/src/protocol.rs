@@ -6,11 +6,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::media::SpoolFiles;
-use fastwa_core::sync::locked;
 use fastwa_core::port::{
     FailureReason, Me, MediaDownloader, MediaRef, OutboundMedia, Protocol, ProtocolError,
     ProtocolEvent, Redacted, SessionProxies, SignalState, Spool, SpoolId,
 };
+use fastwa_core::sync::locked;
 use tokio::sync::mpsc;
 use whatsapp_rust::http::UreqHttpClient;
 use whatsapp_rust::pair_code::PairCodeOptions;

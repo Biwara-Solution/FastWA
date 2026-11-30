@@ -1,9 +1,9 @@
 use async_trait::async_trait;
 
-use crate::domain::{ChatId, SessionName};
 use super::secret::Redacted;
-use super::system::UnixMillis;
 use super::store::{RecentMessage, StateOp, StoreError};
+use super::system::UnixMillis;
+use crate::domain::{ChatId, SessionName};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutboxEvent {

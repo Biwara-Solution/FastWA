@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fastwa_core::domain::{SessionName, SessionStatus};
-use fastwa_core::port::ProtocolError;
+use fastwa_core::port::{ProtocolError, SessionStore};
 use fastwa_core::sessions::SessionState;
 use futures_util::StreamExt;
 use tokio::task::JoinHandle;
@@ -26,7 +26,11 @@ pub(crate) async fn ensure_not_held(state: &AppState, name: &SessionName) -> Res
     Ok(())
 }
 
-pub(crate) async fn launch(state: &AppState, task: &mut Task, name: &SessionName) -> Result<(), ApiError> {
+pub(crate) async fn launch(
+    state: &AppState,
+    task: &mut Task,
+    name: &SessionName,
+) -> Result<(), ApiError> {
     ensure_not_held(state, name).await?;
     if is_live(task) {
         return Ok(());

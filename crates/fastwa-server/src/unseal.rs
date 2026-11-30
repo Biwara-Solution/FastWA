@@ -10,8 +10,8 @@ use crate::auth::UNSEAL_PATH;
 use crate::config::master_key_from_hex;
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::supervisor;
 use crate::state::AppState;
+use crate::supervisor;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

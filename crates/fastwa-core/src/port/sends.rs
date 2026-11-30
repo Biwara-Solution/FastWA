@@ -1,9 +1,9 @@
 use async_trait::async_trait;
 
-use crate::domain::{MessageId, SessionName};
 use super::secret::Redacted;
-use super::system::UnixMillis;
 use super::store::StoreError;
+use super::system::UnixMillis;
+use crate::domain::{MessageId, SessionName};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SendState {

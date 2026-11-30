@@ -114,7 +114,9 @@ impl SendStats {
     fn record(&self, kind: usize, state: &SendState, took: Duration) {
         let outcome = match state {
             SendState::Sent | SendState::Pending => 0,
-            SendState::Failed { code: NOT_SENT_CODE } => 2,
+            SendState::Failed {
+                code: NOT_SENT_CODE,
+            } => 2,
             SendState::Failed { .. } => 1,
             SendState::Unknown => 3,
         };

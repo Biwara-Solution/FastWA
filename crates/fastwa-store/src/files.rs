@@ -127,8 +127,9 @@ impl Store {
 
     pub async fn expire_inbound_files(&self, now: u64) -> Result<Vec<u64>, Error> {
         self.write(move |conn| {
-            let mut statement = conn
-                .prepare("DELETE FROM inbound_files WHERE expires_at_ms <= ?1 RETURNING spool_id")?;
+            let mut statement = conn.prepare(
+                "DELETE FROM inbound_files WHERE expires_at_ms <= ?1 RETURNING spool_id",
+            )?;
             let ids = statement
                 .query_map([signed(now)], |row| row.get::<_, i64>(0))?
                 .collect::<rusqlite::Result<Vec<i64>>>()?;

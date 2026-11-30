@@ -137,7 +137,7 @@ impl Store {
                 move || clear_cache(&cache, &cleared),
             )
             .await?;
-        let fresh = self.read(|conn| PendingOutbox::snapshot(conn)).await?;
+        let fresh = self.read(PendingOutbox::snapshot).await?;
         self.outbox_pending.replace(fresh);
         Ok(spooled
             .into_iter()
@@ -247,8 +247,11 @@ impl Store {
         note: Option<AuditNote>,
     ) -> Result<(), Error> {
         let sealed = self.seal_secret(HMAC_COLUMN, name.as_str(), key.expose().as_bytes())?;
-        let until = self.now_millis()
-            .saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX).saturating_mul(1000));
+        let until = self.now_millis().saturating_add(
+            i64::try_from(overlap_secs)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1000),
+        );
         let name = name.as_str().to_owned();
         self.write(move |conn| {
             let changed = conn.execute(

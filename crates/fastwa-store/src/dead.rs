@@ -10,7 +10,17 @@ use crate::{Error, Store};
 
 const REPLAY_CHUNK: u64 = 1_000;
 
-type DeadColumns = (i64, String, String, String, i64, i64, i64, Option<i64>, Option<String>);
+type DeadColumns = (
+    i64,
+    String,
+    String,
+    String,
+    i64,
+    i64,
+    i64,
+    Option<i64>,
+    Option<String>,
+);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeadLetter {
@@ -67,19 +77,31 @@ impl Store {
             })
             .await?;
         rows.into_iter()
-            .map(|(id, session, event, event_id, attempts, enqueued_at, dead_at, status, failure)| {
-                Ok(DeadLetter {
-                    id: unsigned(id),
-                    session: SessionName::try_from(session)?,
+            .map(
+                |(
+                    id,
+                    session,
                     event,
                     event_id,
-                    attempts: u32::try_from(attempts).unwrap_or(u32::MAX),
-                    enqueued_at: unsigned(enqueued_at),
-                    dead_at: unsigned(dead_at),
-                    last_status: status.and_then(|code| u16::try_from(code).ok()),
-                    last_failure: failure,
-                })
-            })
+                    attempts,
+                    enqueued_at,
+                    dead_at,
+                    status,
+                    failure,
+                )| {
+                    Ok(DeadLetter {
+                        id: unsigned(id),
+                        session: SessionName::try_from(session)?,
+                        event,
+                        event_id,
+                        attempts: u32::try_from(attempts).unwrap_or(u32::MAX),
+                        enqueued_at: unsigned(enqueued_at),
+                        dead_at: unsigned(dead_at),
+                        last_status: status.and_then(|code| u16::try_from(code).ok()),
+                        last_failure: failure,
+                    })
+                },
+            )
             .collect()
     }
 
@@ -120,7 +142,8 @@ impl Store {
                 .write(move |conn| {
                     Ok(conn
                         .prepare_cached(DEAD_BEFORE)?
-                        .execute((signed(before), signed(REPLAY_CHUNK)))? as u64)
+                        .execute((signed(before), signed(REPLAY_CHUNK)))?
+                        as u64)
                 })
                 .await?;
             removed += chunk;
@@ -153,7 +176,8 @@ impl Store {
         ids: Option<Vec<u64>>,
         now: UnixMillis,
     ) -> Result<u64, Error> {
-        self.replay_dead_letters_noted(session, ids, now, None).await
+        self.replay_dead_letters_noted(session, ids, now, None)
+            .await
     }
 
     pub async fn replay_dead_letters_noted(

@@ -9,8 +9,8 @@ use fastwa_core::capacity::signal_cache_bytes;
 use fastwa_core::port::{Clock, ResourceStats};
 use fastwa_core::sessions::SystemJitter;
 use fastwa_server::clock::SystemClock;
-use fastwa_server::dial::CheckedDialer;
 use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_from_hex};
+use fastwa_server::dial::CheckedDialer;
 use fastwa_server::files;
 use fastwa_server::resources::{LinuxStats, refresh_or_keep};
 use fastwa_server::serve::{serve, terminate_signal};
@@ -18,7 +18,8 @@ use fastwa_server::state::Wiring;
 use fastwa_server::webhook_stats::WebhookStats;
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_server::{
-    AppState, audit, hardening, healthcheck, logging, maintenance, metrics, router, sandbox, supervisor,
+    AppState, audit, hardening, healthcheck, logging, maintenance, metrics, router, sandbox,
+    supervisor,
 };
 use fastwa_store::Store;
 use fastwa_whatsapp::{DownloadSlots, Inbound, WhatsappProtocol};
@@ -136,15 +137,13 @@ async fn release_stale_held(store: Arc<Store>, clock: Arc<SystemClock>, grace: D
     }
 }
 
-async fn run(config: Config) -> Result<(), StartError> {
-    std::fs::create_dir_all(&config.data_dir).map_err(StartError::DataDir)?;
+async fn open_store(config: &Config, clock: &Arc<SystemClock>) -> Result<Arc<Store>, StartError> {
     let memory_limit = LinuxStats::new(config.data_dir.clone())
         .sample()
         .map_or(0, |usage| usage.memory_limit_bytes);
-    let signal_budget = config.signal_cache_bytes.unwrap_or_else(|| {
-        usize::try_from(signal_cache_bytes(memory_limit)).unwrap_or(usize::MAX)
-    });
-    let clock = Arc::new(SystemClock);
+    let signal_budget = config
+        .signal_cache_bytes
+        .unwrap_or_else(|| usize::try_from(signal_cache_bytes(memory_limit)).unwrap_or(usize::MAX));
     let store = Arc::new(
         Store::open_with_signal_budget(&config.data_dir.join(DATABASE_FILE), signal_budget)?
             .with_clock(clock.clone()),
@@ -165,6 +164,13 @@ async fn run(config: Config) -> Result<(), StartError> {
             }
         }
     });
+    Ok(store)
+}
+
+async fn run(config: Config) -> Result<(), StartError> {
+    std::fs::create_dir_all(&config.data_dir).map_err(StartError::DataDir)?;
+    let clock = Arc::new(SystemClock);
+    let store = open_store(&config, &clock).await?;
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(StartError::Listener)?;
@@ -192,18 +198,23 @@ async fn run(config: Config) -> Result<(), StartError> {
     let protocol = Arc::new(
         WhatsappProtocol::new(store.clone())
             .with_dialer(Arc::new(CheckedDialer::new(config.webhook_allow.clone())))
-            .with_inbound(inbound));
+            .with_inbound(inbound),
+    );
     let delivery = start_delivery(&store, &clock, &config, &webhook_stats).await;
-    let state =
-        AppState::assemble(config, store, protocol, clock.clone(), wiring).await?;
-    state.watched.watch("webhook sender", delivery.abort_handle());
+    let state = AppState::assemble(config, store, protocol, clock.clone(), wiring).await?;
+    state
+        .watched
+        .watch("webhook sender", delivery.abort_handle());
     if !state.store.is_sealed() {
         supervisor::resume(&state).await;
     }
     if let Err(error) = state.messages.recover().await {
         tracing::warn!(%error, "pending sends were not settled");
     }
-    tokio::spawn(maintenance::sends(state.messages.clone(), state.store.clone()));
+    tokio::spawn(maintenance::sends(
+        state.messages.clone(),
+        state.store.clone(),
+    ));
     let held_sweep = tokio::spawn(release_stale_held(
         state.store.clone(),
         clock.clone(),
@@ -220,7 +231,9 @@ async fn run(config: Config) -> Result<(), StartError> {
             }
         }
     });
-    state.watched.watch("capacity watcher", watcher.abort_handle());
+    state
+        .watched
+        .watch("capacity watcher", watcher.abort_handle());
     let metrics = tokio::spawn(serve(
         metrics_listener,
         metrics::router(state.clone()),

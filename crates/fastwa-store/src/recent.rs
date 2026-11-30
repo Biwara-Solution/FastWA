@@ -88,7 +88,8 @@ impl Store {
                     let since = since
                         .and_then(|bytes| String::from_utf8(bytes).ok())
                         .and_then(|text| text.parse::<i64>().ok());
-                    let due = since.is_some_and(|since| now.saturating_sub(since) >= EXPANDED_FOR_MILLIS);
+                    let due =
+                        since.is_some_and(|since| now.saturating_sub(since) >= EXPANDED_FOR_MILLIS);
                     if due {
                         conn.execute_batch(CONTRACT_RECENT)?;
                     }
@@ -97,11 +98,10 @@ impl Store {
                 || {},
             )
             .await
-            .map(|due| {
+            .inspect(|&due| {
                 if due {
                     flag.store(true, Ordering::Relaxed);
                 }
-                due
             })
     }
 }

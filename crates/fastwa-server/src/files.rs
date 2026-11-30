@@ -12,9 +12,7 @@ use axum::response::Response;
 use axum::routing::get;
 use fastwa_core::domain::{ChatId, SessionName};
 use fastwa_core::events::hex;
-use fastwa_core::port::{
-    Clock, MediaDownloader, MediaIntake, MediaRef, Spool, SpoolId, UnixMillis,
-};
+use fastwa_core::port::{Clock, MediaDownloader, MediaIntake, MediaRef, Spool, SpoolId};
 use fastwa_core::sync::millis;
 use fastwa_core::webhooks::RETRY_WINDOW;
 use fastwa_store::{ApiKeyInfo, InboundFile, NewInboundFile, Store};

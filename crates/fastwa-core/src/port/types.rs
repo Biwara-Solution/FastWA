@@ -1,11 +1,10 @@
 use std::fmt;
-use std::io::Read;
 
 use serde::{Deserialize, Serialize};
 
+use super::secret::Redacted;
 use crate::domain::ChatId;
 use crate::media::MediaKind;
-use super::secret::Redacted;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AckLevel {

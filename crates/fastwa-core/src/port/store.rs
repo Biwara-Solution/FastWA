@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 
-use crate::domain::{ChatId, MessageId, SessionName, SessionStatus};
-use super::secret::Redacted;
-use super::types::{FailureReason, Me};
-use super::system::UnixMillis;
 use super::outbox::OutboxEvent;
+use super::secret::Redacted;
+use super::system::UnixMillis;
+use super::types::{FailureReason, Me};
+use crate::domain::{ChatId, MessageId, SessionName, SessionStatus};
 
 pub trait SessionProxies: Send + Sync {
     fn proxy(&self, session: &SessionName) -> Result<Option<Redacted>, StoreError>;

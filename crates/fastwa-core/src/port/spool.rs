@@ -3,11 +3,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::domain::{ChatId, SessionName};
-use crate::media::MediaKind;
+use super::protocol::ProtocolError;
 use super::secret::Redacted;
 use super::types::MediaRef;
-use super::protocol::ProtocolError;
+use crate::domain::{ChatId, SessionName};
+use crate::media::MediaKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SpoolId(pub u64);

@@ -752,7 +752,6 @@ dependencies = [
  "fastwa-store",
  "fastwa-whatsapp",
  "futures-util",
- "http-body-util",
  "image",
  "png",
  "rusqlite",

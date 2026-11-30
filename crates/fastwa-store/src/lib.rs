@@ -22,8 +22,8 @@ pub mod statements;
 mod writer;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
 use tokio::task::spawn_blocking;
@@ -66,7 +66,9 @@ impl fastwa_core::port::Clock for WallClock {
     fn now_millis(&self) -> fastwa_core::port::UnixMillis {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+            .map_or(0, |elapsed| {
+                u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+            })
     }
 
     async fn sleep(&self, duration: std::time::Duration) {
@@ -171,9 +173,8 @@ impl Store {
     pub async fn verify_integrity(&self) -> Result<(), Error> {
         let verdict: String = self
             .read(|conn| {
-                Ok(conn
-                    .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-                    .map_err(db::classify)?)
+                conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))
+                    .map_err(db::classify)
             })
             .await?;
         if verdict == "ok" {

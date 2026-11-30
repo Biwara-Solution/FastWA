@@ -78,7 +78,10 @@ fn session_failure_series(page: &mut Page, app: &AppState) {
     let total = app.sessions.failure_counts();
     for (index, reason) in FailureReason::ALL.iter().enumerate() {
         let name = reason.name();
-        page.sample(&format!("fastwa_sessions_failed{{reason=\"{name}\"}}"), now[index]);
+        page.sample(
+            &format!("fastwa_sessions_failed{{reason=\"{name}\"}}"),
+            now[index],
+        );
         page.sample(
             &format!("fastwa_session_failures_total{{reason=\"{name}\"}}"),
             total[index],
@@ -117,8 +120,14 @@ fn send_series(page: &mut Page, app: &AppState) {
         "fastwa_send_duration_seconds_bucket{le=\"+Inf\"}",
         cumulative[SEND_BUCKETS.len()],
     );
-    page.sample("fastwa_send_duration_seconds_sum", stats.duration_sum_seconds());
-    page.sample("fastwa_send_duration_seconds_count", cumulative[SEND_BUCKETS.len()]);
+    page.sample(
+        "fastwa_send_duration_seconds_sum",
+        stats.duration_sum_seconds(),
+    );
+    page.sample(
+        "fastwa_send_duration_seconds_count",
+        cumulative[SEND_BUCKETS.len()],
+    );
 }
 
 fn webhook_series(page: &mut Page, stats: &WebhookStats) {
@@ -140,7 +149,10 @@ fn webhook_series(page: &mut Page, stats: &WebhookStats) {
     );
     for failure in Failure::ALL {
         page.sample(
-            &format!("fastwa_webhook_failures_total{{kind=\"{}\"}}", failure.name()),
+            &format!(
+                "fastwa_webhook_failures_total{{kind=\"{}\"}}",
+                failure.name()
+            ),
             stats.failure_count(failure),
         );
     }
@@ -175,8 +187,14 @@ fn webhook_series(page: &mut Page, stats: &WebhookStats) {
         "fastwa_webhook_duration_seconds_bucket{le=\"+Inf\"}",
         cumulative[BUCKETS.len()],
     );
-    page.sample("fastwa_webhook_duration_seconds_sum", stats.duration_sum_seconds());
-    page.sample("fastwa_webhook_duration_seconds_count", cumulative[BUCKETS.len()]);
+    page.sample(
+        "fastwa_webhook_duration_seconds_sum",
+        stats.duration_sum_seconds(),
+    );
+    page.sample(
+        "fastwa_webhook_duration_seconds_count",
+        cumulative[BUCKETS.len()],
+    );
 }
 
 pub fn router(state: AppState) -> Router {
@@ -223,34 +241,7 @@ fn resource_series(page: &mut Page, usage: &ResourceUsage) {
     }
 }
 
-async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError> {
-    let app = &state.app;
-    let now_millis = app.clock.now_millis();
-    let mut page = Page(String::new());
-    page.gauge(
-        "fastwa_sealed",
-        "1 while the store waits for the master key.",
-        u8::from(app.store.is_sealed()),
-    );
-    page.gauge(
-        "fastwa_accepting",
-        "1 while the worker takes new sessions.",
-        u8::from(app.capacity.accepting()),
-    );
-    page.gauge(
-        "fastwa_time_seconds",
-        "The worker's wall clock, for drift checks.",
-        now_millis / MILLIS,
-    );
-    page.gauge(
-        "fastwa_start_time_seconds",
-        "When this process started.",
-        state.started_at_seconds,
-    );
-    page.family("fastwa_sessions", "gauge", "Sessions by status.");
-    for (status, count) in session_counts(app).await? {
-        page.sample(&format!("fastwa_sessions{{status=\"{status}\"}}"), count);
-    }
+fn outbox_series(page: &mut Page, app: &AppState, now_millis: u64) {
     let outbox = app.store.outbox_stats();
     page.gauge(
         "fastwa_outbox_pending",
@@ -265,18 +256,9 @@ async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError>
         "Age of the oldest event waiting for delivery, 0 when none waits.",
         age,
     );
-    let held = settled(&state, "dead_letters", app.store.dead_letter_count().await.ok());
-    page.gauge(
-        "fastwa_webhook_dead_letters",
-        "Dead-lettered events not yet replayed.",
-        held,
-    );
-    page.family(
-        "fastwa_webhook_dead_total",
-        "counter",
-        "Events moved to the dead-letter table since this process started.",
-    );
-    page.sample("fastwa_webhook_dead_total", app.store.dead_letters_moved());
+}
+
+fn cache_series(page: &mut Page, app: &AppState) {
     let cache = app.store.signal_cache_stats();
     page.gauge(
         "fastwa_signal_cache_bytes",
@@ -300,9 +282,9 @@ async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError>
         "Signal key reads that went to SQLite.",
     );
     page.sample("fastwa_signal_cache_misses_total", cache.misses);
-    webhook_series(&mut page, &app.webhook_stats);
-    session_failure_series(&mut page, app);
-    send_series(&mut page, app);
+}
+
+fn store_series(page: &mut Page, app: &AppState) {
     page.family(
         "fastwa_store_commits_total",
         "counter",
@@ -332,6 +314,78 @@ async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError>
         "fastwa_outbox_commit_failed_total",
         app.sessions.queue_failures(),
     );
+}
+
+fn resources_page(state: &MetricsState, page: &mut Page) {
+    if let Ok(usage) = state.app.capacity.refresh() {
+        settled(state, "resources", Some(0));
+        *state
+            .last_usage
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(usage);
+        resource_series(page, &usage);
+        return;
+    }
+    settled(state, "resources", None);
+    if let Some(usage) = *state
+        .last_usage
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+    {
+        resource_series(page, &usage);
+    }
+}
+
+async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError> {
+    let app = &state.app;
+    let now_millis = app.clock.now_millis();
+    let mut page = Page(String::new());
+    page.gauge(
+        "fastwa_sealed",
+        "1 while the store waits for the master key.",
+        u8::from(app.store.is_sealed()),
+    );
+    page.gauge(
+        "fastwa_accepting",
+        "1 while the worker takes new sessions.",
+        u8::from(app.capacity.accepting()),
+    );
+    page.gauge(
+        "fastwa_time_seconds",
+        "The worker's wall clock, for drift checks.",
+        now_millis / MILLIS,
+    );
+    page.gauge(
+        "fastwa_start_time_seconds",
+        "When this process started.",
+        state.started_at_seconds,
+    );
+    page.family("fastwa_sessions", "gauge", "Sessions by status.");
+    for (status, count) in session_counts(app).await? {
+        page.sample(&format!("fastwa_sessions{{status=\"{status}\"}}"), count);
+    }
+    outbox_series(&mut page, app, now_millis);
+    let held = settled(
+        &state,
+        "dead_letters",
+        app.store.dead_letter_count().await.ok(),
+    );
+    page.gauge(
+        "fastwa_webhook_dead_letters",
+        "Dead-lettered events not yet replayed.",
+        held,
+    );
+    page.family(
+        "fastwa_webhook_dead_total",
+        "counter",
+        "Events moved to the dead-letter table since this process started.",
+    );
+    page.sample("fastwa_webhook_dead_total", app.store.dead_letters_moved());
+    cache_series(&mut page, app);
+    webhook_series(&mut page, &app.webhook_stats);
+    session_failure_series(&mut page, app);
+    send_series(&mut page, app);
+    store_series(&mut page, app);
     let last = settled(
         &state,
         "last_backup",
@@ -346,26 +400,7 @@ async fn scrape(State(state): State<MetricsState>) -> Result<Response, ApiError>
         "When a backup was last served, 0 when never.",
         last,
     );
-    match app.capacity.refresh() {
-        Ok(usage) => {
-            settled(&state, "resources", Some(0));
-            *state
-                .last_usage
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(usage);
-            resource_series(&mut page, &usage);
-        }
-        Err(_) => {
-            settled(&state, "resources", None);
-            if let Some(usage) = *state
-                .last_usage
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-            {
-                resource_series(&mut page, &usage);
-            }
-        }
-    }
+    resources_page(&state, &mut page);
     page.family(
         "fastwa_scrape_errors_total",
         "counter",

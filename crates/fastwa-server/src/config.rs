@@ -285,25 +285,33 @@ fn master_key_secret(
     Ok(key)
 }
 
+fn admin_key_secret(
+    lookup: &impl Fn(&str) -> Option<String>,
+    loose_secret_files: &mut Vec<&'static str>,
+) -> Result<Zeroizing<String>, ConfigError> {
+    let admin_key = secret(
+        lookup,
+        &["WAHA_API_KEY", "WHATSAPP_API_KEY"],
+        "WAHA_API_KEY_FILE",
+        loose_secret_files,
+    )?
+    .ok_or(ConfigError::Missing {
+        name: "WAHA_API_KEY",
+    })?;
+    if admin_key.trim().chars().count() < MIN_ADMIN_KEY_LENGTH {
+        return Err(ConfigError::Invalid {
+            name: "WAHA_API_KEY",
+            reason: "must be at least 32 characters",
+        });
+    }
+    Ok(admin_key)
+}
+
 impl Config {
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let non_empty = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
         let mut loose_secret_files = Vec::new();
-        let admin_key = secret(
-            &lookup,
-            &["WAHA_API_KEY", "WHATSAPP_API_KEY"],
-            "WAHA_API_KEY_FILE",
-            &mut loose_secret_files,
-        )?
-        .ok_or(ConfigError::Missing {
-            name: "WAHA_API_KEY",
-        })?;
-        if admin_key.trim().chars().count() < MIN_ADMIN_KEY_LENGTH {
-            return Err(ConfigError::Invalid {
-                name: "WAHA_API_KEY",
-                reason: "must be at least 32 characters",
-            });
-        }
+        let admin_key = admin_key_secret(&lookup, &mut loose_secret_files)?;
         let master_key = master_key_secret(&lookup, &mut loose_secret_files)?;
         Ok(Self {
             bind: parsed(&lookup, "FASTWA_BIND", DEFAULT_BIND)?,

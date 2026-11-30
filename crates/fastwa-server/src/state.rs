@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use fastwa_core::capacity::Capacity;
 use fastwa_core::domain::SessionName;
@@ -49,7 +49,7 @@ impl RunningSessions {
 }
 
 #[derive(Default)]
-pub struct Watched(Mutex<Vec<(&'static str, tokio::task::AbortHandle)>>);
+pub struct Watched(std::sync::Mutex<Vec<(&'static str, tokio::task::AbortHandle)>>);
 
 impl Watched {
     pub fn watch(&self, name: &'static str, handle: tokio::task::AbortHandle) {
@@ -155,8 +155,10 @@ impl AppState {
             webhook_stats,
         } = wiring;
         store.bootstrap_admin_key(&config.admin_key).await?;
-        let auth = Arc::new(AuthState::new(config.rate_per_second, config.rate_burst)
-                .with_send_limit(config.send_rate_per_second, config.send_burst));
+        let auth = Arc::new(
+            AuthState::new(config.rate_per_second, config.rate_burst)
+                .with_send_limit(config.send_rate_per_second, config.send_burst),
+        );
         let session_store: Arc<dyn SessionStore> = store.clone();
         let ledger: Arc<dyn Idempotency> = store.clone();
         let recent: Arc<dyn MessageStore> = store.clone();

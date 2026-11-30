@@ -168,7 +168,6 @@ pub const ADMIN_ONLY: &[(&str, &str)] = &[
     ("POST", "/api/v2/sessions/import"),
 ];
 
-#[must_use]
 pub fn rules() -> impl Iterator<Item = (&'static str, &'static str)> {
     RULES.iter().map(|(method, path, _)| (*method, *path))
 }

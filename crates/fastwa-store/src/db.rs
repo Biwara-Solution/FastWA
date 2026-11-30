@@ -51,7 +51,9 @@ pub(crate) fn classify(error: rusqlite::Error) -> Error {
 pub fn open(path: &Path) -> Result<Connection, Error> {
     let mut conn = Connection::open(path).map_err(classify)?;
     let fresh = conn
-        .query_row("SELECT COUNT(*) FROM sqlite_schema", [], |row| row.get::<_, i64>(0))
+        .query_row("SELECT COUNT(*) FROM sqlite_schema", [], |row| {
+            row.get::<_, i64>(0)
+        })
         .map_err(classify)?
         == 0;
     if fresh {
