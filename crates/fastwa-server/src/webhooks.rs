@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 
 use fastwa_core::domain::SessionName;
 use fastwa_core::events::hex;
-use fastwa_core::sync::{locked, millis};
 use fastwa_core::port::{Clock, OutboxEntry, OutboxQueue, SessionStore, StoreError, UnixMillis};
 use fastwa_core::sessions::Jitter;
+use fastwa_core::sync::{locked, millis};
 use fastwa_core::webhooks::{
     DELIVERED_KEPT, MAX_IN_FLIGHT, OUTBOX_CAP_BYTES, PRESENCE_EVENT, PRESENCE_MAX_AGE,
     RETRY_WINDOW, SESSION_BURST, SESSION_PER_SECOND, TokenBucket, retry_delay, sign,
@@ -351,7 +351,12 @@ impl WebhookSender {
             }),
             _ => None,
         };
-        locked(&self.targets).insert(session.clone(), (Instant::now(), found.clone()));
+        let overlapping = found
+            .as_ref()
+            .is_some_and(|target| target.previous_hmac_key.is_some());
+        if !overlapping {
+            locked(&self.targets).insert(session.clone(), (Instant::now(), found.clone()));
+        }
         Ok(found)
     }
 
@@ -372,15 +377,16 @@ impl WebhookSender {
         if previous.flatten() == failure {
             return;
         }
-        match failure {
-            Some(kind) => tracing::warn!(
+        if let Some(kind) = failure {
+            tracing::warn!(
                 session = %entry.event.session,
                 event_id = %entry.event.key,
                 attempt = entry.attempts.saturating_add(1),
                 kind = kind.name(),
                 "webhook delivery is failing"
-            ),
-            None => tracing::info!(session = %entry.event.session, "webhook delivery recovered"),
+            );
+        } else {
+            tracing::info!(session = %entry.event.session, "webhook delivery recovered");
         }
     }
 

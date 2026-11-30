@@ -40,6 +40,7 @@ fn open_store_on_a_fake_clock() -> (tempfile::TempDir, Store, Arc<FakeClock>) {
 #[tokio::test]
 async fn a_key_keeps_its_limits() {
     let (_dir, store) = open_store();
+    fastwa_tests::seed::sessions(&store, &["alpha"]).await;
     let (info, token) = store
         .create_api_key(NewKey {
             recipients: vec!["628000000001".into()],
@@ -54,6 +55,14 @@ async fn a_key_keeps_its_limits() {
         store.verify_api_key(token.expose()).await.unwrap(),
         Some(info)
     );
+}
+
+#[tokio::test]
+async fn a_key_naming_a_session_that_does_not_exist_is_refused_and_leaves_no_key() {
+    let (_dir, store) = open_store();
+    let refused = store.create_api_key(grant(vec![name("ghost")])).await;
+    assert!(matches!(refused, Err(Error::NoSuchSession)));
+    assert_eq!(store.list_api_keys().await.unwrap(), Vec::new());
 }
 
 #[tokio::test]
@@ -122,7 +131,8 @@ async fn the_daily_cap_resets_when_the_day_rolls_over() {
     let (_dir, store, clock) = open_store_on_a_fake_clock();
     let (key, _) = store.create_api_key(grant(vec![])).await.unwrap();
     store.reserve_send(&key.id, 1).await.unwrap();
-    let Error::SendCapReached { retry_after_secs } = store.reserve_send(&key.id, 1).await.unwrap_err()
+    let Error::SendCapReached { retry_after_secs } =
+        store.reserve_send(&key.id, 1).await.unwrap_err()
     else {
         panic!("the second send was not refused");
     };
@@ -136,6 +146,7 @@ async fn the_daily_cap_resets_when_the_day_rolls_over() {
 async fn a_created_key_verifies_with_its_scopes_and_sessions() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("fastwa.db")).unwrap();
+    fastwa_tests::seed::sessions(&store, &["alpha"]).await;
     let (info, token) = store
         .create_api_key(grant(vec![name("alpha")]))
         .await

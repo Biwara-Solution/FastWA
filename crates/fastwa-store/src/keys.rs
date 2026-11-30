@@ -136,6 +136,12 @@ impl Store {
         let sessions_json = serde_json::to_string(&new.sessions)?;
         let recipients_json = serde_json::to_string(&new.recipients)?;
         let (row_id, cap) = (id.clone(), new.daily_send_cap);
+        let named = new
+            .sessions
+            .iter()
+            .map(SessionName::as_str)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
         let note = note.map(|mut note| {
             if note.subject.is_empty() {
                 note.subject.clone_from(&id);
@@ -155,11 +161,14 @@ impl Store {
                     cap,
                 ),
             )?;
-            conn.execute(
+            let linked = conn.execute(
                 "INSERT INTO api_key_sessions (key_id, session) \
                  SELECT ?1, name FROM sessions WHERE name IN (SELECT value FROM json_each(?2))",
                 (&row_id, sessions_json),
             )?;
+            if linked != named {
+                return Err(Error::NoSuchSession);
+            }
             record_note(conn, note.as_ref())?;
             Ok(())
         })
@@ -335,8 +344,11 @@ impl Store {
         } else {
             (Vec::new(), digest)
         };
-        let until = self.now_millis()
-            .saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX).saturating_mul(1000));
+        let until = self.now_millis().saturating_add(
+            i64::try_from(overlap_secs)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1000),
+        );
         let id = id.to_owned();
         let changed = self
             .write(move |conn| {

@@ -26,7 +26,7 @@ A scoped key may call a route only when all of these hold:
 - For a route that acts on one session, that session is in the key's `sessions` list. The session is read from the path, from the `session` query field and from the `session` field of the JSON body. If a request names more than one session, every one must be listed.
 - For a request that names a chat in the path, in `chatId`, `phone` or `contactId` of the query or in `chatId` of the body, the number before `@` is in the key's `recipients` list, or the list holds `*`. `GET /api/contacts/check-exists` names its chat in `phone` and `GET /api/contacts/profile-picture` in `contactId`.
 
-A key's sessions are rows of their own, so deleting a session removes its name from every key at once. An empty `sessions` list reaches no session, and an empty `recipients` list reaches no chat. A route that is not in the table below, and every `/api/v2/keys` route except `GET /api/v2/keys/self`, `POST /api/sessions`, `POST /api/v2/unseal` and the webhook key route, answer only to the worker key: a scoped key gets `403`.
+A key's sessions are rows of their own, so a key cannot name a session that does not exist: `POST /api/v2/keys` answers `404` and creates nothing. Deleting a session removes its name from every key at once. An empty `sessions` list reaches no session, and an empty `recipients` list reaches no chat. A route that is not in the table below, and every `/api/v2/keys` route except `GET /api/v2/keys/self`, `POST /api/sessions`, `POST /api/v2/unseal` and the webhook key route, answer only to the worker key: a scoped key gets `403`.
 
 | Scope | Routes |
 | --- | --- |

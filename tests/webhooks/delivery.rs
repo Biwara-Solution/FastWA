@@ -3,10 +3,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
-use fastwa_core::port::{Clock, Outbox, OutboxEvent, OutboxQueue, Redacted, SessionRecord, SessionStore};
+use fastwa_core::port::{
+    Clock, Outbox, OutboxEvent, OutboxQueue, Redacted, SessionRecord, SessionStore,
+};
 use fastwa_core::sessions::Jitter;
 use fastwa_core::webhooks::{RETRY_WINDOW, sign};
 use fastwa_server::config::WebhookAllow;
+use fastwa_server::webhook_stats::Failure;
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_store::{MasterKey, NewInboundFile, SessionNetwork, Store};
 use fastwa_tests::fakes::FakeClock;
@@ -518,7 +521,6 @@ async fn each_failure_kind_moves_its_counter() {
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     let stats = rig.sender.stats();
-    use fastwa_server::webhook_stats::Failure;
     assert_eq!(stats.failure_count(Failure::Status5xx), 1);
     assert_eq!(stats.failure_count(Failure::Status429), 1);
     assert_eq!(stats.failure_count(Failure::Status4xx), 1);
@@ -559,7 +561,7 @@ async fn a_retry_that_cannot_be_saved_still_waits_out_its_backoff() {
     Connection::open(rig.dir.path().join("fastwa.db"))
         .unwrap()
         .execute_batch(
-            "CREATE TRIGGER refuse_retry BEFORE UPDATE OF due_at ON outbox \
+            "CREATE TRIGGER refuse_retry BEFORE UPDATE OF due_at_ms ON outbox \
              BEGIN SELECT RAISE(ABORT, 'refused'); END;",
         )
         .unwrap();
