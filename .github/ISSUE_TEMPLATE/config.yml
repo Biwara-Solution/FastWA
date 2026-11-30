@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Biwara-Solution/FastWA/security/advisories/new
+    about: Report it privately, never in a public issue.
+  - name: Read the configuration reference
+    url: https://github.com/Biwara-Solution/FastWA/blob/main/docs/configuration.md
+    about: Every environment variable, secrets from files and the webhook allowlist.

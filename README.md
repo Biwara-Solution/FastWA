@@ -1,18 +1,71 @@
-# FastWA
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/fastwa-banner-dark.svg">
+    <img alt="FastWA by Biwara Solution: a headless WhatsApp gateway in one Rust binary" src="assets/brand/fastwa-banner-light.svg" width="100%">
+  </picture>
+</p>
 
-FastWA is a headless WhatsApp gateway. One process holds many WhatsApp sessions and exposes them over HTTP. It has a session, send, media and webhook API under `/api`, and native `v2` routes for streamed media, scoped keys, backups and moving sessions between workers. It is one Rust binary, shipped as a Docker image on GHCR, with no dashboard and no frontend.
+<p align="center">
+  <a href="https://github.com/Biwara-Solution/FastWA/actions/workflows/checks.yml"><img alt="CI" src="https://github.com/Biwara-Solution/FastWA/actions/workflows/checks.yml/badge.svg"></a>
+  <a href="https://github.com/Biwara-Solution/FastWA/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Biwara-Solution/FastWA?color=217AFF"></a>
+  <a href="docs/api/sessions.md"><img alt="API docs" src="https://img.shields.io/badge/docs-API%20pages-217AFF.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-217AFF.svg"></a>
+  <img alt="Rust 1.99.1" src="https://img.shields.io/badge/rust-1.99.1-217AFF.svg">
+  <img alt="unsafe forbidden" src="https://img.shields.io/badge/unsafe-forbidden-217AFF.svg">
+</p>
 
-The routes follow [WAHA](https://waha.devlike.pro/) for sessions, sending, groups, chats, contacts, labels, channels, status and profile, so a WAHA client can point at FastWA. [docs/api/unsupported.md](docs/api/unsupported.md) lists the WAHA routes FastWA does not provide; they answer `501`.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#api">API</a> ·
+  <a href="docs/operations.md">Operations</a> ·
+  <a href="docs/security.md">Security</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-The target is 300 sessions in a 2 GiB container. Soak numbers are in [docs/operations.md](docs/operations.md).
+---
 
-## Start in 60 seconds
+**FastWA** is a headless WhatsApp gateway written in Rust. One process holds many WhatsApp sessions and
+exposes them over HTTP: pair a number, send text and media, receive messages as signed webhooks. It is
+one binary, shipped as a Docker image on GHCR, with no dashboard and no frontend.
+
+It is built for the part that usually goes wrong: **a send that times out and may or may not have gone
+out.** Every send can carry an `Idempotency-Key`. The same key never sends twice, and
+`GET /api/v2/sends/{key}` tells you whether a send that timed out reached WhatsApp, so your retry logic
+never messages a customer twice.
+
+FastWA is made and maintained by [Biwara Solution](https://biwarasolution.com), a software house that
+builds custom software, workflow automation and AI agents. We run it in production for our own
+messaging.
+
+## Why FastWA
+
+- **Sends at most once.** An idempotent send is recorded before it leaves the worker, survives a crash
+  and a restart, and is never repeated. Inbound messages reach your webhook at least once.
+- **Small.** The target is 300 sessions in a 2 GiB container. A worker with no sessions idles at about
+  5 MiB; one with a linked session at about 11 MiB (measured on 1.0.2). The soak numbers are in
+  [docs/operations.md](docs/operations.md).
+- **Encrypted at rest.** Session keys, the outbox and idempotency rows are encrypted under a key
+  wrapped by `FASTWA_MASTER_KEY`. Leave the variable unset and the worker starts sealed: the key
+  arrives through `POST /api/v2/unseal` and never shows in `docker inspect`.
+- **No message text stored.** The history route returns ids and times with empty bodies.
+- **Locked down.** It runs read-only, as a non-root user, with every Linux capability dropped.
+  Scoped API keys limit a caller to chosen sessions, scopes and recipients.
+- **Webhooks you can trust.** Each attempt is stamped and signed with HMAC-SHA512, retried, and an
+  event that no receiver accepts goes to a dead-letter table that can be replayed. A webhook may only
+  point at hosts you list in `FASTWA_WEBHOOK_ALLOW`.
+- **Careful by default.** `unsafe` is forbidden, every test runs against a fake WhatsApp, so no test
+  needs an account, and logs never carry message text, numbers, keys or tokens.
+
+## Quick start
 
 You need Docker.
 
-Make two secrets and keep them. The first is the admin API key, the second is the master key that encrypts the session store. Losing the master key loses every session on the volume.
+Make two secrets and keep them. The first is the admin API key, the second is the master key that
+encrypts the session store. Losing the master key loses every session on the volume.
 
-```
+```bash
 export FASTWA_API_KEY=$(openssl rand -hex 32)
 export FASTWA_MASTER_KEY=$(openssl rand -hex 32)
 
@@ -24,7 +77,7 @@ docker run -d --name fastwa -p 3000:3000 -v fastwa-data:/data \
 
 Check that it is up, create a session and fetch its QR code:
 
-```
+```bash
 curl http://localhost:3000/ping
 
 curl -X POST http://localhost:3000/api/sessions \
@@ -34,21 +87,34 @@ curl -X POST http://localhost:3000/api/sessions \
 curl http://localhost:3000/api/alpha/auth/qr -H "X-Api-Key: $FASTWA_API_KEY" -o qr.png
 ```
 
-Scan `qr.png` in WhatsApp under Linked devices. When `GET /api/sessions/alpha` shows `"status": "WORKING"`, send a message:
+Scan `qr.png` in WhatsApp under Linked devices. When `GET /api/sessions/alpha` shows
+`"status": "WORKING"`, send a message:
 
-```
+```bash
 curl -X POST http://localhost:3000/api/sendText \
   -H "X-Api-Key: $FASTWA_API_KEY" -H 'Content-Type: application/json' \
   -d '{"session": "alpha", "chatId": "628000000000@c.us", "text": "Hello"}'
 ```
 
-`/scratch` must be a tmpfs: the video converter writes plaintext there, and refuses to run anywhere else. Passing `FASTWA_MASTER_KEY` in the environment is fine for a first try. In production leave it unset: the worker then starts sealed and takes the key from `POST /api/v2/unseal`, so the key never shows in `docker inspect`. See [docs/api/keys.md](docs/api/keys.md#post-apiv2unseal).
+`/scratch` must be a tmpfs: the video converter writes plaintext there, and refuses to run anywhere
+else. Passing `FASTWA_MASTER_KEY` in the environment is fine for a first try. In production leave it
+unset: the worker then starts sealed and takes the key from `POST /api/v2/unseal`. See
+[docs/api/keys.md](docs/api/keys.md#post-apiv2unseal).
 
-A session's webhook is set in its `config`. Its host must be listed in `FASTWA_WEBHOOK_ALLOW`, or the session is refused with `422`.
+A session's webhook is set in its `config`. Its host must be listed in `FASTWA_WEBHOOK_ALLOW`, or the
+session is refused with `422`.
+
+### Requirements
+
+- Docker, or a Linux host if you build from source with Rust **1.99.1** or newer (pinned in
+  `rust-toolchain.toml`).
+- A WhatsApp account you can link a device to. WhatsApp may restrict or ban any account that uses an
+  unofficial client; FastWA cannot change that.
 
 ## Configuration
 
-FastWA reads environment variables at start. [docs/configuration.md](docs/configuration.md) has the full text for each.
+FastWA reads environment variables at start. [docs/configuration.md](docs/configuration.md) has the
+full text for each.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -86,32 +152,64 @@ Every route except `/ping`, `/healthz` and `/readyz` needs an `X-Api-Key` header
 | [Sending](docs/api/sending.md) | text, seen, typing, send status by idempotency key |
 | [Media](docs/api/media.md) | image, video, voice and file sends, streamed upload, received files |
 | [Messages](docs/api/messages.md) | edit, delete, recent message ids |
-| [Contacts](docs/api/contacts.md) | number check, profile picture, LID lookup in both directions |
-| [Groups](docs/api/groups.md) | participant list of a group |
+| [Contacts](docs/api/contacts.md) | number check, profile picture, LID lookup |
+| [Groups](docs/api/groups.md) | send to a group, group messages, participants |
 | [Presence](docs/api/presence.md) | subscribe and read |
 | [Webhooks](docs/api/webhooks.md) | the events FastWA sends, signing, retries, dead letters |
 | [Keys](docs/api/keys.md) | authentication, scoped keys, rotation, unseal, backup |
 | [Audit log](docs/api/audit.md) | the operator actions the worker records, and how to read them |
 
-Other pages: [operations and runbooks](docs/operations.md), [security](docs/security.md), [MCP server](docs/mcp.md).
+What it does not do: channels, status posts, labels and calls are not there, group events other than
+messages are never sent, and there is no dashboard or Swagger page. `GET /api/server/version` answers
+`"engine": "FASTWA"` and lists the optional features the worker supports. Native `v2` routes add
+streamed media upload, scoped API keys, backups, moving a session between workers, and load reporting.
 
-## What it does and does not do
+## Documentation
 
-- It implements only the routes Wavely and the alert relay use. Groups work in three ways: text and image sends to a group chat id, `message` and `message.any` webhook events for text messages in a group (with `participant`), and the participant list of a group. Group admin, group creation, joining a group, group events other than messages, channels, status posts, labels and calls are not there. There is no dashboard and no Swagger page.
-- `GET /api/server/version` answers `"engine": "FASTWA"` and lists the features the worker supports.
-- A send takes an `Idempotency-Key`. The same key never sends twice, and `GET /api/v2/sends/{key}` tells whether a send that timed out went out.
-- Message text is never stored. The history route returns ids and times with empty bodies.
-- Session keys, the outbox and idempotency rows are encrypted at rest under a key wrapped by `FASTWA_MASTER_KEY`.
-- Webhooks carry `sentAt`, stamped and signed again on every attempt, and an event that no receiver accepts goes to a dead-letter table that can be replayed.
-- A session takes one webhook, a duplicate name answers `409`, and `name` is required on create. See [docs/api/sessions.md](docs/api/sessions.md).
-- Native `v2` routes add streamed media upload, scoped API keys, backups, moving a session between workers, and load reporting.
+| Document | What it covers |
+| --- | --- |
+| [Configuration](docs/configuration.md) | every environment variable, secrets from files, the webhook allowlist |
+| [API pages](docs/api) | every route: purpose, request, response and every error status |
+| [Operations](docs/operations.md) | metrics and alerts, runbooks, backups, soak numbers |
+| [Security](docs/security.md) | what the worker does to protect keys, requests and logs |
+| [Drills](docs/drills.md) | the crash, restart and soak drills |
+| [MCP server](docs/mcp.md) | the `fastwa-mcp` binary for operators and agents |
+| [Changelog](CHANGELOG.md) | every change, breaking ones first |
 
-## Credits
+## Develop
 
-FastWA runs on [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), which implements the WhatsApp protocol (MIT).
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic
+cargo test --workspace
+cargo deny check
+```
 
-FastWA is an unofficial client. WhatsApp can restrict or ban any account that uses one, and no gateway changes that.
+CI runs the same four on every pull request. Run the tests on Linux: they start a server and use
+landlock and seccomp. Tests live in `tests/`, one folder per feature, and use a fake WhatsApp, so none
+needs an account. `tests/drills` is ignored by default.
 
-## Licence
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, [SECURITY.md](SECURITY.md) to
+report a vulnerability, and the [code of conduct](CODE_OF_CONDUCT.md) for how we work together.
 
-MIT, see [LICENSE](LICENSE). Bundled software and its licences are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+## Status
+
+FastWA is at **1.x** and runs in production for Biwara Solution. Every breaking change is listed in
+the [changelog](CHANGELOG.md). WhatsApp changes without notice; if something stops working, please
+[open an issue](https://github.com/Biwara-Solution/FastWA/issues).
+
+FastWA runs on [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), which implements the
+WhatsApp protocol (MIT). It is an independent, unofficial client. It is not affiliated with or
+endorsed by WhatsApp or Meta, and WhatsApp can restrict or ban any account that uses one.
+
+## License
+
+FastWA is released under the [MIT License](LICENSE). Copyright © 2026 Biwara Solution. Bundled
+software and its licences are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+<p align="center">
+  <br>
+  <a href="https://biwarasolution.com"><img alt="Biwara Solution" src="assets/brand/biwara-mark.svg" height="40"></a>
+  <br>
+  <sub>Built by <a href="https://biwarasolution.com">Biwara Solution</a>: custom software, workflow automation and AI agents.</sub>
+</p>
