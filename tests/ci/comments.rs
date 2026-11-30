@@ -119,6 +119,19 @@ fn no_crate_carries_its_own_tests() {
         }
         let text = fs::read_to_string(&file).unwrap();
         assert!(!text.contains("#[cfg(test)]"), "{}", file.display());
-        assert!(!text.contains("#[test]"), "{}", file.display());
+        for marker in ["#[test]", "::test]", "cfg(any(test", "cfg(all(test"] {
+            assert!(!text.contains(marker), "{} holds {marker}", file.display());
+        }
+    }
+}
+
+#[test]
+fn no_source_file_holds_a_raw_control_byte() {
+    for file in sources() {
+        let bytes = fs::read(&file).unwrap();
+        let found = bytes
+            .iter()
+            .any(|byte| *byte < 0x09 || (0x0E..0x20).contains(byte));
+        assert!(!found, "{} holds a raw control byte", file.display());
     }
 }

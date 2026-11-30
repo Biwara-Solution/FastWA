@@ -743,7 +743,7 @@ impl Outbox for FakeOutbox {
             self.commit(session, ops.clone(), vec![event], now).await?;
             if locked(&self.entries).len() > before {
                 if held {
-                    locked(&self.held_keys).insert(format!("{name} {key}"));
+                    locked(&self.held_keys).insert(format!("{name}\0{key}"));
                 }
                 inserted.push(key);
             }
@@ -758,7 +758,7 @@ impl Outbox for FakeOutbox {
         _body: Redacted,
         _now: UnixMillis,
     ) -> Result<(), StoreError> {
-        locked(&self.held_keys).remove(&format!("{session} {key}"));
+        locked(&self.held_keys).remove(&format!("{session}\0{key}"));
         if self.failing_releases.load(Ordering::SeqCst) > 0 {
             self.failing_releases.fetch_sub(1, Ordering::SeqCst);
             return Err(StoreError::Failed("release refused".into()));
@@ -793,7 +793,7 @@ impl OutboxQueue for FakeOutbox {
             if !chats.insert(lane) {
                 continue;
             }
-            let hidden = held.contains(&format!("{} {}", entry.event.session, entry.event.key));
+            let hidden = held.contains(&format!("{}\0{}", entry.event.session, entry.event.key));
             let count = taken
                 .entry(entry.event.session.as_str().to_owned())
                 .or_default();

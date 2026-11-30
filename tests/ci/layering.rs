@@ -5,6 +5,11 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
+fn dependency_name(line: &str) -> Option<&str> {
+    let name = line.split(['=', ' ', '.']).next()?;
+    (!name.is_empty() && !name.starts_with('#')).then_some(name)
+}
+
 fn dependencies(krate: &str) -> Vec<String> {
     let text = fs::read_to_string(root().join("crates").join(krate).join("Cargo.toml")).unwrap();
     let mut inside = false;
@@ -14,14 +19,22 @@ fn dependencies(krate: &str) -> Vec<String> {
             inside = line == "[dependencies]";
             continue;
         }
-        if inside
-            && let Some((name, _)) = line.split_once(['=', ' '])
-            && !name.is_empty()
-        {
+        if inside && let Some(name) = dependency_name(line) {
             found.push(name.to_owned());
         }
     }
     found
+}
+
+#[test]
+fn a_workspace_dependency_line_names_its_crate() {
+    assert_eq!(dependency_name("rusqlite.workspace = true"), Some("rusqlite"));
+    assert_eq!(
+        dependency_name("tokio = { workspace = true, features = [\"rt\"] }"),
+        Some("tokio")
+    );
+    assert_eq!(dependency_name("fastwa-core = { path = \"../fastwa-core\" }"), Some("fastwa-core"));
+    assert_eq!(dependency_name(""), None);
 }
 
 #[test]
@@ -71,29 +84,24 @@ fn only_the_store_opens_sqlite_and_only_the_whatsapp_crate_imports_the_library()
 
 #[test]
 fn the_sources_import_only_what_their_crate_may() {
-    for (krate, forbidden) in [
-        ("fastwa-core", ["rusqlite", "whatsapp_rust", "axum"]),
-        ("fastwa-server", ["rusqlite", "whatsapp_rust", "wacore"]),
-        ("fastwa-mcp", ["rusqlite", "whatsapp_rust", "fastwa_core"]),
-    ] {
-        let mut stack = vec![root().join("crates").join(krate).join("src")];
-        while let Some(directory) = stack.pop() {
-            for entry in fs::read_dir(directory).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else if path.extension().is_some_and(|extension| extension == "rs") {
-                    let text = fs::read_to_string(&path).unwrap();
-                    for name in forbidden {
-                        assert!(
-                            !text
-                                .lines()
-                                .any(|line| line.trim_start().starts_with(&format!("use {name}"))),
-                            "{} imports {name}",
-                            path.display()
-                        );
-                    }
-                }
+    let forbidden: [(&str, &[&str]); 5] = [
+        ("fastwa-core", &["rusqlite", "whatsapp_rust", "wacore", "axum"]),
+        ("fastwa-store", &["whatsapp_rust", "wacore", "axum"]),
+        ("fastwa-whatsapp", &["rusqlite", "axum"]),
+        ("fastwa-server", &["rusqlite", "whatsapp_rust", "wacore"]),
+        ("fastwa-mcp", &["rusqlite", "whatsapp_rust", "wacore", "fastwa_core"]),
+    ];
+    for (krate, names) in forbidden {
+        for (path, text) in crate_sources(krate) {
+            for name in names {
+                let used = text.lines().any(|line| {
+                    let line = line.trim_start();
+                    line.starts_with(&format!("use {name}"))
+                        || line.starts_with(&format!("pub use {name}"))
+                        || line.contains(&format!(" {name}::"))
+                        || line.contains(&format!("({name}::"))
+                });
+                assert!(!used, "{} uses {name}", path.display());
             }
         }
     }
