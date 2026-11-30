@@ -1,6 +1,6 @@
 # Sending
 
-Send text, mark a chat as read, show typing, and look up what became of a send. Every route needs `X-Api-Key`; see [keys.md](keys.md) for the errors every route can return.
+Send text, a location or contact cards, react to and star messages, mark a chat as read, show typing, and look up what became of a send. Every route needs `X-Api-Key`; see [keys.md](keys.md) for the errors every route can return.
 
 Media sends have their own page, [media.md](media.md).
 
@@ -56,6 +56,132 @@ Response `201`:
 | `409` | The key is `pending` or `unknown`. |
 | `422` | `session`, `chatId` or `text` is missing or not valid, `text` is empty, or the session is not `WORKING`. |
 | `502` | WhatsApp refused the send, or the connection failed. A refusal puts `server returned error <code>` in `message`: `463` is the restriction on messaging new contacts and `475` is the message cap. The key is recorded `failed` and the same key answers the same error. |
+
+### Replies and mentions
+
+`sendText`, `sendLocation` and `sendContactVcard` take `reply_to`, the id of the message to quote. It is the serialized form `false_<chat>_<id>`, with `_<participant>` after it for a group message, or a bare id, which is taken as a message from the chat. `sendText` also takes `mentions`, a list of chat ids such as `628000000001@c.us`. Put `@628000000001` in `text` for the name to show highlighted. `null` and a missing field mean no quote and no mentions.
+
+```json
+{"session": "alpha", "chatId": "628000000000@c.us", "text": "Noted", "reply_to": "false_628000000000@c.us_3EB0A1B2C3D4E5F60718", "mentions": ["628000000000@c.us"]}
+```
+
+A `reply_to` that is neither form, or a mention that is not a chat id, answers `422`. `linkPreview`, `linkPreviewHighQuality` and `id` are accepted and ignored.
+
+## POST /api/sendLocation
+
+Sends a location pin.
+
+Request: `title` and `reply_to` are optional. `latitude` is -90 to 90 and `longitude` is -180 to 180.
+
+```json
+{"session": "alpha", "chatId": "628000000000@c.us", "latitude": -6.2, "longitude": 106.816666, "title": "Our shop"}
+```
+
+Response `201`: the same body as `sendText`, with the new message id. `Idempotency-Key` works as for `sendText`.
+
+| Status | When |
+| --- | --- |
+| `400` | `Idempotency-Key` is not valid. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `409` | The key is `pending` or `unknown`. |
+| `422` | A field is missing or not valid, a coordinate is out of range, or the session is not `WORKING`. |
+| `502` | WhatsApp refused the send, or the connection failed. |
+
+## POST /api/sendContactVcard
+
+Sends one or more contact cards.
+
+Request: each contact is either `{"vcard": "BEGIN:VCARD..."}`, sent as given, or `fullName` and `phoneNumber` with optional `organization` and `whatsappId`, from which the worker writes a vCard 3.0. Without `whatsappId` the digits of `phoneNumber` are used. `reply_to` is optional.
+
+```json
+{"session": "alpha", "chatId": "628000000000@c.us", "contacts": [{"fullName": "Toko Contoh", "organization": "Toko Contoh", "phoneNumber": "+62 800 0000 0001", "whatsappId": "628000000001"}]}
+```
+
+Response `201`: the same body as `sendText`. One contact is sent as a single card, several as one message holding all of them.
+
+| Status | When |
+| --- | --- |
+| `400` | `Idempotency-Key` is not valid. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `409` | The key is `pending` or `unknown`. |
+| `422` | `contacts` is empty, a contact has neither `vcard` nor `fullName` and `phoneNumber`, a field is not valid, or the session is not `WORKING`. |
+| `502` | WhatsApp refused the send, or the connection failed. |
+
+## POST /api/sendPoll
+
+Sends a poll.
+
+Request: `poll.options` holds 2 to 12 strings. `multipleAnswers` true lets a voter choose several.
+
+```json
+{"session": "alpha", "chatId": "628000000000@c.us", "poll": {"name": "Lunch?", "options": ["Soto", "Bakso"], "multipleAnswers": false}}
+```
+
+Response `201`: the same body as `sendText`. A poll send is not recorded in the idempotency ledger and ignores `Idempotency-Key`. Votes are not read: there is no `poll.vote` event and no `sendPollVote` route.
+
+| Status | When |
+| --- | --- |
+| `404` | The session does not exist or is `STOPPED`. |
+| `422` | `poll.name` is empty, `poll.options` does not hold 2 to 12 strings, a field is missing, or the session is not `WORKING`. |
+| `502` | WhatsApp refused the send, or the connection failed. |
+
+## POST /api/send/link-custom-preview
+
+Sends text with a link preview you give.
+
+Request: `reply_to` is optional. The worker does not fetch the page or an image.
+
+```json
+{"session": "alpha", "chatId": "628000000000@c.us", "text": "see https://example.com", "preview": {"url": "https://example.com", "title": "Example", "description": "A page"}}
+```
+
+Response `201`: the same body as `sendText`. `Idempotency-Key` works as for `sendText`.
+
+| Status | When |
+| --- | --- |
+| `400` | `Idempotency-Key` is not valid. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `409` | The key is `pending` or `unknown`. |
+| `422` | `text` is empty, a field is missing or not valid, or the session is not `WORKING`. |
+| `502` | WhatsApp refused the send, or the connection failed. |
+
+## PUT /api/reaction
+
+Adds a reaction to a message, or removes it.
+
+Request: `messageId` is the serialized id, which names the chat. An empty `reaction` removes the session's reaction.
+
+```json
+{"session": "alpha", "messageId": "false_628000000000@c.us_3EB0A1B2C3D4E5F60718", "reaction": "👍"}
+```
+
+Response `200`: `{}`. A scoped key needs the chat in `messageId` in its `recipients`.
+
+| Status | When |
+| --- | --- |
+| `403` | A scoped key does not hold the session or the chat. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `422` | `messageId` is not a serialized id, a field is missing, or the session is not `WORKING` after the wait. |
+| `502` | WhatsApp refused the request, or the connection failed. |
+
+## PUT /api/star
+
+Stars or unstars a message.
+
+Request:
+
+```json
+{"session": "alpha", "chatId": "628000000000@c.us", "messageId": "false_628000000000@c.us_3EB0A1B2C3D4E5F60718", "star": true}
+```
+
+Response `200`: `{}`. The worker reads the chat from `messageId`; a scoped key needs both `chatId` and that chat in its `recipients`.
+
+| Status | When |
+| --- | --- |
+| `403` | A scoped key does not hold the session or the chat. |
+| `404` | The session does not exist or is `STOPPED`. |
+| `422` | `messageId` is not a serialized id, a field is missing, or the session is not `WORKING` after the wait. |
+| `502` | WhatsApp refused the request, or the connection failed. |
 
 ## POST /api/sendSeen
 

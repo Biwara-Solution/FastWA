@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use crate::domain::{ChatId, DomainError, MessageId, SessionName};
 use crate::port::{
-    Clock, Idempotency, MessageStore, OutboundMedia, Protocol, ProtocolError, ProtocolEvent,
-    RecentMessage, Redacted, Reservation, SendKey, SendRecord, SendState, StoreError, UnixMillis,
+    Clock, Idempotency, MessageStore, Outbound, OutboundMedia, Protocol, ProtocolError,
+    ProtocolEvent, RecentMessage, Redacted, Reservation, SendKey, SendRecord, SendState,
+    StoreError, UnixMillis,
 };
 
 pub const KEY_TTL_MILLIS: UnixMillis = 7 * 24 * 60 * 60 * 1000;
@@ -84,6 +85,7 @@ fn parse_request(request: &Redacted) -> Option<(SessionName, ChatId, &str)> {
 enum Payload<'a> {
     Text(&'a str),
     Media(&'a OutboundMedia),
+    Outbound(&'a Outbound),
 }
 
 pub struct Messages {
@@ -136,6 +138,18 @@ impl Messages {
             .await
     }
 
+    pub async fn send_outbound(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        message: &Outbound,
+        key_id: &str,
+        key: Option<&str>,
+    ) -> Result<Sent, MessageError> {
+        self.send(session, chat, &Payload::Outbound(message), key_id, key)
+            .await
+    }
+
     async fn dispatch(
         &self,
         session: &SessionName,
@@ -146,6 +160,9 @@ impl Messages {
         match payload {
             Payload::Text(text) => self.protocol.send_text(session, chat, id, text).await,
             Payload::Media(media) => self.protocol.send_media(session, chat, id, media).await,
+            Payload::Outbound(message) => {
+                self.protocol.send_content(session, chat, id, message).await
+            }
         }
     }
 

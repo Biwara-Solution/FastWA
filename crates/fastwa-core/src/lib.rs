@@ -2,9 +2,11 @@
 #![allow(clippy::missing_errors_doc)]
 
 pub mod capacity;
+pub mod channels;
 pub mod domain;
 pub mod duration;
 pub mod events;
+pub mod groups;
 pub mod media;
 pub mod messages;
 pub mod pairing;
