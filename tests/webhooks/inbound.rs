@@ -502,7 +502,7 @@ async fn a_held_media_message_keeps_its_place_between_plain_ones_of_the_same_cha
 }
 
 #[tokio::test]
-async fn inbound_media_downloads_run_at_a_bounded_concurrency() {
+async fn inbound_media_downloads_run_at_a_bounded_concurrency_per_session() {
     let (_dir, store) = open().await;
     let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
     let inbound = gated(&store, &intake);
@@ -513,7 +513,7 @@ async fn inbound_media_downloads_run_at_a_bounded_concurrency() {
 
     assert_eq!(
         intake.started.load(Ordering::SeqCst),
-        fastwa_whatsapp::CONCURRENT_DOWNLOADS
+        fastwa_whatsapp::SESSION_DOWNLOADS
     );
     for _ in 0..300 {
         intake.gate.notify_waiters();
@@ -525,6 +525,33 @@ async fn inbound_media_downloads_run_at_a_bounded_concurrency() {
     panic!(
         "the waiting downloads never ran: {}",
         intake.started.load(Ordering::SeqCst)
+    );
+}
+
+#[tokio::test]
+async fn a_flood_of_media_in_one_session_does_not_hold_another_sessions_download() {
+    let (_dir, store) = open().await;
+    fastwa_tests::seed::sessions(&store, &["beta"]).await;
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let inbound = gated(&store, &intake);
+    for number in 0..50 {
+        receive_image_with(&inbound, &format!("3EB00000000001{number:02}")).await;
+    }
+    let batch = [image_inbound(Jid::pn("628000000002"), "3EB0000000000999")];
+    commit_inbound_with(
+        &inbound,
+        &SessionName::try_from("beta").unwrap(),
+        &batch,
+        None,
+        Some(downloader()),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert_eq!(
+        intake.started.load(Ordering::SeqCst),
+        fastwa_whatsapp::SESSION_DOWNLOADS + 1
     );
 }
 

@@ -13,7 +13,7 @@ mod transport;
 pub use backend::SessionBackend;
 pub use events::{ends_connection, identity, map_event};
 pub use inbound::{
-    CONCURRENT_DOWNLOADS, DownloadSlots, Inbound, InboundError, InboundHook, commit_inbound,
+    CONCURRENT_DOWNLOADS, DownloadSlots, SESSION_DOWNLOADS, Inbound, InboundError, InboundHook, commit_inbound,
     commit_inbound_with,
 };
 pub use media::{

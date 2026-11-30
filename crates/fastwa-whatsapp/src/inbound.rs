@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -11,7 +12,7 @@ use fastwa_core::port::{
     Clock, Me, MediaDownloader, MediaIntake, Outbox, OutboxEvent, ProtocolEvent, StoreError,
     UnixMillis,
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use whatsapp_rust::InboundDurabilityHook;
 use whatsapp_rust::anyhow;
 use whatsapp_rust::prelude::{Client, InboundMessage};
@@ -22,14 +23,34 @@ use crate::media::ClientDownloader;
 use crate::protocol::own_identity;
 
 pub const CONCURRENT_DOWNLOADS: usize = 8;
+pub const SESSION_DOWNLOADS: usize = 2;
 
 #[derive(Clone)]
-pub struct DownloadSlots(Arc<Semaphore>);
+pub struct DownloadSlots {
+    worker: Arc<Semaphore>,
+    sessions: Arc<Mutex<HashMap<SessionName, Arc<Semaphore>>>>,
+}
 
 impl DownloadSlots {
     #[must_use]
     pub fn new(slots: usize) -> Self {
-        Self(Arc::new(Semaphore::new(slots)))
+        Self {
+            worker: Arc::new(Semaphore::new(slots)),
+            sessions: Arc::default(),
+        }
+    }
+
+    async fn acquire(&self, session: &SessionName) -> Option<(OwnedSemaphorePermit, OwnedSemaphorePermit)> {
+        let share = Arc::clone(
+            self.sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(session.clone())
+                .or_insert_with(|| Arc::new(Semaphore::new(SESSION_DOWNLOADS))),
+        );
+        let own = share.acquire_owned().await.ok()?;
+        let slot = Arc::clone(&self.worker).acquire_owned().await.ok()?;
+        Some((own, slot))
     }
 }
 
@@ -84,8 +105,10 @@ async fn download_then_release(
         session: session.clone(),
         held: held.clone(),
     };
-    let _slot = inbound.downloads.0.acquire().await.ok();
-    let download = resolve_media(&*files, &session, &*downloader, event);
+    let download = async {
+        let _slots = inbound.downloads.acquire(&session).await;
+        resolve_media(&*files, &session, &*downloader, event).await
+    };
     let entries = match tokio::time::timeout(inbound.download_timeout, download).await {
         Ok(resolved) => outbox_events(&session, &resolved, queued_at, me.as_ref()),
         Err(_) => held,
