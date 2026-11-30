@@ -41,7 +41,7 @@ async fn status_of(rig: &Rig, key: &str) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
-async fn send_text_answers_201_with_a_waha_message_id() {
+async fn send_text_answers_201_with_a_serialized_message_id() {
     let rig = working_rig().await;
     let (status, reply) = rig.post("/api/sendText", &text_body()).await;
     assert_eq!(status, StatusCode::CREATED, "{reply}");

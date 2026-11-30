@@ -23,7 +23,7 @@ pub const ADMIN_KEY: &str = "5f1c0ab7d9e24c6e8b3a41f7c2d09e86a1b4c7d3e5f60812934
 
 pub fn config(overrides: &[(&str, &str)]) -> Config {
     let mut env: HashMap<String, String> = HashMap::new();
-    env.insert("WAHA_API_KEY".to_owned(), ADMIN_KEY.to_owned());
+    env.insert("FASTWA_API_KEY".to_owned(), ADMIN_KEY.to_owned());
     env.insert(
         "FASTWA_WEBHOOK_ALLOW".to_owned(),
         "channels:8080".to_owned(),
