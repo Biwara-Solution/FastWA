@@ -19,6 +19,8 @@ A key made through `/api/v2/keys` may send media only through its listed session
 | Upload time | 5 minutes | fixed |
 | Part headers | 8 KB per part | fixed |
 
+A job counts toward the 68 from the moment its `json` part is read, and takes one of the 4 running places only after the file has arrived and is checked, so slow uploads never hold a running place. The session's share of 8 is taken before the job is counted.
+
 The file is written to the spool encrypted, in 64 KB chunks, under a key made for that one request and kept in memory. The spool file is deleted when the request ends, whether the send worked or not.
 
 ## GET /api/files/{token}

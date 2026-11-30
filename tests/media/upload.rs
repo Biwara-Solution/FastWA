@@ -426,32 +426,47 @@ async fn the_same_idempotency_key_sends_once() {
     assert!(headers_one.get("retry-after").is_none());
 }
 
+fn stalled_upload(rig: &Rig, session: &str, file: &[u8]) -> tokio::task::JoinHandle<()> {
+    let mut declared = meta(file);
+    declared["session"] = json!(session);
+    let body = stalling(&json_part(&declared));
+    let router = rig.router.clone();
+    tokio::spawn(async move {
+        let _ = router
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v2/send/media")
+                    .header("X-Api-Key", ADMIN_KEY)
+                    .header(
+                        "Content-Type",
+                        format!("multipart/form-data; boundary={BOUNDARY}"),
+                    )
+                    .body(body)
+                    .unwrap(),
+            )
+            .await;
+    })
+}
+
+async fn upload_for(rig: &Rig, session: &str, file: &[u8]) -> (StatusCode, HeaderMap, Value) {
+    let mut declared = meta(file);
+    declared["session"] = json!(session);
+    let body = upload(&declared, file, &sha256_hex(file));
+    post_body(rig, Body::from(body), &[]).await
+}
+
 #[tokio::test]
 async fn the_69th_concurrent_job_is_429() {
     let rig = working_rig().await;
     let file = jpeg(2000);
-    let first_frame = json_part(&meta(&file));
-    let mut held = Vec::new();
-    for _ in 0..68 {
-        let router = rig.router.clone();
-        let body = stalling(&first_frame);
-        held.push(tokio::spawn(async move {
-            router
-                .oneshot(
-                    Request::builder()
-                        .method(Method::POST)
-                        .uri("/api/v2/send/media")
-                        .header("X-Api-Key", ADMIN_KEY)
-                        .header(
-                            "Content-Type",
-                            format!("multipart/form-data; boundary={BOUNDARY}"),
-                        )
-                        .body(body)
-                        .unwrap(),
-                )
-                .await
-        }));
+    let names: Vec<String> = (0..10).map(|number| format!("s{number}")).collect();
+    for name in &names {
+        rig.working_session(name).await;
     }
+    let held: Vec<_> = (0..68)
+        .map(|index| stalled_upload(&rig, &names[index / 8], &file))
+        .collect();
     for _ in 0..500 {
         if rig.state.media_jobs.in_system() == 68 {
             break;
@@ -460,10 +475,37 @@ async fn the_69th_concurrent_job_is_429() {
     }
     assert_eq!(rig.state.media_jobs.in_system(), 68);
 
-    let (status, headers, reply) = post_body(&rig, Body::empty(), &[]).await;
+    let (status, headers, reply) = upload_for(&rig, &names[9], &file).await;
 
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{reply}");
     assert!(headers.get("retry-after").is_some());
+    for task in held {
+        task.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_ninth_upload_of_one_session_is_429_while_another_session_is_still_admitted() {
+    let rig = working_rig().await;
+    rig.working_session("beta").await;
+    let file = jpeg(2000);
+    let held: Vec<_> = (0..8)
+        .map(|_| stalled_upload(&rig, "alpha", &file))
+        .collect();
+    for _ in 0..500 {
+        if rig.state.media_jobs.in_system() == 8 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(rig.state.media_jobs.in_system(), 8);
+
+    let (ninth, headers, _) = upload_for(&rig, "alpha", &file).await;
+    let (other, _, reply) = upload_for(&rig, "beta", &file).await;
+
+    assert_eq!(ninth, StatusCode::TOO_MANY_REQUESTS);
+    assert!(headers.get("retry-after").is_some());
+    assert_eq!(other, StatusCode::CREATED, "{reply}");
     for task in held {
         task.abort();
     }

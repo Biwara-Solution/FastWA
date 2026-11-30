@@ -49,7 +49,6 @@ impl Drop for Counted<'_> {
 }
 
 pub struct Admitted<'a> {
-    _slot: SemaphorePermit<'a>,
     _counted: Counted<'a>,
 }
 
@@ -116,17 +115,18 @@ impl MediaJobs {
         self.in_system.load(Ordering::SeqCst)
     }
 
-    pub async fn admit(&self) -> Result<Admitted<'_>, ApiError> {
+    pub fn admit(&self) -> Result<Admitted<'_>, ApiError> {
         if self.in_system.fetch_add(1, Ordering::SeqCst) >= self.limit {
             self.in_system.fetch_sub(1, Ordering::SeqCst);
             return Err(ApiError::RateLimited(RETRY_AFTER));
         }
-        let counted = Counted(&self.in_system);
-        let slot = self.slots.acquire().await.map_err(|_| ApiError::Internal)?;
         Ok(Admitted {
-            _slot: slot,
-            _counted: counted,
+            _counted: Counted(&self.in_system),
         })
+    }
+
+    pub async fn run(&self) -> Result<SemaphorePermit<'_>, ApiError> {
+        self.slots.acquire().await.map_err(|_| ApiError::Internal)
     }
 }
 
@@ -253,7 +253,6 @@ async fn send_streamed(
         return Err(ApiError::PayloadTooLarge);
     }
     state.ensure_accepting()?;
-    let _admitted = state.media_jobs.admit().await?;
     let mut parts = Parts::new(request.into_body(), &boundary);
 
     expect_part(&mut parts, "json").await?;
@@ -267,6 +266,7 @@ async fn send_streamed(
         .take_send_token(&caller.id, session.as_str())
         .map_err(ApiError::RateLimited)?;
     let _share = state.media_jobs.claim(&session)?;
+    let _admitted = state.media_jobs.admit()?;
     let file_name = clean_file_name(meta.file_name)?;
 
     expect_part(&mut parts, "file").await?;
@@ -334,6 +334,7 @@ async fn deliver(
     outgoing: Outgoing,
 ) -> Reply {
     state.spool.finish(file)?;
+    let _running = state.media_jobs.run().await?;
     let prepared = prepare(
         &*state.spool,
         &*state.converter,
@@ -436,13 +437,13 @@ async fn send_legacy(
         (None, None) => return Err(ApiError::Invalid("file.data is required".into())),
     };
     state.ensure_accepting()?;
-    let _admitted = state.media_jobs.admit().await?;
     let session = working_session(&state, &request.session).await?;
     state
         .auth
         .take_send_token(&caller.id, session.as_str())
         .map_err(ApiError::RateLimited)?;
     let _share = state.media_jobs.claim(&session)?;
+    let _admitted = state.media_jobs.admit()?;
     let file_name = clean_file_name(request.file.filename)?;
     let mut files = SpoolFiles::new(state.spool.clone());
     let file = files.create()?;
