@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-label="FastWA by Biwara Solution: a headless WhatsApp gateway in one Rust binary">
   <rect width="1280" height="320" rx="24" fill="#0D0D0D"/>
   <rect x="0.5" y="0.5" width="1279" height="319" rx="23.5" fill="none" stroke="#292929"/>
-  <g fill="#217AFF" transform="translate(130 96) skewX(-15) scale(0.92)">
+<g fill="#217AFF" transform="translate(141 70) skewX(-15) scale(0.92)">
     <path d="M0 0 L108 0 L126 22 L118 40 L0 40 Z"/>
-    <path d="M0 50 L40 50 L40 136 L0 136 Z"/>
+    <path d="M0 50 L40 50 L40 184 L0 184 Z"/>
     <path d="M50 74 L104 74 L96 106 L50 106 Z"/>
   </g>
   <text x="276" y="150" font-family="Geist, Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="88" font-weight="600" fill="#F4F4F2" letter-spacing="-2">FastWA</text>
