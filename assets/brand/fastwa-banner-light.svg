@@ -1,7 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-label="FastWA by Biwara Solution: a headless WhatsApp gateway in one Rust binary">
   <rect width="1280" height="320" rx="24" fill="#FFFFFF"/>
   <rect x="0.5" y="0.5" width="1279" height="319" rx="23.5" fill="none" stroke="#C9C9C3"/>
-  <path d="M0 0 L104 0 L94 34 L36 34 L36 56 L84 56 L75 88 L36 88 L36 124 L0 124 Z" fill="#217AFF" transform="translate(140 98) skewX(-15)"/>
+  <g fill="#217AFF" transform="translate(130 96) skewX(-15) scale(0.92)">
+    <path d="M0 0 L108 0 L126 22 L118 40 L0 40 Z"/>
+    <path d="M0 50 L40 50 L40 136 L0 136 Z"/>
+    <path d="M50 74 L104 74 L96 106 L50 106 Z"/>
+  </g>
   <text x="276" y="150" font-family="Geist, Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="88" font-weight="600" fill="#0E0E0E" letter-spacing="-2">FastWA</text>
   <text x="276" y="200" font-family="Geist, Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" font-weight="400" fill="#4A4A4A">One Rust binary. Many WhatsApp sessions. <tspan fill="#217AFF" font-weight="600">Sends once.</tspan></text>
   <text x="276" y="246" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#5C5C5C">Sessions · Sending · Media · Webhooks · Scoped keys · Backups · MCP</text>
