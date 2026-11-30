@@ -158,12 +158,10 @@
 - Release: Trivy runs with `--ignore-unfixed`. Without it the image reports 35 HIGH or CRITICAL
   findings (for example `zlib1g` CVE-2023-45853, `will_not_fix` in Debian 12), so the gate would
   block every release. Review the unfixed list at each release and drop the flag if the base changes.
-- Release: the arm64 build runs under QEMU on an amd64 runner, so a cold arm64 build is slow. The
-  cache scopes keep later releases quick. A native arm64 runner is the next step if cold builds hurt.
 - Release: actions are pinned to commits, and the base images and Trivy to digests, which Dependabot or
   Renovate must bump. No bot is configured yet.
 - Release: ran as v1.0.0, v1.0.1 and v1.0.2; the image Wavely's stack pins by digest was pushed by it.
-- Drills: nothing has run against a live container. The crash drill uses the messages route as the
+- Drills: the crash and soak drills have not run against a live container (the image drill runs in `checks.yml`). The crash drill uses the messages route as the
   oracle for ids seen before a kill, which needs the inbound hook to record the person's own-chat
   messages there. If it does not, read the ids from a receiver that answers `503` first instead.
 - `fastwa-core::duration` media: a voice note is sent without a waveform, because computing one needs the decoded

@@ -483,9 +483,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures",
@@ -553,6 +553,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "enumflags2"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef"
+dependencies = [
+ "enumflags2_derive",
+]
+
+[[package]]
+name = "enumflags2_derive"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "errno"
 version = "0.3.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -602,7 +622,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fastwa-core"
-version = "0.1.0"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "hmac",
@@ -611,6 +631,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "tokio",
+ "tracing",
  "zeroize",
 ]
 
@@ -629,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "fastwa-server"
-version = "0.1.0"
+version = "1.0.2"
 dependencies = [
  "aes-gcm",
  "async-trait",
@@ -642,6 +663,7 @@ dependencies = [
  "getrandom 0.4.3",
  "http-body-util",
  "image",
+ "landlock",
  "libc",
  "png",
  "qrcode",
@@ -661,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "fastwa-store"
-version = "0.1.0"
+version = "1.0.2"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -677,12 +699,13 @@ dependencies = [
  "subtle",
  "thiserror",
  "tokio",
+ "tracing",
  "zeroize",
 ]
 
 [[package]]
 name = "fastwa-whatsapp"
-version = "0.1.0"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -694,6 +717,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-websockets",
+ "tracing",
  "ureq",
  "whatsapp-rust",
 ]
@@ -1086,6 +1110,17 @@ checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
 dependencies = [
  "cfg-if",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "landlock"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03795bb5dba9d001e861618f7301289e3ad0bb146d0a8192ff5fd8b06d069087"
+dependencies = [
+ "enumflags2",
+ "libc",
+ "thiserror",
 ]
 
 [[package]]

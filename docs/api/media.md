@@ -112,7 +112,7 @@ Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
 | `409` | The key is `pending` or `unknown`. |
 | `413` | `size` is above the limit, `Content-Length` is far above the limit, the `json` part is larger than 64 KB, or the file part is longer than `size`. |
 | `422` | The `json` part does not fit the shape, the file is shorter than `size`, the digest does not match, the file is empty, its type is not allowed for the kind, a video cannot be converted (ffmpeg could not read it, or ran past its time or size limit), an image is above 40 megapixels, or the session is not `WORKING`. |
-| `429` | 4 jobs are running and 64 are waiting, the session already holds 8 jobs, a video conversion is already running, or the key reached its daily send cap. `Retry-After` gives seconds. |
+| `429` | 4 jobs are running and 64 are waiting, the session already holds 8 jobs, the key sent more than its share to this session, a video conversion is already running, or the key reached its daily send cap. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the send, or the connection failed. |
 | `503` | The spool is full, the worker is above its memory or disk limit, or a video conversion needs more memory than the container has free (320 MiB; see [Container size](../configuration.md#container-size)). |
 
@@ -151,6 +151,6 @@ Response `201` is the same as `POST /api/v2/send/media`.
 | `409` | The key is `pending` or `unknown`. |
 | `413` | The decoded file is above the limit. |
 | `422` | A field is missing or not valid, `file.data` is not base64, `file.url` is given, the file is empty, its type is not allowed for the route, a video cannot be converted, an image is above 40 megapixels, or the session is not `WORKING`. |
-| `429` | 4 jobs are running and 64 are waiting, the session already holds 8 jobs, a video conversion is already running, or the key reached its daily send cap. `Retry-After` gives seconds. |
+| `429` | 4 jobs are running and 64 are waiting, the session already holds 8 jobs, the key sent more than its share to this session, a video conversion is already running, or the key reached its daily send cap. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the send, or the connection failed. A failure while staging or uploading the file is recorded `failed` with code `0`, because nothing reached the recipient. |
 | `503` | The spool is full, the worker is above its memory or disk limit, or a video conversion needs more memory than the container has free (320 MiB; see [Container size](../configuration.md#container-size)). |

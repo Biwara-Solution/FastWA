@@ -55,6 +55,7 @@ Response `201`:
 | `404` | The session does not exist or is `STOPPED`. |
 | `409` | The key is `pending` or `unknown`. |
 | `422` | `session`, `chatId` or `text` is missing or not valid, `text` is empty, or the session is not `WORKING`. |
+| `429` | The key sent more than its share to this session. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the send, or the connection failed. A refusal puts `server returned error <code>` in `message`: `463` is the restriction on messaging new contacts and `475` is the message cap. Wavely finds both by that text. The key is recorded `failed` and the same key answers the same error. |
 
 ## POST /api/sendSeen

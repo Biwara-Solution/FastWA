@@ -119,7 +119,7 @@ If no key that opens the store can be found, its sessions cannot be recovered. T
 
 WhatsApp unlinks a device when its owner removes it on the phone, and it restricts or bans accounts on its own terms. A worker moves such a session to `FAILED` and stops reconnecting. Many at once point at a shared cause, not at one account.
 
-Signs: `FastwaSessionsNotWorking` fires, `fastwa_sessions{status="FAILED"}` jumps, and Wavely receives a `session.status` event with status `FAILED` for each session. Each event and each session object carries a `reason`; the values are in [sessions.md](api/sessions.md). `logged_out`, `banned` and `account_locked` mean the session stopped reconnecting; the others retry on their own.
+Signs: `FastwaSessionsNotWorking` fires, `fastwa_sessions{status="FAILED"}` jumps, and Wavely receives a `session.status` event with status `FAILED` for each session. Each event and each session object carries a `reason`; the values are in [sessions.md](api/sessions.md). `logged_out`, `banned`, `account_locked` and `stream_replaced` mean the session stopped reconnecting (start a `stream_replaced` one again once the other login is gone); the others retry on their own.
 
 1. List them with `curl -s "$WORKER/api/sessions?all=true" -H "X-Api-Key: $ADMIN_KEY"` and group them by `reason`. Sessions with status `STOPPED` were stopped on purpose and are not part of the incident.
 2. Rule out the worker. If the `FAILED` sessions share a proxy, the proxy is the cause: a session with a proxy never connects directly and retries through the proxy only. Fix the proxy, then call `POST /api/sessions/{name}/restart` for a few sessions at a time.
@@ -204,7 +204,7 @@ At the first start after migration `0016`, a store created before `auto_vacuum` 
 
 ## Upgrades that drop rows
 
-Migrations run when the worker opens the store. Two of them delete rows because the new code cannot read the old format. No production worker held rows in that format when they were written. Take a snapshot first, as for any upgrade.
+Migrations run when the worker opens the store. Several of them delete rows: `0010`, `0011`, `0014` and `0015` because the new code cannot read the old format, and `0017` because it removes the rows of sessions that no longer exist. No production worker held rows in that format when they were written. Take a snapshot first, as for any upgrade.
 
 - `0014_sends_by_key.sql` empties the send ledger. Its rows had no API key or session, so a replay under the new rules could not match them. A send that was `pending` is not settled at start, and a key that was `sent` can be used again.
 - `0016_hot_path_indexes.sql` deletes nothing. It builds four indexes in one transaction at start, and the writer is not available while it runs. Rehearse it on a restored snapshot: on a store that holds 7 days of recent ids and sends, it takes minutes, so deploy it in the restart window the upgrade already needs.

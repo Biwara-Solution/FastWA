@@ -85,7 +85,7 @@ The status names match WAHA's, so Wavely's `session.status` handling needs no ch
 - **No history sync.** The engine asks WhatsApp for no history and drops any it sends. Wavely never reads it.
 - **Small connection buffers.** WebSocket read and write buffers of 16 KB instead of the usual 128 KB defaults, and rustls buffers capped to match. WhatsApp frames are small; a large frame is read in more steps, not refused.
 - **Only the features Wavely uses.** whatsapp-rust is built with default features off and only messaging, media, presence and SQLite storage turned on; no calls, newsletters or status code is compiled in.
-- **Bounded everything.** Every channel and queue has a fixed capacity; a full queue spills to SQLite or applies backpressure, never grows.
+- **Bounded everything.** Every channel and queue has a fixed capacity; a full queue spills to SQLite or applies backpressure, never grows. The one exception is the store writer's queue, which is bounded by the callers that await it (R15).
 - **Allocator.** glibc malloc with `MALLOC_ARENA_MAX=2`, which the image sets. The soak chose it: with the default arenas the process grew about 34 MB a minute, with two it held flat (see [operations.md](operations.md#soak)). mimalloc was the first choice and is not used; changing the allocator voids those soak numbers.
 - **Disk, not RAM, for bytes.** Media is streamed through 64 KB buffers to an encrypted spool file; no file is held whole in memory.
 - **Measure, then cut.** The soak test runs with a heap profiler and reports bytes per session by owner. If whatsapp-rust's per-client caches are the largest share, they move into the worker's shared budget through a patch sent upstream, which takes a session from about 3 MB to about 1 to 2 MB. If they are not, nothing more is done: the rest is not worth a fork.
@@ -224,7 +224,7 @@ A FastWA worker is reachable only from `cmd/channels` on the private `wa-workers
 | SSRF | the engine never fetches a URL a request supplies; media arrives as a stream. The only outbound calls are WhatsApp, the webhook URL and an optional proxy |
 | Abuse | per-key rate limits; a per-(key, session) send bucket as a backstop to Wavely's dispatcher (`FASTWA_SEND_RATE_PER_SECOND` and `FASTWA_SEND_BURST`); 463 and 475 from WhatsApp surface unchanged |
 | Container | non-root user 10001, read-only root filesystem, `/data` the only writable volume, `cap_drop: ALL`, `no-new-privileges`, PID limit 256, default seccomp, memory limit set by the provisioner |
-| Code | Rust with `#![forbid(unsafe_code)]` in every FastWA crate, `cargo deny` for licences and advisories, `cargo audit` in CI, fuzz targets for every request decoder |
+| Code | Rust with `#![forbid(unsafe_code)]` in every FastWA crate, `cargo deny` for licences and advisories, `cargo deny` for advisories in CI, fuzz targets for every request decoder |
 | Supply chain | pinned base image by digest, SBOM and SLSA provenance attached, image signed with cosign keyless, Trivy scan blocks a release on HIGH or CRITICAL |
 | Logs | JSON; no bodies, captions, phone numbers, keys or tokens; chat ids hashed; request id on every line |
 
@@ -306,7 +306,7 @@ FastWA/
     support/           fake Protocol, fake clock, a webhook sink, fixtures
     compat/            Wavely's adapter fixtures replayed against v1
     sessions/  pairing/  sending/  messages/  media/  contacts/  presence/  webhooks/  security/  mcp/
-    drills/            crash, restart and soak runs, ignored by default, run nightly
+    drills/            crash, restart and soak runs, ignored by default, run by hand
   docs/
     api/               one page per API group
     mcp.md  operations.md  security.md  configuration.md
@@ -338,7 +338,7 @@ One commit per plan task, Conventional Commits (`feat(sessions): start limiter`)
 
 A tag `v1.2.3` on FastWA's main branch produces `ghcr.io/biwara-solution/fastwa:1.2.3` for amd64 and arm64, signed and scanned; Wavely pins it by digest.
 
-- **Dockerfile:** a multi-stage build. `rust:1-slim` with `cargo-chef` caches dependencies and builds both binaries in release mode with LTO and one codegen unit. The runtime stage is `debian:bookworm-slim` pinned by digest, with only CA certificates, tini and a static ffmpeg build, running as user 10001. Expected image size is about 90 MB, most of it ffmpeg.
+- **Dockerfile:** a multi-stage build. `cargo-chef` on the pinned Rust slim image caches dependencies and builds both binaries in release mode with LTO and one codegen unit. The runtime stage is `debian:bookworm-slim` pinned by digest, with only CA certificates, tini and a static ffmpeg build, running as user 10001. Expected image size is about 90 MB, most of it ffmpeg.
 - **Entrypoint:** `fastwa` by default; `fastwa-mcp` is a second command in the same image.
 - **CI on every pull request and push to main or development:** fmt, clippy with all features, tests, a fuzz check, `cargo deny` (which reads the advisory database) and a Docker build without push followed by the image drill, every cargo command with `--locked`. Docs and deploy files do not skip it: the parity tests read them.
 - **Release workflow on a tag:** build both architectures with Buildx, push to GHCR with the version tag and the digest, attach an SBOM and SLSA provenance, sign with cosign keyless through GitHub's OIDC, scan the pushed digest with Trivy and fail on HIGH or CRITICAL before the version tag exists.

@@ -49,6 +49,8 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -W clippy::pedantic
 cargo test --workspace --locked
 cargo deny check
+cargo fmt --manifest-path fuzz/Cargo.toml --check
+cargo check --manifest-path fuzz/Cargo.toml --locked
 ```
 
 The gate needs Linux: `fastwa-server` links `landlock` and `seccompiler`, which do not build on Windows or macOS. On any other host run it in the gate container, `sh gate/run.sh`, which builds `gate/Dockerfile` (the pinned `rust:1.99.1` with rustfmt, clippy and cargo-deny), mounts the repository and keeps `target` on a Docker volume.
