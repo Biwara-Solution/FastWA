@@ -6,6 +6,7 @@ pub mod channels;
 pub mod domain;
 pub mod duration;
 pub mod events;
+pub mod group_events;
 pub mod groups;
 pub mod media;
 pub mod messages;
