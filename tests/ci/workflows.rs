@@ -84,9 +84,9 @@ fn the_nightly_fuzz_runs_only_when_the_code_changed() {
 }
 
 #[test]
-fn the_pull_request_gate_skips_docs_and_cancels_what_it_replaces() {
+fn the_pull_request_gate_runs_on_every_change_and_cancels_what_it_replaces() {
     let checks = fs::read_to_string(root().join(".github/workflows/checks.yml")).unwrap();
-    assert!(checks.contains("paths-ignore"));
+    assert!(!checks.contains("paths-ignore"));
     assert!(checks.contains("cancel-in-progress: true"));
     assert!(checks.contains("--all-features"));
     assert!(checks.contains("fuzz/Cargo.toml"));

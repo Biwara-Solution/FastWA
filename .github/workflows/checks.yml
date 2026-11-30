@@ -2,10 +2,8 @@ name: checks
 on:
   workflow_call:
   pull_request:
-    paths-ignore: ["docs/**", "**/*.md", "deploy/**"]
   push:
     branches: [main, development]
-    paths-ignore: ["docs/**", "**/*.md", "deploy/**"]
 permissions:
   contents: read
 jobs:
