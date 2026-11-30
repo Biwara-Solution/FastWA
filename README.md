@@ -17,7 +17,7 @@ export FASTWA_MASTER_KEY=$(openssl rand -hex 32)
 docker run -d --name fastwa -p 3000:3000 -v fastwa-data:/data \
   --tmpfs /scratch:size=128m,uid=10001,mode=0700 \
   -e FASTWA_API_KEY -e FASTWA_MASTER_KEY \
-  ghcr.io/biwara-solution/fastwa:2.0.0
+  ghcr.io/biwara-solution/fastwa:1.1.0
 ```
 
 Check that it is up, create a session and fetch its QR code:
@@ -84,7 +84,8 @@ Every route except `/ping`, `/healthz` and `/readyz` needs an `X-Api-Key` header
 | [Sending](docs/api/sending.md) | text, seen, typing, send status by idempotency key |
 | [Media](docs/api/media.md) | image, video, voice and file sends, streamed upload, received files |
 | [Messages](docs/api/messages.md) | edit, delete, recent message ids |
-| [Contacts](docs/api/contacts.md) | number check, profile picture, LID lookup |
+| [Contacts](docs/api/contacts.md) | number check, profile picture, LID lookup in both directions |
+| [Groups](docs/api/groups.md) | participant list of a group |
 | [Presence](docs/api/presence.md) | subscribe and read |
 | [Webhooks](docs/api/webhooks.md) | the events FastWA sends, signing, retries, dead letters |
 | [Keys](docs/api/keys.md) | authentication, scoped keys, rotation, unseal, backup |
@@ -94,7 +95,7 @@ Other pages: [operations and runbooks](docs/operations.md), [security](docs/secu
 
 ## What it does and does not do
 
-- Groups, channels, status posts, labels and calls are not there, and group events are never sent. There is no dashboard and no Swagger page.
+- It implements only the routes Wavely and the alert relay use. Groups work in three ways: text and image sends to a group chat id, `message` and `message.any` webhook events for text messages in a group (with `participant`), and the participant list of a group. Group admin, group creation, joining a group, group events other than messages, channels, status posts, labels and calls are not there. There is no dashboard and no Swagger page.
 - `GET /api/server/version` answers `"engine": "FASTWA"` and lists the features the worker supports.
 - A send takes an `Idempotency-Key`. The same key never sends twice, and `GET /api/v2/sends/{key}` tells whether a send that timed out went out.
 - Message text is never stored. The history route returns ids and times with empty bodies.

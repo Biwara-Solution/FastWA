@@ -155,3 +155,41 @@ async fn a_lid_lookup_refuses_ids_that_are_not_lids_and_sessions_that_are_not_wo
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {body}");
     }
 }
+
+#[tokio::test]
+async fn a_phone_resolves_to_its_lid_or_to_null() {
+    let rig = working_rig().await;
+    rig.protocol
+        .know_lid(&chat("628000000001@c.us"), chat("123123123@lid"));
+    let expected = json!({"lid": "123123123@lid", "pn": "628000000001@c.us"});
+    for path in [
+        "/api/alpha/lids/pn/628000000001",
+        "/api/alpha/lids/pn/628000000001%40c.us",
+    ] {
+        let (status, body) = rig.get(path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(body, expected, "{path}");
+    }
+    assert!(rig.protocol.calls().contains(&Call::LookupLid {
+        session: name("alpha"),
+        id: chat("628000000001@c.us"),
+    }));
+
+    let (status, unknown) = rig.get("/api/alpha/lids/pn/628000000002").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(unknown, json!({"lid": null, "pn": "628000000002@c.us"}));
+}
+
+#[tokio::test]
+async fn a_phone_lookup_refuses_ids_that_are_not_phones_and_sessions_that_are_not_working() {
+    let rig = working_rig().await;
+    for path in [
+        "/api/alpha/lids/pn/123123123%40lid",
+        "/api/alpha/lids/pn/62800",
+        "/api/alpha/lids/pn/not-a-number",
+        "/api/ghost/lids/pn/628000000001",
+    ] {
+        let (status, body) = rig.get(path).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {body}");
+    }
+}

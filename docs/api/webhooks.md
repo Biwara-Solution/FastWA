@@ -68,7 +68,27 @@ Message ids in payloads read `{fromMe}_{chat}_{id}`. On `message`, `message.any`
 | `presence.update` | A contact's presence changes. | `id`, `presences[]` with `participant`, `lastKnownPresence` (`offline`, `online`, `typing`, `recording`, `paused`) and `lastSeen` null |
 | `session.status` | The session changes status. | `name`, `status` (`STOPPED`, `STARTING`, `SCAN_QR_CODE`, `WORKING`, `FAILED`), `statuses[]` with the new status and its time, and `reason` when the status is `FAILED` (see the values in [sessions.md](sessions.md)) |
 
-Only direct chats produce events. Group, channel, broadcast and status chats are dropped before anything is stored. Events the session's `events` list does not name are dropped when they come up for delivery, and so is every event of a session with no webhook. An empty `events` list means all eight.
+Direct chats produce every event. A group chat produces only `message` and `message.any`, for a text message, as described below. Channel, broadcast and status chats, and every other group event, are dropped before anything is stored. Events the session's `events` list does not name are dropped when they come up for delivery, and so is every event of a session with no webhook. An empty `events` list means all eight.
+
+### Group messages
+
+A text message in a group is queued as `message` (and `message.any`) with the same envelope as a direct message and these differences in `payload`:
+
+```json
+{
+  "id": "false_120363000000000001@g.us_3EB0A1B2C3D4E5F60718",
+  "timestamp": 1795939200,
+  "from": "120363000000000001@g.us",
+  "to": "628000000001@c.us",
+  "fromMe": false,
+  "participant": "202323578073217@lid",
+  "body": "approve 1a2b3c4d",
+  "hasMedia": false,
+  "_data": {"notifyName": "Budi"}
+}
+```
+
+`from` is the group id. `participant` is the sender: `<digits>@c.us` or `<id>@lid`, whichever WhatsApp used for that message. Map a LID to a number with `GET /api/{session}/lids/{id}`. `_data.notifyName` is the sender's WhatsApp name and is absent when WhatsApp sent none. A message sent from the linked account itself has `fromMe` true, only a `message.any` event, and, as for direct chats, `from` is the account and `to` is the group. A group message without text (media, reaction, edit, delete) produces no event. Events of one group are delivered in order, like the events of one direct chat. The signing headers are the same as for every event.
 
 A `message` or `message.any` for a photo, video, voice note or document has `hasMedia` true. The worker queues the event, downloads and decrypts the file, and sends the event only once the download has ended. When that works, the payload carries `media`:
 

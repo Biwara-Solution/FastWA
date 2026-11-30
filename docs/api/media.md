@@ -4,6 +4,8 @@ Send images, video, voice notes and documents, and read the files that arrive. E
 
 Every send needs a session in status `WORKING`. A session that does not exist or is `STOPPED` answers `404`. A session in any other status answers `422`.
 
+`chatId` of a send may be a group id such as `120363000000000001@g.us`; the media goes to the group.
+
 A send takes an optional `Idempotency-Key` header with the same rules as `POST /api/sendText`; see [sending.md](sending.md).
 
 A key made through `/api/v2/keys` may send media only through its listed sessions and to its listed recipients, and each media send counts against its `dailySendCap`; a send outside them answers `403`, one over the cap `429`. The same key reads `GET /api/files/{token}` with the `messages:read` scope, only for files that arrived on its sessions and in a chat of its recipients. See [keys.md](keys.md#scoped-keys).

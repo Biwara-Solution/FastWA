@@ -101,6 +101,11 @@ validated_string!(ChatId, InvalidChatId, is_chat_id);
 
 impl ChatId {
     #[must_use]
+    pub fn is_group(&self) -> bool {
+        self.0.ends_with("@g.us")
+    }
+
+    #[must_use]
     pub fn is_direct(&self) -> bool {
         self.0
             .split_once('@')

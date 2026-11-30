@@ -95,6 +95,12 @@ fn envelope(
     }
 }
 
+struct Content<'a> {
+    body: &'a str,
+    media: Option<&'a MediaRef>,
+    sender: Option<(&'a ChatId, &'a str)>,
+}
+
 fn message_payload(
     me: Option<&Me>,
     from_me: bool,
@@ -152,9 +158,23 @@ fn message_events(
     chat: &ChatId,
     from_me: bool,
     timestamp_secs: u64,
-    (body, media): (&str, Option<&MediaRef>),
+    content: &Content<'_>,
 ) -> Vec<OutboxEvent> {
-    let payload = message_payload(me, from_me, chat, id, timestamp_secs, body, media);
+    let mut payload = message_payload(
+        me,
+        from_me,
+        chat,
+        id,
+        timestamp_secs,
+        content.body,
+        content.media,
+    );
+    if let Some((participant, push_name)) = content.sender {
+        payload["participant"] = json!(participant.as_str());
+        if !push_name.is_empty() {
+            payload["_data"] = json!({"notifyName": push_name});
+        }
+    }
     let names: &[&str] = if from_me {
         &["message.any"]
     } else {
@@ -374,7 +394,32 @@ pub fn outbox_events(
             chat,
             *from_me,
             *timestamp_secs,
-            (text.as_ref().map_or("", Redacted::expose), media.as_ref()),
+            &Content {
+                body: text.as_ref().map_or("", Redacted::expose),
+                media: media.as_ref(),
+                sender: None,
+            },
+        ),
+        ProtocolEvent::GroupMessage {
+            id,
+            chat,
+            participant,
+            from_me,
+            timestamp_secs,
+            text,
+            push_name,
+        } => message_events(
+            session,
+            me,
+            id,
+            chat,
+            *from_me,
+            *timestamp_secs,
+            &Content {
+                body: text.expose(),
+                media: None,
+                sender: Some((participant, push_name.expose())),
+            },
         ),
         ProtocolEvent::Ack { id, chat, level } => ack_events(session, me, id, chat, *level, now),
         ProtocolEvent::Edited {

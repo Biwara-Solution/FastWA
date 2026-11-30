@@ -138,6 +138,16 @@ const RULES: &[(&str, &str, Rule)] = &[
     ),
     ("GET", "/api/{session}/lids/{id}", bound("contacts:read")),
     (
+        "GET",
+        "/api/{session}/lids/pn/{phone}",
+        bound("contacts:read"),
+    ),
+    (
+        "GET",
+        "/api/{session}/groups/{chat}/participants/v2",
+        bound("contacts:read"),
+    ),
+    (
         "POST",
         "/api/{session}/presence/{chat}/subscribe",
         bound("presence:read"),

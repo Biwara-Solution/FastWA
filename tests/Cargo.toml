@@ -79,6 +79,10 @@ name = "contacts"
 path = "contacts/main.rs"
 
 [[test]]
+name = "groups"
+path = "groups/main.rs"
+
+[[test]]
 name = "presence"
 path = "presence/main.rs"
 

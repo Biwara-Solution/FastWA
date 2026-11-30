@@ -28,7 +28,7 @@ A request that was in flight when the worker stopped leaves its key `pending`. A
 
 ## POST /api/sendText
 
-Sends a text message.
+Sends a text message. `chatId` is a contact (`628000000000@c.us`) or a group (`120363000000000001@g.us`). For a group, `to` in the response is the group id.
 
 Request:
 
