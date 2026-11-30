@@ -21,7 +21,7 @@ pub fn hex(bytes: &[u8]) -> String {
     })
 }
 
-fn waha_id(from_me: bool, chat: &ChatId, id: &MessageId) -> String {
+fn wire_message_id(from_me: bool, chat: &ChatId, id: &MessageId) -> String {
     format!("{from_me}_{chat}_{id}")
 }
 
@@ -106,7 +106,7 @@ fn message_payload(
 ) -> Value {
     let (from, to) = sides(from_me, chat, me);
     let mut payload = json!({
-        "id": waha_id(from_me, chat, id),
+        "id": wire_message_id(from_me, chat, id),
         "timestamp": timestamp_secs,
         "from": from,
         "to": to,
@@ -187,7 +187,7 @@ fn ack_events(
 ) -> Vec<OutboxEvent> {
     let (ack, ack_name) = ack_number(level);
     let payload = json!({
-        "id": waha_id(true, chat, id),
+        "id": wire_message_id(true, chat, id),
         "from": chat.as_str(),
         "to": null,
         "participant": null,
@@ -301,7 +301,7 @@ fn reaction_events(
         "fromMe": from_me,
         "reaction": {
             "text": emoji,
-            "messageId": waha_id(target_from_me, chat, id),
+            "messageId": wire_message_id(target_from_me, chat, id),
         },
     });
     vec![envelope(

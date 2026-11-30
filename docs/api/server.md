@@ -52,7 +52,7 @@ Response `200`:
 
 ## GET /api/v2/server/load
 
-Reports what the worker holds and whether it takes new sessions. Wavely reads it to place sessions.
+Reports what the worker holds and whether it takes new sessions. A scheduler can read it to place sessions.
 
 Request: no body.
 
@@ -88,7 +88,7 @@ Needs `X-Api-Key`. Errors: the ones every keyed route can return, listed in [key
 
 ## GET /api/server/version
 
-Tells Wavely which engine it is talking to. Wavely accepts any version at or above `2026.6.1`.
+Tells a client which engine and version it is talking to.
 
 Request: no body.
 
@@ -104,7 +104,7 @@ Response `200`:
 }
 ```
 
-`features` lists what this build serves beyond the WAHA subset. Wavely reads it to choose between routes, for example `media.stream` for streamed uploads. `worker.id` is `WAHA_WORKER_ID` or `null`.
+`features` lists the optional routes this build serves, so a client can choose between routes, for example `media.stream` for streamed uploads. `worker.id` is `FASTWA_WORKER_ID` or `null`.
 
 Needs `X-Api-Key`. Errors: the ones every keyed route can return, listed in [keys.md](keys.md#errors-on-any-route).
 

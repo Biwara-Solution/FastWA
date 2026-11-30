@@ -137,7 +137,7 @@ async fn revoke(
 ) -> Result<StatusCode, ApiError> {
     if id == ADMIN_ID {
         return Err(invalid(
-            "the worker key cannot be revoked; rotate it, or change WAHA_API_KEY and restart",
+            "the worker key cannot be revoked; rotate it, or change FASTWA_API_KEY and restart",
         ));
     }
     if !state.store.revoke_api_key(&id).await? {

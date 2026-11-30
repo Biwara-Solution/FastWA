@@ -1,6 +1,6 @@
 # Pairing
 
-Link a WhatsApp account to a session with a QR code or a pair code. The shapes follow WAHA's auth routes, as far as Wavely uses them. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
+Link a WhatsApp account to a session with a QR code or a pair code. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
 
 Both routes only work while the session is `SCAN_QR_CODE`. Every response, errors included, carries `Cache-Control: no-store`. A QR value and a pair code are never written to a log.
 

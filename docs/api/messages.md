@@ -1,10 +1,10 @@
 # Messages
 
-Edit or delete a message you sent, and list the ids of recent messages in a chat. The shapes follow WAHA's routes, as far as Wavely uses them. Every route needs `X-Api-Key`; see [keys.md](keys.md) for the errors every route can return.
+Edit or delete a message you sent, and list the ids of recent messages in a chat. Every route needs `X-Api-Key`; see [keys.md](keys.md) for the errors every route can return.
 
-Edit and delete need a session in status `WORKING`: a session that does not exist or is `STOPPED` answers `404` at once. A `STARTING` session is waited for up to 10 seconds, as WAHA does, and answers `422` if it does not reach `WORKING`. Any other status answers `422` at once.
+Edit and delete need a session in status `WORKING`: a session that does not exist or is `STOPPED` answers `404` at once. A `STARTING` session is waited for up to 10 seconds and answers `422` if it does not reach `WORKING`. Any other status answers `422` at once.
 
-`{chat}` is a chat id such as `628000000000@c.us`; the `@` may be sent as `%40`. `{id}` is a message id in WAHA's serialized form `true_<chat>_<id>` or the bare id after the last `_`.
+`{chat}` is a chat id such as `628000000000@c.us`; the `@` may be sent as `%40`. `{id}` is a message id in the serialized form `true_<chat>_<id>` or the bare id after the last `_`.
 
 ## PUT /api/{session}/chats/{chat}/messages/{id}
 
@@ -53,7 +53,7 @@ Response `200`:
 ]
 ```
 
-`timestamp` is Unix seconds. The list holds messages sent through `sendText` and messages the session received. The list is empty for a chat with none. Wavely reads the content of a message from its own store, and settles a send it is unsure of through `GET /api/v2/sends/{key}`; see [sending.md](sending.md).
+`timestamp` is Unix seconds. The list holds messages sent through `sendText` and messages the session received. The list is empty for a chat with none. The list never carries message text. A caller settles a send it is unsure of through `GET /api/v2/sends/{key}`; see [sending.md](sending.md).
 
 | Status | When |
 | --- | --- |

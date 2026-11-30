@@ -17,7 +17,7 @@ impl Drop for Container {
 
 fn start(image: &str) -> Container {
     let name = format!("fastwa-image-drill-{}", std::process::id());
-    let admin_key = format!("WAHA_API_KEY={ADMIN_KEY}");
+    let admin_key = format!("FASTWA_API_KEY={ADMIN_KEY}");
     docker(&[
         "run",
         "-d",

@@ -45,8 +45,8 @@ async fn every_answer_carries_a_request_id_and_its_log_lines_carry_it_too() {
     assert_ne!(echoed(&first), echoed(&second));
 
     assert_eq!(
-        echoed(&ping(&rig, Some("wavely-7f3a.9")).await),
-        "wavely-7f3a.9"
+        echoed(&ping(&rig, Some("client-7f3a.9")).await),
+        "client-7f3a.9"
     );
     let too_long = "x".repeat(65);
     for hostile in ["has space", too_long.as_str(), "tab\there", "quote\"in"] {

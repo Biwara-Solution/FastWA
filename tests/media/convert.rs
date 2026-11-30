@@ -339,7 +339,7 @@ fn ffmpeg_stderr(args: &[&str], file: &Path) -> (bool, String) {
 }
 
 #[tokio::test]
-#[ignore = "needs a real ffmpeg and the fastwa binary; see docs/open-work.md"]
+#[ignore = "needs a real ffmpeg and the fastwa binary"]
 async fn a_webm_becomes_a_playable_mp4_inside_the_sandbox() {
     let lab = lab();
     let input = lab.put(&make_webm(lab.scripts.path()));
@@ -360,7 +360,7 @@ async fn a_webm_becomes_a_playable_mp4_inside_the_sandbox() {
 }
 
 #[tokio::test]
-#[ignore = "needs a real ffmpeg and the fastwa binary; see docs/open-work.md"]
+#[ignore = "needs a real ffmpeg and the fastwa binary"]
 async fn a_garbage_file_named_as_webm_is_refused_by_ffmpeg() {
     let lab = lab();
     let input = lab.put(&webm(5000));
@@ -389,7 +389,7 @@ fn run_free(arguments: &[&str]) -> std::process::ExitStatus {
 }
 
 #[test]
-#[ignore = "needs a real ffmpeg and the fastwa binary; see docs/open-work.md"]
+#[ignore = "needs a real ffmpeg and the fastwa binary"]
 fn the_filter_kills_a_process_that_opens_a_socket() {
     let arguments = [
         "-nostdin",
@@ -411,7 +411,7 @@ fn the_filter_kills_a_process_that_opens_a_socket() {
 }
 
 #[test]
-#[ignore = "needs a real ffmpeg and the fastwa binary; see docs/open-work.md"]
+#[ignore = "needs a real ffmpeg and the fastwa binary"]
 fn the_memory_limit_stops_a_huge_frame() {
     let arguments = [
         "-nostdin",

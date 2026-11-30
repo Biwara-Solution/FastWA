@@ -1,6 +1,6 @@
 # Webhooks
 
-FastWA posts each WhatsApp event of a session to the webhook URL in that session's config, in WAHA's envelope, signed with HMAC-SHA512. Wavely's adapter reads these shapes unchanged.
+FastWA posts each WhatsApp event of a session to the webhook URL in that session's config, signed with HMAC-SHA512.
 
 The webhook is set through `config.webhooks` on the session routes; see [sessions.md](sessions.md). FastWA is the sender here, so this page describes the request it sends, the answers it accepts and what it does for each status.
 
@@ -17,7 +17,7 @@ The webhook is set through `config.webhooks` on the session routes; see [session
 | `X-Webhook-Hmac-Algorithm` | `sha512` |
 | `X-Webhook-Hmac-Previous` | only while a webhook key rotation overlaps: the same HMAC-SHA512 keyed with the key that was replaced. See [keys.md](keys.md#rotation). |
 
-The two `X-Webhook-Hmac` headers are left out when the session has no `hmac.key`. WAHA sets `X-Webhook-Timestamp` to the event time; FastWA sets it to the attempt time because each attempt is stamped again.
+The two `X-Webhook-Hmac` headers are left out when the session has no `hmac.key`. `X-Webhook-Timestamp` is the attempt time, not the event time, because each attempt is stamped again.
 
 ```json
 {
@@ -53,7 +53,7 @@ The two `X-Webhook-Hmac` headers are left out when the session has no `hmac.key`
 | `me` | `{"id": "<number>@c.us", "pushName": "..."}`, the linked account. Present on every event queued while the session is `WORKING`, including its own `WORKING` status change. Left out otherwise. |
 | `payload` | Depends on `event`. |
 
-Message ids in payloads read `{fromMe}_{chat}_{id}`, as in WAHA. On `message`, `message.any`, `message.edited`, `message.revoked` and `message.reaction`, `from` or `to` on the side that is the linked account carries the account's own id, the same as `me.id`, as WAHA does. It is `null` only when the worker does not know the account yet, which is outside `WORKING`, and in `message.ack`, where `to` is always `null`.
+Message ids in payloads read `{fromMe}_{chat}_{id}`. On `message`, `message.any`, `message.edited`, `message.revoked` and `message.reaction`, `from` or `to` on the side that is the linked account carries the account's own id, the same as `me.id`. It is `null` only when the worker does not know the account yet, which is outside `WORKING`, and in `message.ack`, where `to` is always `null`.
 
 ## Events
 
@@ -81,7 +81,7 @@ A `message` or `message.any` for a photo, video, voice note or document has `has
 }
 ```
 
-`url` is `WAHA_BASE_URL`, `/api/files/` and a random 128-bit token; see [media.md](media.md). `filename` is the document's name and `null` for other kinds. When the download fails, takes longer than `FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS`, the file does not match the hashes in the message, or the spool is full, `hasMedia` stays true and `media` is `null`: no URL is ever given for a file that was not verified. A download that panics or is aborted releases its event the same way. If the store refuses the release, the worker tries again up to four times, 0.1 s, 0.2 s and 0.4 s apart, and then logs that it gave up. A sweep every 60 seconds releases any event still held after the timeout plus 60 seconds, so no event stays held. A worker that stops during a download releases the events it held at the next start, with `media` `null`: the file's keys are in memory only and never reach the store, so the download cannot be run again after a restart. A message with no media has no `media` field. The caption is the `body`.
+`url` is `FASTWA_BASE_URL`, `/api/files/` and a random 128-bit token; see [media.md](media.md). `filename` is the document's name and `null` for other kinds. When the download fails, takes longer than `FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS`, the file does not match the hashes in the message, or the spool is full, `hasMedia` stays true and `media` is `null`: no URL is ever given for a file that was not verified. A download that panics or is aborted releases its event the same way. If the store refuses the release, the worker tries again up to four times, 0.1 s, 0.2 s and 0.4 s apart, and then logs that it gave up. A sweep every 60 seconds releases any event still held after the timeout plus 60 seconds, so no event stays held. A worker that stops during a download releases the events it held at the next start, with `media` `null`: the file's keys are in memory only and never reach the store, so the download cannot be run again after a restart. A message with no media has no `media` field. The caption is the `body`.
 
 ## What FastWA does with each answer
 

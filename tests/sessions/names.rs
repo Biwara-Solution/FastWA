@@ -101,7 +101,7 @@ fn message_ids() {
 }
 
 #[test]
-fn status_and_engine_use_waha_spelling() {
+fn status_and_engine_use_the_wire_spelling() {
     let spelled = [
         (SessionStatus::Stopped, "\"STOPPED\""),
         (SessionStatus::Starting, "\"STARTING\""),
