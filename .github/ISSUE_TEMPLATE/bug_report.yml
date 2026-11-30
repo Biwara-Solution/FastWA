@@ -1,0 +1,44 @@
+name: Bug report
+description: A request that fails, answers wrongly, or a session that misbehaves.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **Never paste an API key, the master key, a QR value, a pair code, a webhook secret, a phone number or message text.**
+        A security problem goes to [SECURITY.md](https://github.com/Biwara-Solution/FastWA/blob/main/SECURITY.md), not here.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Sessions, Pairing, Sending, Media, Messages, Contacts, Presence, Groups, Webhooks, Keys and unseal, Backup and restore, MCP server, Container and configuration, Documentation]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: FastWA version
+      description: The image tag or the commit you run.
+      placeholder: v1.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: request
+    attributes:
+      label: What you did
+      description: The request (method, path and a body with every secret and number removed).
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened
+      description: The status and body you got, and the log lines around it. The worker redacts numbers and keys, but check before you paste.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: What the page in docs/api says should happen, with a link.
