@@ -76,12 +76,16 @@ pub async fn rig_on(
     let data_dir = dir.path().to_string_lossy().into_owned();
     let mut settings = vec![("FASTWA_DATA_DIR", data_dir.as_str())];
     settings.extend_from_slice(overrides);
-    let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
+    let clock = Arc::new(FakeClock::new(0));
+    let store = Arc::new(
+        Store::open(&dir.path().join("fastwa.db"))
+            .unwrap()
+            .with_clock(clock.clone()),
+    );
     if !sealed {
         store.unseal(MasterKey::from_bytes([1; 32])).await.unwrap();
     }
     let protocol = Arc::new(FakeProtocol::new(script));
-    let clock = Arc::new(FakeClock::new(0));
     let fake_usage = Arc::new(FakeStats::default());
     let config = config(&settings);
     let shared_clock: Arc<dyn fastwa_core::port::Clock> = clock.clone();

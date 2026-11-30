@@ -305,7 +305,7 @@ async fn the_worker_key_rotates_and_both_keys_work_for_the_overlap() {
     };
     assert_eq!(reach(ADMIN_KEY).await, StatusCode::OK);
     assert_eq!(reach(&replacement).await, StatusCode::OK);
-    tokio::time::sleep(AFTER_OVERLAP).await;
+    rig.clock.advance(AFTER_OVERLAP);
     assert_eq!(reach(ADMIN_KEY).await, StatusCode::UNAUTHORIZED);
     assert_eq!(reach(&replacement).await, StatusCode::OK);
 }
@@ -350,7 +350,7 @@ async fn a_scoped_key_rotates_and_both_secrets_work_for_the_overlap() {
     };
     assert_eq!(reach(&old).await, StatusCode::OK);
     assert_eq!(reach(&new).await, StatusCode::OK);
-    tokio::time::sleep(AFTER_OVERLAP).await;
+    rig.clock.advance(AFTER_OVERLAP);
     assert_eq!(reach(&old).await, StatusCode::UNAUTHORIZED);
     assert_eq!(reach(&new).await, StatusCode::OK);
 }

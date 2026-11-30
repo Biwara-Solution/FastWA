@@ -101,9 +101,13 @@ async fn rig() -> Rig {
 
 async fn rig_allowing(allow: &str) -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
-    store.unseal(MasterKey::from_bytes([5; 32])).await.unwrap();
     let clock = Arc::new(FakeClock::new(START));
+    let store = Arc::new(
+        Store::open(&dir.path().join("fastwa.db"))
+            .unwrap()
+            .with_clock(clock.clone()),
+    );
+    store.unseal(MasterKey::from_bytes([5; 32])).await.unwrap();
     let sender = Arc::new(
         WebhookSender::new(
             store.clone(),
@@ -403,7 +407,7 @@ async fn a_rotated_webhook_key_signs_with_both_keys_until_the_overlap_ends() {
     assert_eq!(seen[0].headers["x-webhook-hmac"], sign(NEW_KEY, body));
     assert_eq!(seen[0].headers["x-webhook-hmac-previous"], sign(KEY, body));
 
-    tokio::time::sleep(Duration::from_millis(3100)).await;
+    rig.clock.advance(Duration::from_millis(3100));
     queue(&rig, vec![event("alpha", 1, "evt_2")]).await;
     let seen = requests_reach(&rig, 2).await;
     assert_eq!(
