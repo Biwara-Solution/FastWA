@@ -1,4 +1,4 @@
-use std::sync::{MutexGuard, PoisonError};
+use std::sync::{Arc, MutexGuard, PoisonError};
 
 use aes_gcm::KeyInit;
 use argon2::Argon2;
@@ -350,23 +350,30 @@ impl Store {
                 .saturating_mul(1000),
         );
         let id = id.to_owned();
+        let digests = Arc::clone(&self.admin_digests);
+        let swap = move |changed: &bool| {
+            if *changed && is_admin {
+                let mut digests = digests.lock().unwrap_or_else(PoisonError::into_inner);
+                digests.previous = digests.current.replace(digest);
+            }
+        };
         let changed = self
-            .write(move |conn| {
-                let changed = conn.execute(
-                    "UPDATE api_keys SET previous_salt = salt, previous_hash = hash, \
-                     previous_until_ms = ?2, salt = ?3, hash = ?4 WHERE id = ?1",
-                    (id, until, salt, hash.as_slice()),
-                )? > 0;
-                if changed {
-                    record_note(conn, note.as_ref())?;
-                }
-                Ok(changed)
-            })
+            .writer
+            .write_applied(
+                move |conn| {
+                    let changed = conn.execute(
+                        "UPDATE api_keys SET previous_salt = salt, previous_hash = hash, \
+                         previous_until_ms = ?2, salt = ?3, hash = ?4 WHERE id = ?1",
+                        (id, until, salt, hash.as_slice()),
+                    )? > 0;
+                    if changed {
+                        record_note(conn, note.as_ref())?;
+                    }
+                    Ok(changed)
+                },
+                swap,
+            )
             .await?;
-        if changed && is_admin {
-            let mut digests = self.admin_digests();
-            digests.previous = digests.current.replace(digest);
-        }
         Ok(changed.then_some(token))
     }
 

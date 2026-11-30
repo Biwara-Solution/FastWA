@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, SessionName};
@@ -36,7 +36,7 @@ pub(crate) struct PendingOutbox {
     bytes: AtomicU64,
 }
 
-type PendingSnapshot = (BTreeMap<i64, u64>, u64);
+pub(crate) type PendingSnapshot = (BTreeMap<i64, u64>, u64);
 
 impl PendingOutbox {
     pub(crate) fn replace(&self, snapshot: PendingSnapshot) {
@@ -293,13 +293,17 @@ impl Outbox for Store {
         let prepared = self.prepare_commit(session, &ops, events, now)?;
         let at = prepared.now;
         let after = self.cache_updater(session.as_str(), ops);
-        let inserted = self
-            .writer
-            .write_then(move |conn| prepared.write_keys(conn), after)
+        let pending = Arc::clone(&self.outbox_pending);
+        self.writer
+            .write_applied(
+                move |conn| prepared.write_keys(conn),
+                move |inserted| {
+                    after();
+                    pending.add(at, u64::try_from(inserted.keys.len()).unwrap_or_default());
+                    pending.add_bytes(inserted.bytes);
+                },
+            )
             .await?;
-        self.outbox_pending
-            .add(at, u64::try_from(inserted.keys.len()).unwrap_or_default());
-        self.outbox_pending.add_bytes(inserted.bytes);
         Ok(())
     }
 
@@ -315,21 +319,22 @@ impl Outbox for Store {
         let recent = self.seal_recent(&recent)?;
         let at = prepared.now;
         let after = self.cache_updater(session.as_str(), ops);
-        let contracted = self.recent_contracted();
+        let pending = Arc::clone(&self.outbox_pending);
         let inserted = self
             .writer
-            .write_then(
+            .write_applied(
                 move |conn| {
                     let inserted = prepared.write_keys(conn)?;
-                    insert_recent(conn, &prepared.session, &recent, contracted)?;
+                    insert_recent(conn, &prepared.session, &recent)?;
                     Ok(inserted)
                 },
-                after,
+                move |inserted| {
+                    after();
+                    pending.add(at, u64::try_from(inserted.keys.len()).unwrap_or_default());
+                    pending.add_bytes(inserted.bytes);
+                },
             )
             .await?;
-        self.outbox_pending
-            .add(at, u64::try_from(inserted.keys.len()).unwrap_or_default());
-        self.outbox_pending.add_bytes(inserted.bytes);
         Ok(inserted.keys)
     }
 
@@ -347,8 +352,10 @@ impl Outbox for Store {
         )?;
         let (session, key) = (session.as_str().to_owned(), key.to_owned());
         let grown = sealed.len() as u64;
-        let replaced = self
-            .write(move |conn| {
+        let pending = Arc::clone(&self.outbox_pending);
+        self.writer
+            .write_applied(
+                move |conn| {
                 let old: Option<i64> = conn
                     .query_row(
                         "SELECT length(body) FROM outbox \
@@ -364,12 +371,15 @@ impl Outbox for Store {
                     (session, key, sealed, signed(now)),
                 )?;
                 Ok(old.map(unsigned))
-            })
+                },
+                move |replaced| {
+                    if let Some(old) = replaced {
+                        pending.remove_bytes(*old);
+                        pending.add_bytes(grown);
+                    }
+                },
+            )
             .await?;
-        if let Some(old) = replaced {
-            self.outbox_pending.remove_bytes(old);
-            self.outbox_pending.add_bytes(grown);
-        }
         Ok(())
     }
 }
@@ -387,8 +397,10 @@ impl OutboxQueue for Store {
     }
 
     async fn delivered(&self, id: u64, now: UnixMillis) -> Result<(), StoreError> {
-        let settled = self
-            .write(move |conn| {
+        let pending = Arc::clone(&self.outbox_pending);
+        self.writer
+            .write_applied(
+                move |conn| {
                 let length: Option<i64> = conn
                     .query_row(
                         "SELECT length(body) FROM outbox WHERE seq = ?1 AND delivered_at_ms IS NULL",
@@ -405,12 +417,15 @@ impl OutboxQueue for Store {
                     )
                     .optional()?;
                 Ok(enqueued_at.map(|at| (at, length.map_or(0, unsigned))))
-            })
+                },
+                move |settled| {
+                    if let Some((enqueued_at, length)) = settled {
+                        pending.remove(*enqueued_at);
+                        pending.remove_bytes(*length);
+                    }
+                },
+            )
             .await?;
-        if let Some((enqueued_at, length)) = settled {
-            self.outbox_pending.remove(enqueued_at);
-            self.outbox_pending.remove_bytes(length);
-        }
         Ok(())
     }
 
@@ -427,8 +442,11 @@ impl OutboxQueue for Store {
     }
 
     async fn dead_letter(&self, id: u64) -> Result<(), StoreError> {
-        let (moved, removed) = self
-            .write(move |conn| {
+        let pending = Arc::clone(&self.outbox_pending);
+        let moved_total = Arc::clone(&self.dead_letters_moved);
+        self.writer
+            .write_applied(
+                move |conn| {
                 let seq = signed(id);
                 let removed: Option<(Option<i64>, i64, i64)> = conn
                     .query_row(
@@ -448,17 +466,18 @@ impl OutboxQueue for Store {
                 )?;
                 conn.execute("DELETE FROM outbox WHERE seq = ?1", [seq])?;
                 Ok((moved, removed))
-            })
+                },
+                move |(moved, removed)| {
+                    if let Some((delivered_at, enqueued_at, length)) = removed {
+                        if delivered_at.is_none() {
+                            pending.remove(*enqueued_at);
+                        }
+                        pending.remove_bytes(unsigned(*length) + ROW_OVERHEAD);
+                    }
+                    moved_total.fetch_add(u64::try_from(*moved).unwrap_or_default(), Ordering::Relaxed);
+                },
+            )
             .await?;
-        if let Some((delivered_at, enqueued_at, length)) = removed {
-            if delivered_at.is_none() {
-                self.outbox_pending.remove(enqueued_at);
-            }
-            self.outbox_pending
-                .remove_bytes(unsigned(length) + ROW_OVERHEAD);
-        }
-        self.dead_letters_moved
-            .fetch_add(u64::try_from(moved).unwrap_or_default(), Ordering::Relaxed);
         Ok(())
     }
 
@@ -470,12 +489,14 @@ impl OutboxQueue for Store {
         let before = signed(delivered_before);
         let mut removed = 0;
         loop {
-            let (rows, bytes) = self
-                .write(move |conn| {
-                    delete_chunk(conn, OUTBOX_DELIVERED_BEFORE, (before, COMPACT_CHUNK))
-                })
+            let pending = Arc::clone(&self.outbox_pending);
+            let (rows, _) = self
+                .writer
+                .write_applied(
+                    move |conn| delete_chunk(conn, OUTBOX_DELIVERED_BEFORE, (before, COMPACT_CHUNK)),
+                    move |(_, bytes)| pending.remove_bytes(*bytes),
+                )
                 .await?;
-            self.outbox_pending.remove_bytes(bytes);
             removed += rows;
             if rows < COMPACT_CHUNK as u64 {
                 break;
@@ -486,10 +507,14 @@ impl OutboxQueue for Store {
             let rows = i64::try_from(excess / ROW_OVERHEAD + 1)
                 .unwrap_or(COMPACT_CHUNK)
                 .min(COMPACT_CHUNK);
-            let (dropped, bytes) = self
-                .write(move |conn| delete_chunk(conn, OUTBOX_OLDEST_DELIVERED, [rows]))
+            let pending = Arc::clone(&self.outbox_pending);
+            let (dropped, _) = self
+                .writer
+                .write_applied(
+                    move |conn| delete_chunk(conn, OUTBOX_OLDEST_DELIVERED, [rows]),
+                    move |(_, bytes)| pending.remove_bytes(*bytes),
+                )
                 .await?;
-            self.outbox_pending.remove_bytes(bytes);
             removed += dropped;
             if dropped == 0 {
                 break;

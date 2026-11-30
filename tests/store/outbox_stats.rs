@@ -97,3 +97,31 @@ async fn reading_the_stats_runs_no_query() {
         .unwrap();
     assert_eq!(store.outbox_stats(), stats(1, Some(1_000)));
 }
+
+#[tokio::test]
+async fn a_commit_whose_caller_gave_up_is_still_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("fastwa.db")).await;
+    let event = OutboxEvent {
+        session: session(),
+        chat: Some(ChatId::try_from(CHAT).unwrap()),
+        event: "message".into(),
+        key: "abandoned".into(),
+        body: Redacted::new("{}".into()),
+    };
+
+    let outcome = tokio::time::timeout(
+        std::time::Duration::ZERO,
+        Outbox::commit(&store, &session(), Vec::new(), vec![event], 1_000),
+    )
+    .await;
+    assert!(outcome.is_err());
+    for _ in 0..200 {
+        if store.outbox_stats().pending == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    assert_eq!(store.outbox_stats(), stats(1, Some(1_000)));
+}

@@ -76,7 +76,7 @@ impl Store {
         let now = i64::try_from(now_ms).unwrap_or(i64::MAX);
         let flag = std::sync::Arc::clone(&self.recent_contracted);
         self.writer
-            .write_then(
+            .write_applied(
                 move |conn| {
                     let since: Option<Vec<u8>> = conn
                         .query_row(
@@ -95,14 +95,13 @@ impl Store {
                     }
                     Ok(due)
                 },
-                || {},
+                move |due| {
+                    if *due {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                },
             )
             .await
-            .inspect(|&due| {
-                if due {
-                    flag.store(true, Ordering::Relaxed);
-                }
-            })
     }
 }
 
@@ -110,9 +109,8 @@ pub(crate) fn insert_recent(
     conn: &Connection,
     session: &str,
     rows: &[SealedRecent],
-    contracted: bool,
 ) -> Result<(), Error> {
-    if contracted {
+    if is_contracted(conn)? {
         let mut current = conn.prepare_cached(
             "INSERT OR REPLACE INTO recent_messages (session, chat, id, from_me, at_ms) \
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -146,8 +144,8 @@ impl MessageStore for Store {
         message: &RecentMessage,
     ) -> Result<(), StoreError> {
         let rows = self.seal_recent(&[(chat.clone(), message.clone())])?;
-        let (session, contracted) = (session.as_str().to_owned(), self.recent_contracted());
-        self.write(move |conn| insert_recent(conn, &session, &rows, contracted))
+        let session = session.as_str().to_owned();
+        self.write(move |conn| insert_recent(conn, &session, &rows))
             .await?;
         Ok(())
     }
@@ -161,10 +159,9 @@ impl MessageStore for Store {
         let chat_hash = self.keyed_hash(CHAT_LABEL, chat.as_str())?;
         let session = session.as_str().to_owned();
         let limit = seconds(limit as u64);
-        let contracted = self.recent_contracted();
         let rows: Vec<(String, bool, i64)> = self
             .read(move |conn| {
-                let sql = if contracted {
+                let sql = if is_contracted(conn)? {
                     "SELECT id, from_me, at_ms / 1000 FROM recent_messages \
                      WHERE session = ?1 AND chat = ?2 ORDER BY at_ms DESC, id DESC LIMIT ?3"
                 } else {

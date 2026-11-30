@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use fastwa_core::domain::SessionName;
 use fastwa_core::port::UnixMillis;
 
@@ -194,14 +196,20 @@ impl Store {
         loop {
             let (session, wanted) = (session.clone(), wanted.clone());
             let note = if after == 0 { note.clone() } else { None };
+            let pending = Arc::clone(&self.outbox_pending);
             let chunk = self
-                .write(move |conn| {
-                    record_note(conn, note.as_ref())?;
-                    replay_chunk(conn, after, session, wanted, signed(now))
-                })
+                .writer
+                .write_applied(
+                    move |conn| {
+                        record_note(conn, note.as_ref())?;
+                        replay_chunk(conn, after, session, wanted, signed(now))
+                    },
+                    move |chunk| {
+                        pending.add(signed(now), chunk.queued);
+                        pending.add_bytes(chunk.bytes);
+                    },
+                )
                 .await?;
-            self.outbox_pending.add(signed(now), chunk.queued);
-            self.outbox_pending.add_bytes(chunk.bytes);
             replayed += chunk.removed;
             after = chunk.last;
             if chunk.seen < REPLAY_CHUNK {

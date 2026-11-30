@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 
 use crate::audit::{AuditNote, record_note};
 use crate::moves::hold_key;
-use crate::outbox::PendingOutbox;
+use crate::outbox::{PendingOutbox, PendingSnapshot};
 use crate::signal::clear_cache;
 use crate::{Error, Store};
 
@@ -123,9 +123,10 @@ impl Store {
         let cache = Arc::clone(&self.signal_cache);
         let cleared = text.clone();
         let generation = Arc::clone(&self.settings_generation);
-        let spooled: Vec<i64> = self
+        let pending = Arc::clone(&self.outbox_pending);
+        let (spooled, _): (Vec<i64>, PendingSnapshot) = self
             .writer
-            .write_then(
+            .write_applied(
                 move |conn| {
                     let spooled = conn
                         .prepare("SELECT spool_id FROM inbound_files WHERE session = ?1")?
@@ -134,16 +135,15 @@ impl Store {
                     conn.execute("DELETE FROM sessions WHERE name = ?1", [&text])?;
                     conn.execute("DELETE FROM meta WHERE key = ?1", [hold])?;
                     record_note(conn, note.as_ref())?;
-                    Ok(spooled)
+                    Ok((spooled, PendingOutbox::snapshot(conn)?))
                 },
-                move || {
+                move |(_, fresh)| {
                     clear_cache(&cache, &cleared);
                     generation.fetch_add(1, Ordering::SeqCst);
+                    pending.replace(fresh.clone());
                 },
             )
             .await?;
-        let fresh = self.read(PendingOutbox::snapshot).await?;
-        self.outbox_pending.replace(fresh);
         Ok(spooled
             .into_iter()
             .map(|id| u64::try_from(id).unwrap_or_default())
