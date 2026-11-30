@@ -321,3 +321,52 @@
 - cgroup v1: `LinuxStats` reads cgroup v2 files and falls back to `/proc/meminfo`, which reports the
   host on a cgroup v1 kernel such as Docker Desktop's. Production's cgroup v2 is unaffected; a v1 host
   would see no memory limit and no high-water mark.
+
+## From the second review (30 November 2026)
+
+Each entry below was found by the converge sweep and is owed work, not a decision.
+
+- Webhook due poll: `OUTBOX_DUE` groups every pending row by chat on each wake, and each finished delivery
+  wakes the sender, so a long backlog costs one walk of the pending index per completion. The index
+  `outbox_due` is written on every insert and update and no statement reads it. Coalesce the wakes
+  (one poll per 25 to 50 ms), then use the index or drop it in the next migration. Measure `OUTBOX_DUE`
+  against 72,000 pending rows first.
+- Keyed sends make three or four serial writer jobs on the request path (cap reservation, ledger insert,
+  settle, recent id). Fold the settle and the recent id into one job and the reservation into the insert.
+- `WebhookSender` still needs a concrete `Store` for the target lookup and the file lifetime. A small core
+  port for those two calls would let the delivery tests run on fakes alone, as `tests/webhooks/queue.rs`
+  intends.
+- `crates/fastwa-store/src/outbox.rs` holds pending accounting, commit preparation and the queue in 580
+  lines. Split it into `outbox/pending.rs`, `commit.rs` and `queue.rs`.
+- Thumbnail decode: `jpeg_thumbnail` may allocate 256 MiB per image job, up to 4 at once, while the
+  container budget counts 4 MiB for media buffers. Gate the decode like the conversion lane, or lower the
+  cap, then count it in `peak_bytes`. Measure one 40 megapixel decode first.
+- Inbound media has no size ceiling: `Files::receive` downloads whatever length the message declares into
+  the spool the sends share. Skip the download above a limit and deliver `media` null.
+- The worker opens its listeners after migrations and the one-time `VACUUM`, so a slow upgrade answers
+  nothing. The image's healthcheck has a 15 minute start period and the runbook says so; binding first and
+  answering `/readyz` 503 `migrating` would remove the wait.
+- The ureq client that carries media through a session's proxy resolves the proxy host without the
+  address filter that the WebSocket dial has. A proxy name resolving to a loopback or metadata address
+  can be reached by media traffic. Give that agent the same resolver.
+- `presence.update` and `session.status` have no chat and share one ordered lane per session, so stale
+  presence rows delay a status change after an outage, one token each. Settle stale presence before it
+  takes a token, or give status its own lane.
+- Alerts: `FastwaDown` reads `up{job="fastwa"}` and `FastwaSeriesMissing` uses a bare `absent()`, so with two
+  workers a missing one pages nobody. There is no burn-rate alert for the 99 percent send objective, no
+  series for a failed full integrity check, and no counter for ffmpeg outcomes. `promtool test rules` would
+  hold them.
+- Deadlines: `is_on_whatsapp`, `get_profile_picture`, presence subscribe, `pair_with_code`, the unlink
+  call and the client shutdown have no `within` deadline of FastWA's own, and `stop` and `logout` run them
+  under the session's lock. Wrap them once whatsapp-rust 0.7.0's own timeouts are read.
+- Compatibility fixtures for `GET /api/v2/backup`, `POST /api/v2/send/media`, and the session export and
+  import routes, in the form Wavely's Go client sends; and a check that every `FASTWA_*` name in the crates
+  is in `docs/configuration.md`.
+- Guards owed: a `commit-msg` check of the Conventional Commits format and the author; a scan that HTTP
+  statuses are chosen only in `error.rs`; a plan test that names every index a statement must seek; the
+  signal prefix statements moved into `statements.rs` so the plan test reads them.
+- Small leaks and gaps, none urgent: the sender's per-session maps and the send buckets are not pruned
+  when a session is deleted; the verified-key cache keeps a deleted session's name for 30 seconds; export
+  `confirm` does not call `sessions.forget`; a compaction error is dropped without a log line;
+  `Idempotency::pending` scans the ledger once at start; `inbound_files` has no index on `session`; the
+  admin key rotation accepts a key with spaces that no header can carry; scoped keys have no expiry.
