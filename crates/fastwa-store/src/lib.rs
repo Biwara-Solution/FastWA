@@ -60,23 +60,6 @@ pub struct Store {
     settings_generation: Arc<AtomicU64>,
 }
 
-struct WallClock;
-
-#[async_trait::async_trait]
-impl fastwa_core::port::Clock for WallClock {
-    fn now_millis(&self) -> fastwa_core::port::UnixMillis {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| {
-                u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-            })
-    }
-
-    async fn sleep(&self, duration: std::time::Duration) {
-        tokio::time::sleep(duration).await;
-    }
-}
-
 impl Store {
     pub fn open(path: &Path) -> Result<Self, Error> {
         Self::open_with_signal_budget(path, SIGNAL_CACHE_BYTES)
@@ -102,7 +85,7 @@ impl Store {
             outbox_undecodable: AtomicU64::new(0),
             recent_contracted,
             outbox_pending,
-            clock: Arc::new(WallClock),
+            clock: Arc::new(fastwa_core::sync::SystemClock),
             settings_generation: Arc::default(),
         })
     }

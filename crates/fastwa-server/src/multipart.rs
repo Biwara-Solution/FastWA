@@ -68,7 +68,7 @@ impl Intake {
             };
             self.received += data.len() as u64;
             let elapsed = self.started.elapsed();
-            let millis = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+            let millis = fastwa_core::sync::millis(elapsed);
             if elapsed > RATE_GRACE
                 && self.received.saturating_mul(1000) < MIN_BYTES_PER_SECOND.saturating_mul(millis)
             {

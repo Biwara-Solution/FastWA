@@ -55,7 +55,7 @@ pub async fn request_id(request: Request, next: Next) -> Response {
             %method,
             route,
             status = response.status().as_u16(),
-            elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            elapsed_ms = fastwa_core::sync::millis(started.elapsed()),
             "request served"
         );
     });

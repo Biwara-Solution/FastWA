@@ -338,7 +338,7 @@ impl Sessions {
             let _ = self.protocol.stop(name).await;
             let stable = connected_at.is_some_and(|at| {
                 self.clock.now_millis().saturating_sub(at)
-                    >= u64::try_from(STABLE_CONNECTION.as_millis()).unwrap_or(u64::MAX)
+                    >= crate::sync::millis(STABLE_CONNECTION)
             });
             if stable {
                 attempt = 0;

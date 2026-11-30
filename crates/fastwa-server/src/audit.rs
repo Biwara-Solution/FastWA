@@ -66,7 +66,7 @@ pub fn spawn_sweep(state: &AppState, clock: Arc<dyn Clock>) {
 }
 
 async fn maintain(store: Arc<Store>, clock: Arc<dyn Clock>, retention: Duration) {
-    let retention = u64::try_from(retention.as_millis()).unwrap_or(u64::MAX);
+    let retention = fastwa_core::sync::millis(retention);
     loop {
         let cutoff = clock.now_millis().saturating_sub(retention);
         if let Err(error) = store.sweep_audit(cutoff).await {

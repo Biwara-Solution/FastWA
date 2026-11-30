@@ -128,7 +128,7 @@ async fn release_stale_held(store: Arc<Store>, clock: Arc<SystemClock>, grace: D
     loop {
         tokio::time::sleep(HELD_SWEEP).await;
         let now = clock.now_millis();
-        let held_before = now.saturating_sub(u64::try_from(grace.as_millis()).unwrap_or(u64::MAX));
+        let held_before = now.saturating_sub(fastwa_core::sync::millis(grace));
         match store.release_held(now, held_before).await {
             Ok(0) => {}
             Ok(released) => tracing::warn!(released, "stale held events were released"),
