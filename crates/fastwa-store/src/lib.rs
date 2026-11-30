@@ -22,7 +22,7 @@ pub mod statements;
 mod writer;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
@@ -57,6 +57,7 @@ pub struct Store {
     recent_contracted: Arc<AtomicBool>,
     outbox_pending: outbox::PendingOutbox,
     clock: Arc<dyn fastwa_core::port::Clock>,
+    settings_generation: Arc<AtomicU64>,
 }
 
 struct WallClock;
@@ -102,6 +103,7 @@ impl Store {
             recent_contracted,
             outbox_pending,
             clock: Arc::new(WallClock),
+            settings_generation: Arc::default(),
         })
     }
 
@@ -109,6 +111,24 @@ impl Store {
     pub fn with_clock(mut self, clock: Arc<dyn fastwa_core::port::Clock>) -> Self {
         self.clock = clock;
         self
+    }
+
+    #[must_use]
+    pub fn settings_generation(&self) -> u64 {
+        self.settings_generation.load(Ordering::SeqCst)
+    }
+
+    pub(crate) async fn write_settings<T, F>(&self, work: F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, Error> + Send + 'static,
+    {
+        let generation = Arc::clone(&self.settings_generation);
+        self.writer
+            .write_then(work, move || {
+                generation.fetch_add(1, Ordering::SeqCst);
+            })
+            .await
     }
 
     pub(crate) fn now_millis(&self) -> i64 {

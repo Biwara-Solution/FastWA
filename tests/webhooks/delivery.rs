@@ -573,3 +573,42 @@ async fn a_retry_that_cannot_be_saved_still_waits_out_its_backoff() {
 
     assert!(rig.sender.stats().store_errors() >= 1);
 }
+
+#[tokio::test]
+async fn a_rotated_key_signs_the_next_event_even_when_the_target_is_warm() {
+    const NEW_KEY: &str = "the-replacement-webhook-secret";
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    queue(&rig, vec![event("alpha", 1, "evt_1")]).await;
+    let first = requests_reach(&rig, 1).await;
+    assert_eq!(
+        first[0].headers["x-webhook-hmac"],
+        sign(KEY, first[0].body.as_bytes())
+    );
+
+    rig.store
+        .rotate_webhook_key(&name("alpha"), &Redacted::new(NEW_KEY.to_owned()), 0)
+        .await
+        .unwrap();
+    queue(&rig, vec![event("alpha", 1, "evt_2")]).await;
+    let seen = requests_reach(&rig, 2).await;
+
+    assert_eq!(
+        seen[1].headers["x-webhook-hmac"],
+        sign(NEW_KEY, seen[1].body.as_bytes())
+    );
+}
+
+#[tokio::test]
+async fn a_webhook_added_after_a_delivery_receives_the_next_event() {
+    let rig = rig().await;
+    register(&rig, "alpha", &["presence.update"]).await;
+    queue(&rig, vec![event("alpha", 1, "evt_1")]).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(rig.server.requests().len(), 0);
+
+    register(&rig, "alpha", &["message"]).await;
+    queue(&rig, vec![event("alpha", 2, "evt_2")]).await;
+
+    requests_reach(&rig, 1).await;
+}

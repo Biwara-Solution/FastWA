@@ -76,7 +76,7 @@ impl Target {
     }
 }
 
-type CachedTarget = (Instant, Option<Arc<Target>>);
+type CachedTarget = (Instant, u64, Option<Arc<Target>>);
 
 fn classify(result: Result<u16, Failure>) -> (Outcome, Option<Failure>) {
     match result {
@@ -324,8 +324,10 @@ impl WebhookSender {
     }
 
     async fn target(&self, session: &SessionName) -> Result<Option<Arc<Target>>, StoreError> {
-        if let Some((at, found)) = locked(&self.targets).get(session)
+        let generation = self.store.settings_generation();
+        if let Some((at, seen, found)) = locked(&self.targets).get(session)
             && at.elapsed() < TARGET_TTL
+            && *seen == generation
         {
             return Ok(found.clone());
         }
@@ -355,7 +357,7 @@ impl WebhookSender {
             .as_ref()
             .is_some_and(|target| target.previous_hmac_key.is_some());
         if !overlapping {
-            locked(&self.targets).insert(session.clone(), (Instant::now(), found.clone()));
+            locked(&self.targets).insert(session.clone(), (Instant::now(), generation, found.clone()));
         }
         Ok(found)
     }

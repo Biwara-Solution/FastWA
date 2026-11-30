@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Value, json};
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::audit::{AuditNote, record_note};
 use crate::moves::hold_key;
@@ -98,7 +99,7 @@ impl Store {
         let hmac_key = seal(HMAC_COLUMN, network.webhook_hmac_key.as_ref())?;
         let webhook_url = network.webhook_url.clone();
         let name = name.as_str().to_owned();
-        self.write(move |conn| {
+        self.write_settings(move |conn| {
             let changed = conn.execute(
                 "UPDATE sessions SET proxy = ?2, webhook_url = ?3, webhook_hmac_key = ?4 \
                  WHERE name = ?1",
@@ -121,6 +122,7 @@ impl Store {
         let hold = hold_key(name);
         let cache = Arc::clone(&self.signal_cache);
         let cleared = text.clone();
+        let generation = Arc::clone(&self.settings_generation);
         let spooled: Vec<i64> = self
             .writer
             .write_then(
@@ -134,7 +136,10 @@ impl Store {
                     record_note(conn, note.as_ref())?;
                     Ok(spooled)
                 },
-                move || clear_cache(&cache, &cleared),
+                move || {
+                    clear_cache(&cache, &cleared);
+                    generation.fetch_add(1, Ordering::SeqCst);
+                },
             )
             .await?;
         let fresh = self.read(PendingOutbox::snapshot).await?;
@@ -161,7 +166,7 @@ impl Store {
         let webhook_url = network.webhook_url.clone();
         let config = config.to_owned();
         let name = name.as_str().to_owned();
-        self.write(move |conn| {
+        self.write_settings(move |conn| {
             let changed = conn.execute(
                 "UPDATE sessions SET config = ?2, proxy = ?3, webhook_url = ?4,                  webhook_hmac_key = ?5 WHERE name = ?1",
                 (name, config, proxy, webhook_url, hmac_key),
@@ -253,7 +258,7 @@ impl Store {
                 .saturating_mul(1000),
         );
         let name = name.as_str().to_owned();
-        self.write(move |conn| {
+        self.write_settings(move |conn| {
             let changed = conn.execute(
                 "UPDATE sessions SET webhook_hmac_previous = webhook_hmac_key, \
                  webhook_hmac_previous_until_ms = ?2, webhook_hmac_key = ?3 WHERE name = ?1",
@@ -282,7 +287,7 @@ impl SessionStore for Store {
         let name = record.name.as_str().to_owned();
         let config = record.config.clone();
         let status = status_text(record.status)?;
-        self.write(move |conn| {
+        self.write_settings(move |conn| {
             conn.execute(
                 "INSERT INTO sessions (name, config, status) VALUES (?1, ?2, ?3) \
                  ON CONFLICT(name) DO UPDATE SET config = excluded.config, status = excluded.status",
