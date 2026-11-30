@@ -41,8 +41,10 @@ pub mod sessions;
 pub mod shell;
 pub mod spool;
 pub mod state;
+pub mod status;
 pub mod thumbnail;
 pub mod unseal;
+pub mod unsupported;
 pub mod webhooks;
 
 use axum::Router;
@@ -52,8 +54,12 @@ use axum::middleware::{from_fn, from_fn_with_state};
 pub use error::ApiError;
 pub use state::AppState;
 
-async fn unknown_route() -> ApiError {
-    ApiError::NotFound
+async fn unknown_route(method: axum::http::Method, uri: axum::http::Uri) -> ApiError {
+    if unsupported::is_not_provided(method.as_str(), uri.path()) {
+        ApiError::NotProvided
+    } else {
+        ApiError::NotFound
+    }
 }
 
 pub fn router(state: AppState) -> Router {
@@ -73,6 +79,7 @@ pub fn router(state: AppState) -> Router {
         .merge(profile::routes())
         .merge(chats::routes())
         .merge(directory::routes())
+        .merge(status::routes())
         .merge(channels::routes())
         .merge(media::routes(state.config.max_media_bytes))
         .merge(files::routes())

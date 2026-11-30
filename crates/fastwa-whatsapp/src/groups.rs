@@ -3,8 +3,8 @@ use fastwa_core::domain::ChatId;
 use fastwa_core::groups::{GroupInfo, GroupSetting, ParticipantResult};
 use fastwa_core::port::Redacted;
 use whatsapp_rust::{
-    GroupMetadata, Jid, MemberAddMode, NewsletterMetadata, NewsletterVerification,
-    ParticipantChangeResponse,
+    GroupMetadata, Jid, MemberAddMode, MemberShareHistoryMode, NewsletterMetadata,
+    NewsletterVerification, ParticipantChangeResponse,
 };
 
 use crate::chat::{chat_id, jid};
@@ -27,6 +27,10 @@ pub fn info_of(metadata: &GroupMetadata) -> Option<GroupInfo> {
                 GroupSetting::MembersCanAdd,
             ),
             (metadata.membership_approval, GroupSetting::ApprovalRequired),
+            (
+                metadata.member_share_history_mode == Some(MemberShareHistoryMode::AllMemberShare),
+                GroupSetting::ShareHistory,
+            ),
         ]
         .into_iter()
         .filter_map(|(on, setting)| on.then_some(setting))

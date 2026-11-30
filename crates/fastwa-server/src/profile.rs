@@ -123,12 +123,8 @@ async fn set_status(
     Ok(done())
 }
 
-async fn set_picture(
-    State(state): State<AppState>,
-    Path(session): Path<String>,
-    ApiJson(request): ApiJson<PictureIn>,
-) -> Reply {
-    let data = match (request.file.data, request.file.url) {
+pub(crate) fn decode_picture(file: PictureFile) -> Result<Vec<u8>, ApiError> {
+    let data = match (file.data, file.url) {
         (Some(data), _) => data,
         (None, Some(_)) => {
             return Err(ApiError::Invalid(
@@ -145,6 +141,15 @@ async fn set_picture(
             "the picture must be 1 byte to 5 MiB".into(),
         ));
     }
+    Ok(bytes)
+}
+
+async fn set_picture(
+    State(state): State<AppState>,
+    Path(session): Path<String>,
+    ApiJson(request): ApiJson<PictureIn>,
+) -> Reply {
+    let bytes = decode_picture(request.file)?;
     let name = working_session_within_wait(&state, &session).await?;
     state
         .protocol

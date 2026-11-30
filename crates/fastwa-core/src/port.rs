@@ -437,6 +437,32 @@ pub trait Protocol: Send + Sync {
         from: &ChatId,
         call_id: &str,
     ) -> Result<(), ProtocolError>;
+    async fn new_message_id(&self, session: &SessionName) -> Result<MessageId, ProtocolError>;
+    async fn status_text(
+        &self,
+        session: &SessionName,
+        text: &str,
+        background_argb: u32,
+        recipients: &[ChatId],
+    ) -> Result<MessageId, ProtocolError>;
+    async fn status_delete(
+        &self,
+        session: &SessionName,
+        id: &MessageId,
+        recipients: &[ChatId],
+    ) -> Result<(), ProtocolError>;
+    async fn group_picture_set(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        image: Option<&[u8]>,
+    ) -> Result<(), ProtocolError>;
+    async fn group_tag(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        tag: &str,
+    ) -> Result<(), ProtocolError>;
     async fn label_save(
         &self,
         session: &SessionName,

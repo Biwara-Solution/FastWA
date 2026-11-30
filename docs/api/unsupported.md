@@ -1,8 +1,8 @@
 # WAHA routes FastWA does not provide
 
-FastWA follows WAHA's request and response shapes for the routes in the other pages of this folder. These WAHA routes do not exist. A request for one answers `404` with the same body as any unknown route.
+FastWA follows WAHA's request and response shapes for the routes in the other pages of this folder. These WAHA routes do not exist. A request for one answers `501` with the same error body as any other error. A path that WAHA does not have either answers `404`.
 
-The list is taken from WAHA 2026.10.1.
+`tests/compat/parity.rs` checks the list: every route of WAHA 2026.10.1 is either served or matched by `crates/fastwa-server/src/unsupported.rs`.
 
 ## Why a route is missing
 
@@ -22,7 +22,6 @@ The list is taken from WAHA 2026.10.1.
 | `POST /api/sendSticker` | Not built. |
 | `POST /api/sendList`, `POST /api/sendButtons`, `POST /api/send/buttons/reply` | Library: WhatsApp no longer shows these on most clients. |
 | `POST /api/sendLinkPreview` | Use `POST /api/send/link-custom-preview`. |
-| `GET /api/{session}/new-message-id` | Not built. |
 | `GET /api/sendText`, `GET /api/messages`, `GET /api/checkNumberStatus`, `POST /api/reply` | Deprecated in WAHA. |
 
 ## Chats
@@ -32,24 +31,17 @@ The list is taken from WAHA 2026.10.1.
 | `GET /api/{session}/chats/{chatId}/messages/{messageId}` | Not stored. |
 | `POST /api/{session}/chats/{chatId}/messages/{messageId}/pin` and `/unpin` | Library. |
 
-## Contacts
-
-| Route | Reason |
-| --- | --- |
-
 ## Groups
 
 | Route | Reason |
 | --- | --- |
-| `GET`, `PUT` and `DELETE /api/{session}/groups/{id}/picture` | Not built. |
-| `GET` and `PUT /api/{session}/groups/{id}/settings/security/member-share-history-mode` | Not built. |
-| `GET /api/{session}/groups/{id}/participants/v2/tags`, `.../tags/my`, `.../tags/{participantId}` and `PUT .../tags/my` | Not built. |
+| `GET /api/{session}/groups/{id}/participants/v2/tags`, `.../tags/my` and `.../tags/{participantId}` | Not built: the worker can set its own tag but not read tags. |
 
-## Profile, status and labels
+## Status and events
 
 | Route | Reason |
 | --- | --- |
-| `POST /api/{session}/status/text`, `/image`, `/voice`, `/video`, `/delete` and `GET /api/{session}/status/new-message-id` | Not built. |
+| `POST /api/{session}/status/image`, `/voice` and `/video` | Not built. |
 | `POST /api/{session}/events` | Not built. |
 
 ## Channels

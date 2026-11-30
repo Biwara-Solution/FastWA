@@ -383,6 +383,52 @@ const RULES: &[(&str, &str, Rule)] = &[
         "/api/{session}/labels/{label}/chats",
         bound("labels:read"),
     ),
+    (
+        "GET",
+        "/api/{session}/groups/{chat}/picture",
+        bound("groups:read"),
+    ),
+    (
+        "PUT",
+        "/api/{session}/groups/{chat}/picture",
+        bound("groups:write"),
+    ),
+    (
+        "DELETE",
+        "/api/{session}/groups/{chat}/picture",
+        bound("groups:write"),
+    ),
+    (
+        "PUT",
+        "/api/{session}/groups/{chat}/participants/v2/tags/my",
+        bound("groups:write"),
+    ),
+    (
+        "GET",
+        "/api/{session}/groups/{chat}/settings/security/member-share-history-mode",
+        bound("groups:read"),
+    ),
+    (
+        "PUT",
+        "/api/{session}/groups/{chat}/settings/security/member-share-history-mode",
+        bound("groups:write"),
+    ),
+    ("POST", "/api/{session}/status/text", bound("messages:send")),
+    (
+        "POST",
+        "/api/{session}/status/delete",
+        bound("messages:send"),
+    ),
+    (
+        "GET",
+        "/api/{session}/status/new-message-id",
+        bound("messages:send"),
+    ),
+    (
+        "GET",
+        "/api/{session}/new-message-id",
+        bound("messages:send"),
+    ),
     ("POST", "/api/sendText", counted("messages:send")),
     ("POST", "/api/sendLocation", counted("messages:send")),
     ("POST", "/api/sendContactVcard", counted("messages:send")),

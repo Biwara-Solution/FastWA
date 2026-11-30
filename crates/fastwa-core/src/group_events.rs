@@ -116,6 +116,10 @@ pub(crate) fn edit_events(
             info["membersCanAddNewMember"] = json!(on);
             "member-add-mode"
         }
+        GroupEdit::Setting(GroupSetting::ShareHistory, on) => {
+            data["membersCanShareHistory"] = json!(on);
+            "member-share-history-mode"
+        }
         GroupEdit::Setting(GroupSetting::ApprovalRequired, on) => {
             info["newMembersApprovalRequired"] = json!(on);
             "membership-approval"

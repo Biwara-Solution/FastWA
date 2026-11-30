@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
+use crate::profile::{PictureFile, decode_picture};
 use crate::sending::working_session_within_wait;
 use crate::state::AppState;
 
@@ -81,6 +82,18 @@ pub fn routes() -> Router<AppState> {
         .route("/api/{session}/groups/join-info", get(join_info))
         .route("/api/{session}/groups/{chat}", get(show).delete(leave))
         .route("/api/{session}/groups/{chat}/leave", post(leave))
+        .route(
+            "/api/{session}/groups/{chat}/picture",
+            get(picture).put(set_picture).delete(remove_picture),
+        )
+        .route(
+            "/api/{session}/groups/{chat}/participants/v2/tags/my",
+            put(set_tag),
+        )
+        .route(
+            "/api/{session}/groups/{chat}/settings/security/member-share-history-mode",
+            get(share_history).put(set_share_history),
+        )
         .route("/api/{session}/groups/{chat}/subject", put(subject))
         .route("/api/{session}/groups/{chat}/description", put(description))
         .route("/api/{session}/groups/{chat}/invite-code", get(invite_code))
@@ -520,4 +533,101 @@ async fn decide(
         .group_decide_requests(&session, &group, approve, &ids)
         .await?;
     Ok((StatusCode::OK, Json(results_json(&results))))
+}
+
+#[derive(Deserialize)]
+pub struct TagIn {
+    tag: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareHistoryIn {
+    members_can_share_history: bool,
+}
+
+#[derive(Deserialize)]
+pub struct PictureBody {
+    file: PictureFile,
+}
+
+async fn picture(
+    State(state): State<AppState>,
+    Path((session, id)): Path<(String, String)>,
+) -> Reply {
+    let group = group_of(&id)?;
+    let session = working_session_within_wait(&state, &session).await?;
+    let url = state.protocol.profile_picture_url(&session, &group).await?;
+    Ok((StatusCode::OK, Json(json!({"url": url}))))
+}
+
+async fn set_picture(
+    State(state): State<AppState>,
+    Path((session, id)): Path<(String, String)>,
+    ApiJson(request): ApiJson<PictureBody>,
+) -> Reply {
+    let group = group_of(&id)?;
+    let bytes = decode_picture(request.file)?;
+    let session = working_session_within_wait(&state, &session).await?;
+    state
+        .protocol
+        .group_picture_set(&session, &group, Some(&bytes))
+        .await?;
+    Ok(done())
+}
+
+async fn remove_picture(
+    State(state): State<AppState>,
+    Path((session, id)): Path<(String, String)>,
+) -> Reply {
+    let group = group_of(&id)?;
+    let session = working_session_within_wait(&state, &session).await?;
+    state
+        .protocol
+        .group_picture_set(&session, &group, None)
+        .await?;
+    Ok(done())
+}
+
+async fn set_tag(
+    State(state): State<AppState>,
+    Path((session, id)): Path<(String, String)>,
+    ApiJson(request): ApiJson<TagIn>,
+) -> Reply {
+    let group = group_of(&id)?;
+    let session = working_session_within_wait(&state, &session).await?;
+    state
+        .protocol
+        .group_tag(&session, &group, &request.tag)
+        .await?;
+    Ok((StatusCode::OK, Json(json!(true))))
+}
+
+async fn share_history(
+    State(state): State<AppState>,
+    Path((session, id)): Path<(String, String)>,
+) -> Reply {
+    let value = setting_value(&state, &session, &id, |info| {
+        info.on(GroupSetting::ShareHistory)
+    })
+    .await?;
+    Ok((
+        StatusCode::OK,
+        Json(json!({"membersCanShareHistory": value})),
+    ))
+}
+
+async fn set_share_history(
+    State(state): State<AppState>,
+    Path((session, id)): Path<(String, String)>,
+    ApiJson(request): ApiJson<ShareHistoryIn>,
+) -> Reply {
+    set_setting(
+        &state,
+        &session,
+        &id,
+        GroupSetting::ShareHistory,
+        request.members_can_share_history,
+    )
+    .await
 }

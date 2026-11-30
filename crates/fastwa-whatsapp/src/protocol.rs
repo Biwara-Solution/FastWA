@@ -23,8 +23,9 @@ use whatsapp_rust::wacore::iq::devices::RemoveCompanionDeviceSpec;
 use whatsapp_rust::wacore::net::WHATSAPP_WEB_WS_URL;
 use whatsapp_rust::{
     ClientError, GroupCreateOptions, GroupDescription, GroupParticipant, GroupParticipantOptions,
-    GroupSubject, IqError, Jid, JoinGroupResult, MemberAddMode, MembershipApprovalMode,
-    PreviousDescription, RevokeType, SendError, SendOptions,
+    GroupSubject, IqError, Jid, JoinGroupResult, MemberAddMode, MemberShareHistoryMode,
+    MembershipApprovalMode, PreviousDescription, RevokeType, SendError, SendOptions,
+    StatusSendOptions,
 };
 
 use crate::backend::SessionBackend;
@@ -597,6 +598,14 @@ impl Protocol for WhatsappProtocol {
                 };
                 groups.set_member_add_mode(group, mode).await
             }
+            GroupSetting::ShareHistory => {
+                let mode = if value {
+                    MemberShareHistoryMode::AllMemberShare
+                } else {
+                    MemberShareHistoryMode::AdminShare
+                };
+                groups.set_member_share_history_mode(&group, mode).await
+            }
             GroupSetting::ApprovalRequired => {
                 let mode = if value {
                     MembershipApprovalMode::On
@@ -867,6 +876,83 @@ impl Protocol for WhatsappProtocol {
         self.client(session)?
             .voip()
             .reject_call(call_id, &peer, &peer)
+            .await
+            .map_err(|error| failure(&error))
+    }
+
+    async fn new_message_id(&self, session: &SessionName) -> Result<MessageId, ProtocolError> {
+        MessageId::try_from(self.client(session)?.generate_message_id())
+            .map_err(|_| ProtocolError::Failed("the message id is not valid".into()))
+    }
+
+    async fn status_text(
+        &self,
+        session: &SessionName,
+        text: &str,
+        background_argb: u32,
+        recipients: &[ChatId],
+    ) -> Result<MessageId, ProtocolError> {
+        let sent = self
+            .client(session)?
+            .status()
+            .send_text(
+                text,
+                background_argb,
+                wa::message::extended_text_message::FontType::SystemText,
+                &ids_of(recipients),
+                StatusSendOptions::default(),
+            )
+            .await
+            .map_err(|error| failure(&error))?;
+        MessageId::try_from(sent.message_id)
+            .map_err(|_| ProtocolError::Failed("the message id is not valid".into()))
+    }
+
+    async fn status_delete(
+        &self,
+        session: &SessionName,
+        id: &MessageId,
+        recipients: &[ChatId],
+    ) -> Result<(), ProtocolError> {
+        self.client(session)?
+            .status()
+            .revoke(
+                id.as_str().to_owned(),
+                &ids_of(recipients),
+                StatusSendOptions::default(),
+            )
+            .await
+            .map(drop)
+            .map_err(|error| failure(&error))
+    }
+
+    async fn group_picture_set(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        image: Option<&[u8]>,
+    ) -> Result<(), ProtocolError> {
+        let client = self.client(session)?;
+        let groups = client.groups();
+        match image {
+            Some(bytes) => groups
+                .set_profile_picture(jid(group), bytes.to_vec())
+                .await
+                .map(drop),
+            None => groups.remove_profile_picture(jid(group)).await.map(drop),
+        }
+        .map_err(|error| failure(&error))
+    }
+
+    async fn group_tag(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        tag: &str,
+    ) -> Result<(), ProtocolError> {
+        self.client(session)?
+            .groups()
+            .update_member_label(jid(group), tag)
             .await
             .map_err(|error| failure(&error))
     }

@@ -2,4 +2,5 @@
 
 mod fixtures;
 mod http;
+mod parity;
 mod webhooks;
