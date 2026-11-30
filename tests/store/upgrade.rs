@@ -241,3 +241,22 @@ fn the_migration_drops_pending_inbound_rows_and_keeps_the_rest_of_the_signal_sta
         .unwrap();
     assert_eq!(kinds, ["sent_message"]);
 }
+
+#[test]
+fn the_migrations_array_lists_every_file_once_in_order() {
+    let source = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/fastwa-store/src/db.rs"),
+    )
+    .unwrap();
+    let listed: Vec<String> = source
+        .lines()
+        .filter_map(|line| line.split("migrations/").nth(1))
+        .filter_map(|rest| rest.split('"').next())
+        .map(str::to_owned)
+        .collect();
+    let files: Vec<String> = migration_files()
+        .iter()
+        .map(|file| file.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(listed, files);
+}

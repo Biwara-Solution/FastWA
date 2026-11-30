@@ -261,3 +261,34 @@ async fn a_large_replay_runs_in_several_writer_commits() {
     assert_eq!(count_rows(&rig, "dead_letters"), 0);
     assert_eq!(count_rows(&rig, "outbox"), 5000);
 }
+
+#[tokio::test]
+async fn discard_deletes_only_what_it_names_and_writes_one_audit_row() {
+    let rig = rig(false).await;
+    dead_letter(&rig, "alpha", CHAT, "evt_a").await;
+    dead_letter(&rig, "beta", CHAT, "evt_b").await;
+    assert_eq!(count_rows(&rig, "dead_letters"), 2);
+
+    let (status, body) = rig
+        .post("/api/v2/webhooks/dead/discard", &json!({"session": "beta"}))
+        .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"discarded": 1}));
+    assert_eq!(count_rows(&rig, "dead_letters"), 1);
+    let audited = Connection::open(rig.dir.path().join("fastwa.db"))
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM audit WHERE action = 'webhooks.dead.discard' AND subject = 'beta'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap();
+    assert_eq!(audited, 1);
+
+    let (_, everything) = rig
+        .post("/api/v2/webhooks/dead/discard", &json!({}))
+        .await;
+    assert_eq!(everything, json!({"discarded": 1}));
+    assert_eq!(count_rows(&rig, "dead_letters"), 0);
+}

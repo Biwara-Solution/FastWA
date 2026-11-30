@@ -171,3 +171,30 @@ async fn one_undecodable_row_moves_to_the_dead_letters_and_the_rest_still_flow()
         1
     );
 }
+
+#[tokio::test]
+async fn compaction_expires_dead_letters_older_than_the_cutoff_and_keeps_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("fastwa.db")).await;
+    Connection::open(dir.path().join("fastwa.db"))
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO dead_letters (seq, session, event, event_id, body, attempts, enqueued_at_ms, dead_at_ms) \
+             VALUES (1, 'alpha', 'message', 'old', x'aa', 1, 1, 1000), \
+                    (2, 'alpha', 'message', 'new', x'bb', 1, 1, 9000);",
+        )
+        .unwrap();
+
+    let removed = OutboxQueue::compact(&store, 5_000, u64::MAX).await.unwrap();
+
+    assert_eq!(removed, 1);
+    let left: Vec<String> = Connection::open(dir.path().join("fastwa.db"))
+        .unwrap()
+        .prepare("SELECT event_id FROM dead_letters")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(left, ["new"]);
+}
