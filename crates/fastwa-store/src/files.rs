@@ -43,7 +43,10 @@ fn key_row_id(spool_id: u64) -> String {
 }
 
 fn chat_local_part(chat: &str) -> &str {
-    chat.split_once('@').map_or(chat, |(local, _)| local)
+    match chat.split_once('@') {
+        Some((local, "c.us" | "s.whatsapp.net")) => local,
+        _ => chat,
+    }
 }
 
 impl Store {

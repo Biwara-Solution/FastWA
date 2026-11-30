@@ -91,3 +91,28 @@ async fn a_recipient_limited_key_cannot_turn_a_lid_into_someone_elses_number() {
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
     assert_eq!(allowed.status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_phone_number_does_not_unlock_the_same_digits_on_another_server() {
+    let rig = working_rig().await;
+    let narrow = key_for(
+        &rig,
+        &["contacts:read"],
+        &["alpha"],
+        &["628000000001"],
+        None,
+    )
+    .await;
+    for (contact, expected) in [
+        ("628000000001%40c.us", StatusCode::OK),
+        ("628000000001%40lid", StatusCode::FORBIDDEN),
+        ("628000000001%40newsletter", StatusCode::FORBIDDEN),
+        ("628000000001%40broadcast", StatusCode::FORBIDDEN),
+    ] {
+        let path = format!("/api/contacts/profile-picture?session=alpha&contactId={contact}");
+        let reply = rig
+            .send(Method::GET, &path, Some(&narrow), Vec::new())
+            .await;
+        assert_eq!(reply.status, expected, "{contact}");
+    }
+}

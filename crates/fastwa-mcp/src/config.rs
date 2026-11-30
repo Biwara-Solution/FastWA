@@ -51,7 +51,10 @@ fn list(value: &str) -> impl Iterator<Item = String> + '_ {
 
 #[must_use]
 pub fn recipient_key(chat: &str) -> &str {
-    chat.split('@').next().unwrap_or(chat)
+    match chat.split_once('@') {
+        Some((number, "c.us" | "s.whatsapp.net")) => number,
+        _ => chat,
+    }
 }
 
 impl Config {

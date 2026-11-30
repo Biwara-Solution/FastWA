@@ -238,7 +238,10 @@ pub async fn authorize_media_send(
 }
 
 fn chat_local_part(chat: &str) -> &str {
-    chat.split_once('@').map_or(chat, |(local, _)| local)
+    match chat.split_once('@') {
+        Some((local, "c.us" | "s.whatsapp.net")) => local,
+        _ => chat,
+    }
 }
 
 fn text_of(value: &Value, field: &str) -> Option<String> {
