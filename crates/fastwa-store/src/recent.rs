@@ -34,7 +34,7 @@ pub(crate) fn contract_if_empty(conn: &Connection) -> Result<(), Error> {
         row.get(0)
     })?;
     if !held {
-        conn.execute_batch(CONTRACT_RECENT)?;
+        conn.execute_batch(&format!("BEGIN;{CONTRACT_RECENT}COMMIT;"))?;
     }
     Ok(())
 }

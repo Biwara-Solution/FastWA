@@ -45,4 +45,4 @@ pub const SEND_STATUS: &str = "\
 SELECT session, message_id, state, code, created_at_ms FROM sends \
 WHERE key_id = ?1 AND key = ?2 ORDER BY created_at_ms DESC LIMIT 1";
 
-pub const CONTRACT_RECENT: &str = "DROP TABLE recent_messages;ALTER TABLE recent_messages_v2 RENAME TO recent_messages;DROP INDEX recent_messages_v2_by_time;DROP INDEX recent_messages_v2_by_age;CREATE INDEX recent_messages_by_time ON recent_messages (session, chat, at_ms);CREATE INDEX recent_messages_by_age ON recent_messages (at_ms);DELETE FROM meta WHERE key = 'recent_expanded_at_ms';";
+pub const CONTRACT_RECENT: &str = "DROP TABLE recent_messages;ALTER TABLE recent_messages_v2 RENAME TO recent_messages;DELETE FROM meta WHERE key = 'recent_expanded_at_ms';";

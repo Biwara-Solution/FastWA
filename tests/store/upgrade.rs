@@ -260,3 +260,30 @@ fn the_migrations_array_lists_every_file_once_in_order() {
         .collect();
     assert_eq!(listed, files);
 }
+
+#[tokio::test]
+async fn deleting_a_session_during_the_expand_window_clears_the_old_recent_table_too() {
+    use fastwa_core::domain::SessionName;
+    use fastwa_core::port::SessionStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fastwa.db");
+    database_at(SHIPPED, &path)
+        .execute_batch(
+            "INSERT INTO sessions (name, config, status) VALUES ('alpha', '{}', 'WORKING'); \
+             INSERT INTO recent_messages (session, chat, id, from_me, at) \
+             VALUES ('alpha', x'11', 'R1', 0, 500);",
+        )
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+
+    SessionStore::delete(&store, &SessionName::try_from("alpha").unwrap())
+        .await
+        .unwrap();
+
+    let left: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM recent_messages", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(left, 0);
+}

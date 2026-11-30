@@ -134,7 +134,7 @@ async fn the_recent_sweep_seeks_the_age_index() {
     let _store = seeded(&path).await;
     let lines = plan(&path, RECENT_BEFORE_CURRENT, (200_000_i64, 5_000_i64));
     assert_no_table_scan(&lines, &["recent_messages"]);
-    names(&lines, "recent_messages_by_age");
+    names(&lines, "recent_messages_v2_by_age");
 }
 
 #[tokio::test]

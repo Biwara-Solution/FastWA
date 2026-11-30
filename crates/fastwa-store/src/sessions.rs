@@ -132,6 +132,9 @@ impl Store {
                         .prepare("SELECT spool_id FROM inbound_files WHERE session = ?1")?
                         .query_map([&text], |row| row.get(0))?
                         .collect::<rusqlite::Result<_>>()?;
+                    if !crate::recent::is_contracted(conn)? {
+                        conn.execute("DELETE FROM recent_messages WHERE session = ?1", [&text])?;
+                    }
                     conn.execute("DELETE FROM sessions WHERE name = ?1", [&text])?;
                     conn.execute("DELETE FROM meta WHERE key = ?1", [hold])?;
                     record_note(conn, note.as_ref())?;
