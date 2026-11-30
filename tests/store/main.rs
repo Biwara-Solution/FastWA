@@ -9,6 +9,7 @@ mod purge;
 mod reads;
 mod schema;
 mod sealed;
+mod sends;
 mod sessions;
 mod signal_state;
 mod upgrade;

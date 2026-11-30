@@ -5,10 +5,11 @@ use fastwa_core::port::{
 };
 use rusqlite::{Connection, OptionalExtension, Row};
 
-use crate::statements::SEND_STATUS;
+use crate::statements::{SEND_STATUS, SENDS_BEFORE};
 use crate::{Error, Store};
 
 const REQUEST_COLUMN: &str = "sends.request";
+const SWEEP_CHUNK: i64 = 5_000;
 
 type Columns = (String, String, String, Option<u16>, i64);
 type PendingRow = (String, String, Columns, Option<Vec<u8>>);
@@ -172,11 +173,20 @@ impl Idempotency for Store {
 
     async fn sweep(&self, created_before: UnixMillis) -> Result<u64, StoreError> {
         let cutoff = i64::try_from(created_before).unwrap_or(i64::MAX);
-        let removed = self
-            .write(move |conn| {
-                Ok(conn.execute("DELETE FROM sends WHERE created_at_ms < ?1", [cutoff])? as u64)
-            })
-            .await?;
+        let mut removed = 0;
+        loop {
+            let chunk = self
+                .write(move |conn| {
+                    Ok(conn
+                        .prepare_cached(SENDS_BEFORE)?
+                        .execute((cutoff, SWEEP_CHUNK))? as u64)
+                })
+                .await?;
+            removed += chunk;
+            if chunk < SWEEP_CHUNK as u64 {
+                break;
+            }
+        }
         Ok(removed)
     }
 }

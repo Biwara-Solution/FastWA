@@ -6,8 +6,8 @@ use fastwa_core::port::{
     SendState,
 };
 use fastwa_store::statements::{
-    OUTBOX_DELIVERED_BEFORE, OUTBOX_DUE, OUTBOX_OLDEST_DELIVERED, RECENT_BEFORE_CURRENT,
-    SEND_STATUS,
+    DEAD_BEFORE, OUTBOX_DELIVERED_BEFORE, OUTBOX_DUE, OUTBOX_OLDEST_DELIVERED,
+    RECENT_BEFORE_CURRENT, SEND_STATUS, SENDS_BEFORE,
 };
 use fastwa_store::{MasterKey, Store};
 use rusqlite::{Connection, Params};
@@ -167,4 +167,17 @@ async fn a_signal_prefix_seeks_the_primary_key() {
             "{lines:#?}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_send_ledger_and_dead_letter_sweeps_seek_their_age_indexes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fastwa.db");
+    let _store = seeded(&path).await;
+    let lines = plan(&path, SENDS_BEFORE, (200_000_i64, 5_000_i64));
+    assert_no_table_scan(&lines, &["sends"]);
+    names(&lines, "sends_by_age");
+    let lines = plan(&path, DEAD_BEFORE, (200_000_i64, 5_000_i64));
+    assert_no_table_scan(&lines, &["dead_letters"]);
+    names(&lines, "dead_letters_by_age");
 }

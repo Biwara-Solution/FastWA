@@ -39,6 +39,8 @@ pub const RECENT_BEFORE_EXPANDING: &str = "\
 DELETE FROM recent_messages_v2 WHERE (session, chat, id) IN (\
   SELECT session, chat, id FROM recent_messages_v2 WHERE at_ms < ?1 ORDER BY at_ms LIMIT ?2)";
 
+pub const SENDS_BEFORE: &str = "\nDELETE FROM sends WHERE (session, key_id, key) IN (\n  SELECT session, key_id, key FROM sends WHERE created_at_ms < ?1 ORDER BY created_at_ms LIMIT ?2)";
+
 pub const SEND_STATUS: &str = "\
 SELECT session, message_id, state, code, created_at_ms FROM sends \
 WHERE key_id = ?1 AND key = ?2 ORDER BY created_at_ms DESC LIMIT 1";
