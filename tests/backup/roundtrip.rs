@@ -219,3 +219,16 @@ async fn a_snapshot_is_no_larger_than_the_live_pages_of_the_store() {
     let live = u64::try_from((pages - free + 1) * size).unwrap();
     assert!(snapshot.len() as u64 <= live, "{} > {live}", snapshot.len());
 }
+
+#[tokio::test]
+async fn the_backup_time_moves_only_when_a_snapshot_was_made() {
+    let rig = rig(false).await;
+    let (_, token) = key_with(&rig, &["backup:export"]).await;
+    assert_eq!(rig.store.last_backup_at().await.unwrap(), None);
+
+    rig.store.audit("admin", "backup.export", "").await.unwrap();
+    assert_eq!(rig.store.last_backup_at().await.unwrap(), None);
+
+    download(&rig, &token).await;
+    assert!(rig.store.last_backup_at().await.unwrap().is_some());
+}

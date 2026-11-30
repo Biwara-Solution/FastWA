@@ -38,6 +38,9 @@ async fn export(
         tracing::error!(%error, "snapshot could not be opened");
         ApiError::Internal
     })?;
+    if let Err(error) = state.store.mark_backup_done().await {
+        tracing::warn!(%error, "the backup time could not be recorded");
+    }
     let stream = ReaderStream::new(file).map(move |chunk| {
         let _held = &slot;
         chunk

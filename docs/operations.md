@@ -65,7 +65,7 @@ After every restore, before Wavely sends real traffic, send one probe message fr
 | `fastwa_outbox_commit_failed_total` | Failed attempts to queue an event from a session loop, which retries three times. |
 | `fastwa_rss_bytes`, `fastwa_memory_used_bytes`, `fastwa_memory_limit_bytes` | Process and container memory. |
 | `fastwa_disk_used_bytes`, `fastwa_disk_total_bytes` | The data volume. |
-| `fastwa_last_backup_timestamp_seconds` | When `GET /api/v2/backup` last answered, 0 when never. |
+| `fastwa_last_backup_timestamp_seconds` | When a snapshot was last made and handed to `GET /api/v2/backup`, 0 when never. A backup that fails does not move it. |
 | `fastwa_start_time_seconds`, `fastwa_time_seconds` | Process start and the worker's wall clock. |
 
 `deploy/alerts.yml` is a Prometheus rule file with the thirteen alerts below. Each carries a `runbook` annotation that names the heading of this page that explains it; a test holds the two together.

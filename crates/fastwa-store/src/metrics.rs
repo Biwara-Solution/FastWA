@@ -1,8 +1,10 @@
 use std::sync::atomic::Ordering;
 
+use rusqlite::OptionalExtension;
+
 use crate::{Error, Store};
 
-const BACKUP_ACTION: &str = "backup.export";
+const BACKUP_DONE_KEY: &str = "last_backup_ok_ms";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignalCacheStats {
@@ -53,15 +55,31 @@ impl Store {
     }
 
     pub async fn last_backup_at(&self) -> Result<Option<u64>, Error> {
-        let at: Option<i64> = self
+        let stored: Option<Vec<u8>> = self
             .read(|conn| {
-                Ok(conn.query_row(
-                    "SELECT MAX(at_ms) FROM audit WHERE action = ?1",
-                    [BACKUP_ACTION],
-                    |row| row.get(0),
-                )?)
+                Ok(conn
+                    .query_row(
+                        "SELECT value FROM meta WHERE key = ?1",
+                        [BACKUP_DONE_KEY],
+                        |row| row.get(0),
+                    )
+                    .optional()?)
             })
             .await?;
-        Ok(at.map(unsigned))
+        Ok(stored
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|text| text.parse().ok()))
+    }
+
+    pub async fn mark_backup_done(&self) -> Result<(), Error> {
+        let at = self.now_millis().to_string().into_bytes();
+        self.write(move |conn| {
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (BACKUP_DONE_KEY, at),
+            )?;
+            Ok(())
+        })
+        .await
     }
 }
