@@ -569,16 +569,25 @@ async fn a_session_write_key_cannot_point_the_proxy_at_the_worker_itself() {
         let body =
             serde_json::to_vec(&serde_json::json!({"config": {"proxy": {"server": server}}}))
                 .unwrap();
-        let reply = rig
+        let scoped = rig
             .send(
                 axum::http::Method::PUT,
                 "/api/v1/sessions/alpha",
                 Some(&key),
+                body.clone(),
+            )
+            .await;
+        assert_eq!(scoped.status, axum::http::StatusCode::FORBIDDEN, "{server}");
+        let admin = rig
+            .send(
+                axum::http::Method::PUT,
+                "/api/v1/sessions/alpha",
+                Some(fastwa_tests::rig::ADMIN_KEY),
                 body,
             )
             .await;
         assert_eq!(
-            reply.status,
+            admin.status,
             axum::http::StatusCode::UNPROCESSABLE_ENTITY,
             "{server}"
         );
@@ -616,7 +625,8 @@ async fn every_route_has_a_scope_row_or_is_named_admin_only_and_every_row_is_liv
 async fn an_admin_only_route_refuses_every_scoped_key() {
     use fastwa_server::scopes::ADMIN_ONLY as ADMIN_ROUTES;
     let rig = open_rig().await;
-    rig.post("/api/v1/sessions", &json!({"name": "alpha"})).await;
+    rig.post("/api/v1/sessions", &json!({"name": "alpha"}))
+        .await;
     for scope in SCOPES {
         let key = key_for(&rig, &[scope], &["alpha"], &["*"], None).await;
         for (method, path) in ADMIN_ROUTES {
@@ -638,7 +648,7 @@ async fn a_sessions_write_key_cannot_set_the_webhook_key_or_the_proxy_and_keeps_
         .post(
             "/api/v1/sessions",
             &json!({"name": "alpha", "config": {
-                "webhooks": [{"url": "http://channels:8090/h", "hmac": {"key": "stored-secret"}}],
+                "webhooks": [{"url": "http://channels:8080/h", "hmac": {"key": "stored-secret"}}],
                 "proxy": {"server": "proxy.example:3128"},
             }}),
         )
@@ -660,7 +670,7 @@ async fn a_sessions_write_key_cannot_set_the_webhook_key_or_the_proxy_and_keeps_
     };
 
     let with_hmac =
-        put(json!({"webhooks": [{"url": "http://channels:8090/h", "hmac": {"key": "mine"}}]}))
+        put(json!({"webhooks": [{"url": "http://channels:8080/h", "hmac": {"key": "mine"}}]}))
             .await;
     assert_eq!(with_hmac.status, StatusCode::FORBIDDEN);
     let with_proxy = put(json!({"proxy": {"server": "other.example:3128"}})).await;
@@ -668,7 +678,7 @@ async fn a_sessions_write_key_cannot_set_the_webhook_key_or_the_proxy_and_keeps_
 
     let metadata = put(json!({
         "metadata": {"note": "x"},
-        "webhooks": [{"url": "http://channels:8090/h"}],
+        "webhooks": [{"url": "http://channels:8080/h"}],
     }))
     .await;
     assert_eq!(metadata.status, StatusCode::OK, "{}", metadata.body);
