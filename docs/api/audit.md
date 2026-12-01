@@ -4,7 +4,7 @@ FastWA writes one audit row for each operator action that hands out keys or move
 
 A row holds the key that made the call and the action. It never holds a secret, a message, a chat id or a phone number. The `subject` is a session name, or empty. The worker deletes rows older than `FASTWA_AUDIT_RETENTION_DAYS` (default 90) once an hour; see [configuration.md](../configuration.md).
 
-## GET /api/v2/audit
+## GET /api/v1/audit
 
 Lists audit rows, newest first. It answers only to the admin key, so no scope opens it.
 

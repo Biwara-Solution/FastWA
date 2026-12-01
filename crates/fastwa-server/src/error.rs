@@ -19,7 +19,7 @@ pub enum ApiError {
     Forbidden,
     #[error("the master key does not open this store")]
     WrongMasterKey,
-    #[error("the store is sealed; send the master key to POST /api/v2/unseal")]
+    #[error("the store is sealed; send the master key to POST /api/v1/unseal")]
     Sealed,
     #[error("too many requests; retry after {} seconds", .0.as_secs())]
     RateLimited(Duration),
@@ -37,8 +37,6 @@ pub enum ApiError {
     Invalid(String),
     #[error("not found")]
     NotFound,
-    #[error("this WAHA route is not provided by FastWA; see docs/api/unsupported.md")]
-    NotProvided,
     #[error("{0}")]
     Conflict(String),
     #[error("protocol failed: {0}")]
@@ -64,7 +62,6 @@ impl ApiError {
             Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
             Self::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::NotProvided => StatusCode::NOT_IMPLEMENTED,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::Protocol(_) => StatusCode::BAD_GATEWAY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
@@ -136,7 +133,7 @@ impl From<MessageError> for ApiError {
         match error {
             MessageError::Pending => Self::Conflict(error.to_string()),
             MessageError::Unknown => {
-                Self::Conflict(format!("{error}; read it from GET /api/v2/sends/{{key}}"))
+                Self::Conflict(format!("{error}; read it from GET /api/v1/sends/{{key}}"))
             }
             MessageError::Id(_) => Self::Internal,
             MessageError::Store(error) => error.into(),

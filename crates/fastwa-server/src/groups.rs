@@ -10,7 +10,7 @@ use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new().route(
-        "/api/{session}/groups/{chat}/participants/v2",
+        "/api/v1/{session}/groups/{chat}/participants/v2",
         get(participants),
     )
 }

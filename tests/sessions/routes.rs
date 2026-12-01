@@ -31,13 +31,13 @@ fn body(session: &str, start: bool) -> Value {
 }
 
 async fn created(rig: &Rig, session: &str, start: bool) -> Value {
-    let (status, reply) = rig.post("/api/sessions", &body(session, start)).await;
+    let (status, reply) = rig.post("/api/v1/sessions", &body(session, start)).await;
     assert_eq!(status, StatusCode::CREATED, "{reply}");
     reply
 }
 
 async fn status_of(rig: &Rig, session: &str) -> String {
-    let (status, reply) = rig.get(&format!("/api/sessions/{session}")).await;
+    let (status, reply) = rig.get(&format!("/api/v1/sessions/{session}")).await;
     assert_eq!(status, StatusCode::OK);
     reply["status"].as_str().unwrap().to_owned()
 }
@@ -85,7 +85,7 @@ async fn create_answers_201_and_show_returns_the_same_session_without_secrets() 
     assert_eq!(reply["config"]["webhooks"][0]["retries"]["delaySeconds"], 2);
     assert!(!reply.to_string().contains(HMAC_KEY));
 
-    let (status, shown) = rig.get("/api/sessions/alpha").await;
+    let (status, shown) = rig.get("/api/v1/sessions/alpha").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(shown, reply);
 
@@ -100,7 +100,7 @@ async fn create_with_start_begins_starting_and_proxy_is_kept_sealed() {
     rig.protocol.hold_starts();
     let mut request = body("alpha", true);
     request["config"]["proxy"] = json!({"server": "proxy.internal:1080", "username": "u"});
-    let (status, reply) = rig.post("/api/sessions", &request).await;
+    let (status, reply) = rig.post("/api/v1/sessions", &request).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(reply["status"], "STARTING");
     wait_for_call(&rig, &Call::Start(name("alpha"))).await;
@@ -122,10 +122,10 @@ async fn a_second_session_with_one_name_is_409_and_leaves_the_first_alone() {
     let first = created(&rig, "alpha", false).await;
     let mut other = body("alpha", false);
     other["config"]["metadata"] = json!({"org": "2"});
-    let (status, reply) = rig.post("/api/sessions", &other).await;
+    let (status, reply) = rig.post("/api/v1/sessions", &other).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(reply["statusCode"], 409);
-    assert_eq!(rig.get("/api/sessions/alpha").await.1, first);
+    assert_eq!(rig.get("/api/v1/sessions/alpha").await.1, first);
 }
 
 #[tokio::test]
@@ -153,36 +153,47 @@ async fn bad_requests_are_422_and_store_nothing() {
         ("empty proxy", no_proxy_server),
         ("no name", json!({"config": {}})),
         ("bad name", json!({"name": "has space"})),
+        ("reserved name", json!({"name": "import"})),
         ("name too long", json!({"name": "a".repeat(55)})),
         (
             "metadata not text",
             json!({"name": "alpha", "config": {"metadata": {"a": 1}}}),
         ),
     ] {
-        let (status, reply) = rig.post("/api/sessions", &request).await;
+        let (status, reply) = rig.post("/api/v1/sessions", &request).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{label}: {reply}");
         assert!(!reply.to_string().contains("evil.example"), "{label}");
     }
-    assert_eq!(rig.get("/api/sessions?all=true").await.1, json!([]));
+    assert_eq!(rig.get("/api/v1/sessions?all=true").await.1, json!([]));
+}
+
+#[tokio::test]
+async fn a_session_named_like_a_route_prefix_still_reaches_its_own_routes() {
+    let rig = rig(false).await;
+    rig.working_session("webhooks").await;
+    let (status, listed) = rig.get("/api/v1/webhooks/chats").await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
 }
 
 #[tokio::test]
 async fn an_unknown_session_is_404_on_every_route_but_delete() {
     let rig = rig(false).await;
     for (method, path) in [
-        (Method::GET, "/api/sessions/ghost"),
-        (Method::PUT, "/api/sessions/ghost"),
-        (Method::POST, "/api/sessions/ghost/start"),
-        (Method::POST, "/api/sessions/ghost/stop"),
-        (Method::POST, "/api/sessions/ghost/restart"),
-        (Method::POST, "/api/sessions/ghost/logout"),
-        (Method::GET, "/api/sessions/ghost/capping"),
-        (Method::GET, "/api/sessions/not%20a%20name"),
+        (Method::GET, "/api/v1/sessions/ghost"),
+        (Method::PUT, "/api/v1/sessions/ghost"),
+        (Method::POST, "/api/v1/sessions/ghost/start"),
+        (Method::POST, "/api/v1/sessions/ghost/stop"),
+        (Method::POST, "/api/v1/sessions/ghost/restart"),
+        (Method::POST, "/api/v1/sessions/ghost/logout"),
+        (Method::GET, "/api/v1/sessions/ghost/capping"),
+        (Method::GET, "/api/v1/sessions/not%20a%20name"),
     ] {
         let (status, _) = rig.call(method.clone(), path, Some(&json!({}))).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
     }
-    let (status, _) = rig.call(Method::DELETE, "/api/sessions/ghost", None).await;
+    let (status, _) = rig
+        .call(Method::DELETE, "/api/v1/sessions/ghost", None)
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(rig.protocol.calls().len(), 0);
 }
@@ -193,7 +204,7 @@ async fn list_hides_stopped_sessions_unless_all_is_true() {
     rig.protocol.hold_starts();
     created(&rig, "beta", false).await;
     created(&rig, "alpha", true).await;
-    let (status, running) = rig.get("/api/sessions").await;
+    let (status, running) = rig.get("/api/v1/sessions").await;
     assert_eq!(status, StatusCode::OK);
     let names = |list: &Value| -> Vec<String> {
         list.as_array()
@@ -203,9 +214,9 @@ async fn list_hides_stopped_sessions_unless_all_is_true() {
             .collect()
     };
     assert_eq!(names(&running), ["alpha"]);
-    let (_, all) = rig.get("/api/sessions?all=true").await;
+    let (_, all) = rig.get("/api/v1/sessions?all=true").await;
     assert_eq!(names(&all), ["alpha", "beta"]);
-    let (status, _) = rig.get("/api/sessions?all=maybe").await;
+    let (status, _) = rig.get("/api/v1/sessions?all=maybe").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
@@ -218,7 +229,7 @@ async fn update_replaces_the_config_and_refuses_a_host_off_the_allowlist() {
         "webhooks": [{"url": "http://channels:8080/hooks/new", "events": ["message.ack"]}],
     }});
     let (status, reply) = rig
-        .call(Method::PUT, "/api/sessions/alpha", Some(&change))
+        .call(Method::PUT, "/api/v1/sessions/alpha", Some(&change))
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(reply["config"]["metadata"], json!({"org": "2"}));
@@ -234,17 +245,17 @@ async fn update_replaces_the_config_and_refuses_a_host_off_the_allowlist() {
     assert!(network.webhook_hmac_key.is_none());
 
     let (status, unchanged) = rig
-        .call(Method::PUT, "/api/sessions/alpha", Some(&json!({})))
+        .call(Method::PUT, "/api/v1/sessions/alpha", Some(&json!({})))
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(unchanged, reply);
 
     let off_list = json!({"config": {"webhooks": [{"url": "http://evil.example/", "events": []}]}});
     let (status, _) = rig
-        .call(Method::PUT, "/api/sessions/alpha", Some(&off_list))
+        .call(Method::PUT, "/api/v1/sessions/alpha", Some(&off_list))
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(rig.get("/api/sessions/alpha").await.1, reply);
+    assert_eq!(rig.get("/api/v1/sessions/alpha").await.1, reply);
 }
 
 #[tokio::test]
@@ -254,29 +265,29 @@ async fn start_stop_restart_and_logout_drive_the_protocol() {
     let alpha = name("alpha");
     created(&rig, "alpha", false).await;
 
-    let (status, started) = rig.post("/api/sessions/alpha/start", &json!({})).await;
+    let (status, started) = rig.post("/api/v1/sessions/alpha/start", &json!({})).await;
     assert_eq!(
         (status, started["status"].as_str()),
         (StatusCode::CREATED, Some("STARTING"))
     );
     wait_for_call(&rig, &Call::Start(alpha.clone())).await;
-    rig.post("/api/sessions/alpha/start", &json!({})).await;
+    rig.post("/api/v1/sessions/alpha/start", &json!({})).await;
 
-    let (status, stopped) = rig.post("/api/sessions/alpha/stop", &json!({})).await;
+    let (status, stopped) = rig.post("/api/v1/sessions/alpha/stop", &json!({})).await;
     assert_eq!(
         (status, stopped["status"].as_str()),
         (StatusCode::CREATED, Some("STOPPED"))
     );
     assert_eq!(status_of(&rig, "alpha").await, "STOPPED");
 
-    let (_, restarted) = rig.post("/api/sessions/alpha/restart", &json!({})).await;
+    let (_, restarted) = rig.post("/api/v1/sessions/alpha/restart", &json!({})).await;
     assert_eq!(restarted["status"], "STARTING");
     wait_for_starts(&rig, 2).await;
-    let (_, logged_out) = rig.post("/api/sessions/alpha/logout", &json!({})).await;
+    let (_, logged_out) = rig.post("/api/v1/sessions/alpha/logout", &json!({})).await;
     assert_eq!(logged_out["status"], "STARTING");
     wait_for_starts(&rig, 3).await;
-    rig.post("/api/sessions/alpha/stop", &json!({})).await;
-    let (_, idle_logout) = rig.post("/api/sessions/alpha/logout", &json!({})).await;
+    rig.post("/api/v1/sessions/alpha/stop", &json!({})).await;
+    let (_, idle_logout) = rig.post("/api/v1/sessions/alpha/logout", &json!({})).await;
     assert_eq!(idle_logout["status"], "STOPPED");
 
     let calls = rig.protocol.calls();
@@ -295,7 +306,7 @@ async fn logout_reaches_the_protocol_while_the_session_is_still_running() {
     let alpha = name("alpha");
     created(&rig, "alpha", true).await;
     wait_for_call(&rig, &Call::Start(alpha.clone())).await;
-    let (status, _) = rig.post("/api/sessions/alpha/logout", &json!({})).await;
+    let (status, _) = rig.post("/api/v1/sessions/alpha/logout", &json!({})).await;
     assert_eq!(status, StatusCode::CREATED);
     let calls = rig.protocol.calls();
     let logout = calls.iter().position(|c| *c == Call::Logout(alpha.clone()));
@@ -311,7 +322,7 @@ async fn a_failed_logout_answers_502_and_leaves_a_running_session_running() {
     created(&rig, "alpha", true).await;
     wait_for_call(&rig, &Call::Start(alpha.clone())).await;
     rig.protocol.fail_logout();
-    let (status, _) = rig.post("/api/sessions/alpha/logout", &json!({})).await;
+    let (status, _) = rig.post("/api/v1/sessions/alpha/logout", &json!({})).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(status_of(&rig, "alpha").await, "STARTING");
     wait_for_starts(&rig, 2).await;
@@ -324,17 +335,21 @@ async fn delete_stops_logs_out_and_removes_the_session() {
     let alpha = name("alpha");
     created(&rig, "alpha", true).await;
     wait_for_call(&rig, &Call::Start(alpha.clone())).await;
-    let (status, _) = rig.call(Method::DELETE, "/api/sessions/alpha", None).await;
+    let (status, _) = rig
+        .call(Method::DELETE, "/api/v1/sessions/alpha", None)
+        .await;
     assert_eq!(status, StatusCode::OK);
     let calls = rig.protocol.calls();
     assert!(calls.contains(&Call::Stop(alpha.clone())));
     assert!(calls.contains(&Call::Logout(alpha.clone())));
     assert_eq!(
-        rig.get("/api/sessions/alpha").await.0,
+        rig.get("/api/v1/sessions/alpha").await.0,
         StatusCode::NOT_FOUND
     );
     assert!(rig.store.session_network(&alpha).unwrap().is_none());
-    let (again, _) = rig.call(Method::DELETE, "/api/sessions/alpha", None).await;
+    let (again, _) = rig
+        .call(Method::DELETE, "/api/v1/sessions/alpha", None)
+        .await;
     assert_eq!(again, StatusCode::OK);
     created(&rig, "alpha", false).await;
 }
@@ -344,7 +359,7 @@ async fn a_protocol_refusal_is_502() {
     let rig = rig(false).await;
     created(&rig, "alpha", false).await;
     rig.protocol.refuse_every_call_with(463);
-    let (status, reply) = rig.post("/api/sessions/alpha/stop", &json!({})).await;
+    let (status, reply) = rig.post("/api/v1/sessions/alpha/stop", &json!({})).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(reply["message"].as_str().unwrap().contains("463"));
 }
@@ -353,7 +368,7 @@ async fn a_protocol_refusal_is_502() {
 async fn capping_reports_no_cap() {
     let rig = rig(false).await;
     created(&rig, "alpha", false).await;
-    let (status, reply) = rig.get("/api/sessions/alpha/capping").await;
+    let (status, reply) = rig.get("/api/v1/sessions/alpha/capping").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(reply["cappingStatus"], "NONE");
     assert_eq!(reply["totalQuota"], -1);
@@ -380,7 +395,7 @@ async fn shutdown_closes_every_running_session_and_keeps_its_status_in_the_store
 async fn an_explicit_stop_stores_stopped() {
     let rig = rig(false).await;
     rig.working_session("alpha").await;
-    let (status, _) = rig.post("/api/sessions/alpha/stop", &json!({})).await;
+    let (status, _) = rig.post("/api/v1/sessions/alpha/stop", &json!({})).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(stored_status(&rig, "alpha").await, SessionStatus::Stopped);
 }
@@ -389,7 +404,7 @@ async fn an_explicit_stop_stores_stopped() {
 async fn a_failed_session_reports_its_reason_until_it_leaves_failed() {
     let rig = rig(false).await;
     rig.working_session("alpha").await;
-    let (_, working) = rig.get("/api/sessions/alpha").await;
+    let (_, working) = rig.get("/api/v1/sessions/alpha").await;
     assert!(working.get("reason").is_none());
 
     rig.protocol
@@ -402,7 +417,7 @@ async fn a_failed_session_reports_its_reason_until_it_leaves_failed() {
         .await;
     let mut shown = Value::Null;
     for _ in 0..200 {
-        shown = rig.get("/api/sessions/alpha").await.1;
+        shown = rig.get("/api/v1/sessions/alpha").await.1;
         if shown["status"] == "FAILED" {
             break;
         }
@@ -410,10 +425,10 @@ async fn a_failed_session_reports_its_reason_until_it_leaves_failed() {
     }
     assert_eq!(shown["status"], "FAILED");
     assert_eq!(shown["reason"], "proxy_unreachable");
-    let (_, list) = rig.get("/api/sessions").await;
+    let (_, list) = rig.get("/api/v1/sessions").await;
     assert_eq!(list[0]["reason"], "proxy_unreachable");
 
-    let (_, stopped) = rig.post("/api/sessions/alpha/stop", &json!({})).await;
+    let (_, stopped) = rig.post("/api/v1/sessions/alpha/stop", &json!({})).await;
     assert_eq!(stopped["status"], "STOPPED");
     assert!(stopped.get("reason").is_none());
 }
@@ -425,7 +440,7 @@ async fn a_slow_stop_holds_up_its_own_session_and_no_other() {
     created(&rig, "beta", false).await;
     let empty = json!({});
     rig.protocol.hold_stops();
-    let stopping = rig.post("/api/sessions/alpha/stop", &empty);
+    let stopping = rig.post("/api/v1/sessions/alpha/stop", &empty);
     tokio::pin!(stopping);
     tokio::select! {
         biased;
@@ -439,7 +454,7 @@ async fn a_slow_stop_holds_up_its_own_session_and_no_other() {
     let beta = async {
         tokio::time::timeout(
             Duration::from_secs(5),
-            rig.post("/api/sessions/beta/start", &empty),
+            rig.post("/api/v1/sessions/beta/start", &empty),
         )
         .await
     };
@@ -453,7 +468,7 @@ async fn a_slow_stop_holds_up_its_own_session_and_no_other() {
     let alpha_again = async {
         tokio::time::timeout(
             Duration::from_millis(300),
-            rig.post("/api/sessions/alpha/start", &empty),
+            rig.post("/api/v1/sessions/alpha/start", &empty),
         )
         .await
     };
@@ -478,7 +493,7 @@ async fn stopping_a_session_waits_for_its_loop_to_end_before_it_stops_the_client
     created(&rig, "alpha", true).await;
     wait_for_call(&rig, &Call::Start(alpha.clone())).await;
 
-    let (status, _) = rig.post("/api/sessions/alpha/stop", &json!({})).await;
+    let (status, _) = rig.post("/api/v1/sessions/alpha/stop", &json!({})).await;
 
     assert_eq!(status, StatusCode::CREATED);
     let calls = rig.protocol.calls();
@@ -553,7 +568,7 @@ async fn a_logout_after_the_phone_unlinked_the_device_leaves_the_session_stopped
     }
     assert_eq!(status_of(&rig, "alpha").await, "FAILED");
 
-    let (status, _) = rig.post("/api/sessions/alpha/logout", &json!({})).await;
+    let (status, _) = rig.post("/api/v1/sessions/alpha/logout", &json!({})).await;
 
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(status_of(&rig, "alpha").await, "STOPPED");
@@ -578,7 +593,7 @@ async fn deleting_a_session_empties_its_signal_state_even_when_the_logout_fails(
     rig.protocol.fail_logout();
 
     let (status, _) = rig
-        .call(axum::http::Method::DELETE, "/api/sessions/alpha", None)
+        .call(axum::http::Method::DELETE, "/api/v1/sessions/alpha", None)
         .await;
 
     assert_eq!(status, StatusCode::OK);

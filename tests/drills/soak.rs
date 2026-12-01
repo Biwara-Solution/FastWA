@@ -272,7 +272,13 @@ async fn send(
         let body = json!({"session": name.as_str(), "chatId": CHAT, "text": "Terima kasih"});
         let key = format!("soak-{turn}");
         turn += 1;
-        let status = request(&router, &body, &[("Idempotency-Key", key)], "/api/sendText").await;
+        let status = request(
+            &router,
+            &body,
+            &[("Idempotency-Key", key)],
+            "/api/v1/sendText",
+        )
+        .await;
         let tally = if status == StatusCode::CREATED {
             &counters.sent_ok
         } else {
@@ -392,7 +398,7 @@ async fn open_sessions(
             "config": {"webhooks": [{"url": hook, "events": ["message"]}]},
         });
         assert_eq!(
-            request(app, &body, &[], "/api/sessions").await,
+            request(app, &body, &[], "/api/v1/sessions").await,
             StatusCode::CREATED
         );
         names.push(SessionName::try_from(name).unwrap());

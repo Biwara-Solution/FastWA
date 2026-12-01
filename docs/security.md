@@ -20,9 +20,9 @@ How the worker protects keys, requests and logs.
 A worker that starts without `FASTWA_MASTER_KEY` is sealed. It has no data key, so it cannot read or write any secret.
 
 - `/ping` and `/healthz` answer `200`. `/readyz` answers `503`.
-- `POST /api/v2/unseal` with the admin key delivers the master key. Every other route with a valid key answers `503`. A request with no valid key still answers `401`.
+- `POST /api/v1/unseal` with the admin key delivers the master key. Every other route with a valid key answers `503`. A request with no valid key still answers `401`.
 - A wrong master key answers `403` and leaves the worker sealed.
-- A store that holds sealed rows but no wrapped data key is corrupt. `POST /api/v2/unseal` answers `500` and mints no new key, so a damaged `meta` table cannot silently replace the key that the rows were sealed under. A store with no sealed rows mints its data key on the first unseal.
+- A store that holds sealed rows but no wrapped data key is corrupt. `POST /api/v1/unseal` answers `500` and mints no new key, so a damaged `meta` table cannot silently replace the key that the rows were sealed under. A store with no sealed rows mints its data key on the first unseal.
 
 ## Chat ids at rest
 
@@ -51,10 +51,10 @@ The first thing `fastwa` does, before it reads its configuration, is set `RLIMIT
 
 Secrets are held in types that wipe their memory when dropped:
 
-- `Redacted` zeroizes its text on drop. The admin key, the master key text, the session proxy and webhook key, and every key issued by `/api/v2/keys` travel in it.
+- `Redacted` zeroizes its text on drop. The admin key, the master key text, the session proxy and webhook key, and every key issued by `/api/v1/keys` travel in it.
 - The data key and the master key are `Zeroizing` arrays, and a decrypted secret is a `Zeroizing` buffer.
-- The request body of a JSON route is wiped after it is parsed, when the buffer is not shared with another owner. This covers the master key sent to `POST /api/v2/unseal`.
-- The environment variable that carried `FASTWA_MASTER_KEY` or `FASTWA_API_KEY` stays in the process environment. Once the process is non-dumpable, `/proc/<pid>/environ` belongs to root and no other user can read it. In production leave `FASTWA_MASTER_KEY` unset and deliver the key with `POST /api/v2/unseal`.
+- The request body of a JSON route is wiped after it is parsed, when the buffer is not shared with another owner. This covers the master key sent to `POST /api/v1/unseal`.
+- The environment variable that carried `FASTWA_MASTER_KEY` or `FASTWA_API_KEY` stays in the process environment. Once the process is non-dumpable, `/proc/<pid>/environ` belongs to root and no other user can read it. In production leave `FASTWA_MASTER_KEY` unset and deliver the key with `POST /api/v1/unseal`.
 
 Memory that a dependency owns is outside this: hyper's read buffers, the TLS library and whatsapp-rust's own state are not wiped. The non-dumpable flag and the container flags below are what protect them.
 

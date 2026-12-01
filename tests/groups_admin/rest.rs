@@ -24,7 +24,7 @@ async fn put(rig: &Rig, url: &str, body: &Value) -> (StatusCode, Value) {
 #[tokio::test]
 async fn a_group_picture_is_read_set_and_removed() {
     let rig = working_rig().await;
-    let url = format!("/api/alpha/groups/{GROUP_ID}/picture");
+    let url = format!("/api/v1/alpha/groups/{GROUP_ID}/picture");
     let (status, read) = rig.get(&url).await;
     assert_eq!(status, StatusCode::OK);
     assert!(read.get("url").is_some());
@@ -52,13 +52,14 @@ async fn the_own_member_tag_and_share_history_setting_reach_the_protocol() {
     let rig = working_rig().await;
     let (tagged, reply) = put(
         &rig,
-        &format!("/api/alpha/groups/{GROUP_ID}/participants/v2/tags/my"),
+        &format!("/api/v1/alpha/groups/{GROUP_ID}/participants/v2/tags/my"),
         &json!({"tag": "Kasir"}),
     )
     .await;
     assert_eq!(tagged, StatusCode::OK);
     assert_eq!(reply, json!(true));
-    let base = format!("/api/alpha/groups/{GROUP_ID}/settings/security/member-share-history-mode");
+    let base =
+        format!("/api/v1/alpha/groups/{GROUP_ID}/settings/security/member-share-history-mode");
     let (_, read) = rig.get(&base).await;
     assert_eq!(read, json!({"membersCanShareHistory": false}));
     let (set, _) = put(&rig, &base, &json!({"membersCanShareHistory": true})).await;
@@ -71,7 +72,7 @@ async fn a_text_status_goes_to_the_given_or_the_known_contacts() {
     let rig = working_rig().await;
     let (status, reply) = rig
         .post(
-            "/api/alpha/status/text",
+            "/api/v1/alpha/status/text",
             &json!({"text": "Buka", "backgroundColor": "#38b42f", "contacts": ["628000000000@c.us"]}),
         )
         .await;
@@ -79,7 +80,7 @@ async fn a_text_status_goes_to_the_given_or_the_known_contacts() {
     assert_eq!(reply, json!({"id": "3EB0STATUS00000001"}));
     let (none, _) = rig
         .post(
-            "/api/alpha/status/text",
+            "/api/v1/alpha/status/text",
             &json!({"text": "Buka", "backgroundColor": "#38b42f"}),
         )
         .await;
@@ -97,21 +98,21 @@ async fn a_text_status_goes_to_the_given_or_the_known_contacts() {
         .unwrap();
     let (known, _) = rig
         .post(
-            "/api/alpha/status/text",
+            "/api/v1/alpha/status/text",
             &json!({"text": "Tutup", "backgroundColor": "#000000"}),
         )
         .await;
     assert_eq!(known, StatusCode::CREATED);
     let (colour, _) = rig
         .post(
-            "/api/alpha/status/text",
+            "/api/v1/alpha/status/text",
             &json!({"text": "x", "backgroundColor": "green", "contacts": ["628000000000@c.us"]}),
         )
         .await;
     assert_eq!(colour, StatusCode::UNPROCESSABLE_ENTITY);
     let (deleted, _) = rig
         .post(
-            "/api/alpha/status/delete",
+            "/api/v1/alpha/status/delete",
             &json!({"id": "3EB0STATUS00000001", "contacts": ["628000000000@c.us"]}),
         )
         .await;
@@ -130,8 +131,8 @@ async fn a_text_status_goes_to_the_given_or_the_known_contacts() {
 async fn a_new_message_id_comes_from_the_session() {
     let rig = working_rig().await;
     for url in [
-        "/api/alpha/new-message-id",
-        "/api/alpha/status/new-message-id",
+        "/api/v1/alpha/new-message-id",
+        "/api/v1/alpha/status/new-message-id",
     ] {
         let (status, reply) = rig.get(url).await;
         assert_eq!(status, StatusCode::OK, "{url}");
@@ -140,14 +141,16 @@ async fn a_new_message_id_comes_from_the_session() {
 }
 
 #[tokio::test]
-async fn a_waha_route_fastwa_does_not_provide_answers_501() {
+async fn paths_outside_api_v1_answer_404() {
     let rig = working_rig().await;
-    let (poll_vote, body) = rig
-        .post("/api/sendPollVote", &json!({"session": "alpha"}))
-        .await;
-    assert_eq!(poll_vote, StatusCode::NOT_IMPLEMENTED, "{body}");
-    let (apps, _) = rig.get("/api/apps").await;
-    assert_eq!(apps, StatusCode::NOT_IMPLEMENTED);
-    let (unknown, _) = rig.get("/api/nothing-like-this").await;
-    assert_eq!(unknown, StatusCode::NOT_FOUND);
+    for path in [
+        "/api/sessions",
+        "/api/sendText",
+        "/api/v2/keys/self",
+        "/api/v1/sendPollVote",
+        "/api/v1/nothing-like-this",
+    ] {
+        let (status, _) = rig.get(path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
 }

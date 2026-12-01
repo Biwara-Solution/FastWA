@@ -90,7 +90,7 @@ async fn the_list_names_each_event_without_its_body_and_filters_by_session() {
     let reply = rig
         .send(
             axum::http::Method::GET,
-            "/api/v2/webhooks/dead",
+            "/api/v1/webhooks/dead",
             Some(fastwa_tests::rig::ADMIN_KEY),
             Vec::new(),
         )
@@ -106,9 +106,9 @@ async fn the_list_names_each_event_without_its_body_and_filters_by_session() {
     assert_eq!(list[0]["enqueuedAt"], 0);
     assert!(list[0]["id"].is_u64());
 
-    let (_, only_beta) = rig.get("/api/v2/webhooks/dead?session=beta").await;
+    let (_, only_beta) = rig.get("/api/v1/webhooks/dead?session=beta").await;
     assert_eq!(event_ids(&only_beta), ["evt_b1"]);
-    let (_, first) = rig.get("/api/v2/webhooks/dead?limit=1").await;
+    let (_, first) = rig.get("/api/v1/webhooks/dead?limit=1").await;
     assert_eq!(event_ids(&first), ["evt_a1"]);
 }
 
@@ -116,7 +116,7 @@ async fn the_list_names_each_event_without_its_body_and_filters_by_session() {
 async fn a_bad_list_query_is_422() {
     let rig = rig(false).await;
     for query in ["session=not%20valid", "limit=0", "limit=1001", "limit=many"] {
-        let (status, _) = rig.get(&format!("/api/v2/webhooks/dead?{query}")).await;
+        let (status, _) = rig.get(&format!("/api/v1/webhooks/dead?{query}")).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
     }
 }
@@ -124,26 +124,26 @@ async fn a_bad_list_query_is_422() {
 #[tokio::test]
 async fn replay_takes_all_one_session_or_chosen_ids() {
     let rig = seeded().await;
-    let (_, list) = rig.get("/api/v2/webhooks/dead").await;
+    let (_, list) = rig.get("/api/v1/webhooks/dead").await;
     let second = list[1]["id"].as_u64().unwrap();
 
     let (status, body) = rig
         .post(
-            "/api/v2/webhooks/dead/replay",
+            "/api/v1/webhooks/dead/replay",
             &json!({"ids": [second, 9999]}),
         )
         .await;
     assert_eq!((status, body), (StatusCode::OK, json!({"replayed": 1})));
-    let (_, left) = rig.get("/api/v2/webhooks/dead").await;
+    let (_, left) = rig.get("/api/v1/webhooks/dead").await;
     assert_eq!(event_ids(&left), ["evt_a1", "evt_b1"]);
 
     let (_, body) = rig
-        .post("/api/v2/webhooks/dead/replay", &json!({"session": "beta"}))
+        .post("/api/v1/webhooks/dead/replay", &json!({"session": "beta"}))
         .await;
     assert_eq!(body, json!({"replayed": 1}));
-    let (_, body) = rig.post("/api/v2/webhooks/dead/replay", &json!({})).await;
+    let (_, body) = rig.post("/api/v1/webhooks/dead/replay", &json!({})).await;
     assert_eq!(body, json!({"replayed": 1}));
-    let (_, body) = rig.post("/api/v2/webhooks/dead/replay", &json!({})).await;
+    let (_, body) = rig.post("/api/v1/webhooks/dead/replay", &json!({})).await;
     assert_eq!(body, json!({"replayed": 0}));
     assert_eq!(count_rows(&rig, "dead_letters"), 0);
     assert_eq!(count_rows(&rig, "outbox"), 3);
@@ -157,7 +157,7 @@ async fn a_bad_replay_body_is_422_and_replays_nothing() {
         json!({"ids": ["one"]}),
         json!({"everything": true}),
     ] {
-        let (status, _) = rig.post("/api/v2/webhooks/dead/replay", &body).await;
+        let (status, _) = rig.post("/api/v1/webhooks/dead/replay", &body).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     }
     assert_eq!(count_rows(&rig, "dead_letters"), 3);
@@ -197,7 +197,7 @@ async fn a_replayed_event_that_is_a_day_old_is_delivered_and_keeps_its_place_in_
     .await
     .unwrap();
 
-    let (_, body) = rig.post("/api/v2/webhooks/dead/replay", &json!({})).await;
+    let (_, body) = rig.post("/api/v1/webhooks/dead/replay", &json!({})).await;
     assert_eq!(body, json!({"replayed": 1}));
     let sender = Arc::new(WebhookSender::new(
         rig.store.clone(),
@@ -232,7 +232,7 @@ async fn more_than_a_thousand_ids_are_refused_with_400() {
     let ids: Vec<u64> = (1..=1001).collect();
 
     let (status, _) = rig
-        .post("/api/v2/webhooks/dead/replay", &json!({"ids": ids}))
+        .post("/api/v1/webhooks/dead/replay", &json!({"ids": ids}))
         .await;
 
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -254,7 +254,7 @@ async fn a_large_replay_runs_in_several_writer_commits() {
         .unwrap();
     let before = rig.store.commit_count();
 
-    let (status, body) = rig.post("/api/v2/webhooks/dead/replay", &json!({})).await;
+    let (status, body) = rig.post("/api/v1/webhooks/dead/replay", &json!({})).await;
 
     assert_eq!((status, body), (StatusCode::OK, json!({"replayed": 5000})));
     assert!(rig.store.commit_count() - before >= 5);
@@ -270,7 +270,7 @@ async fn discard_deletes_only_what_it_names_and_writes_one_audit_row() {
     assert_eq!(count_rows(&rig, "dead_letters"), 2);
 
     let (status, body) = rig
-        .post("/api/v2/webhooks/dead/discard", &json!({"session": "beta"}))
+        .post("/api/v1/webhooks/dead/discard", &json!({"session": "beta"}))
         .await;
 
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -286,7 +286,7 @@ async fn discard_deletes_only_what_it_names_and_writes_one_audit_row() {
         .unwrap();
     assert_eq!(audited, 1);
 
-    let (_, everything) = rig.post("/api/v2/webhooks/dead/discard", &json!({})).await;
+    let (_, everything) = rig.post("/api/v1/webhooks/dead/discard", &json!({})).await;
     assert_eq!(everything, json!({"discarded": 1}));
     assert_eq!(count_rows(&rig, "dead_letters"), 0);
 }

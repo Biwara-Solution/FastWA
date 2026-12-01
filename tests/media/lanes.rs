@@ -96,17 +96,17 @@ async fn an_image_send_does_not_wait_behind_a_running_conversion() {
     let router = lane_router(&rig, &entered, &release);
     let running = {
         let router = router.clone();
-        tokio::spawn(async move { post(&router, "/api/sendVideo", video_request()).await })
+        tokio::spawn(async move { post(&router, "/api/v1/sendVideo", video_request()).await })
     };
     entered.notified().await;
 
     let image = tokio::time::timeout(
         Duration::from_secs(5),
-        post(&router, "/api/sendImage", image_request()),
+        post(&router, "/api/v1/sendImage", image_request()),
     )
     .await
     .unwrap();
-    let second_video = post(&router, "/api/sendVideo", video_request()).await;
+    let second_video = post(&router, "/api/v1/sendVideo", video_request()).await;
     release.notify_one();
     let first = running.await.unwrap();
 
@@ -123,10 +123,10 @@ async fn a_conversion_is_refused_when_the_container_has_no_headroom_for_it() {
     let router = lane_router(&rig, &entered, &release);
 
     rig.stats.set_memory(100 * MIB, 384 * MIB);
-    let tight = post(&router, "/api/sendVideo", video_request()).await;
+    let tight = post(&router, "/api/v1/sendVideo", video_request()).await;
     rig.stats.set_memory(800 * MIB, 2048 * MIB);
     release.notify_one();
-    let roomy = post(&router, "/api/sendVideo", video_request()).await;
+    let roomy = post(&router, "/api/v1/sendVideo", video_request()).await;
 
     assert_eq!(tight.0, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(roomy.0, StatusCode::UNPROCESSABLE_ENTITY);

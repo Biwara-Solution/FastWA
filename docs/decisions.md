@@ -17,7 +17,7 @@ fingerprints is [history/audits/superreview-ledger.md](history/audits/superrevie
 
 ## D10 A conversion lane of its own (Y-01)
 
-- **Chosen:** a one-slot lane outside the four media slots that answers `429` with `Retry-After: 30` when busy. An asynchronous job API was rejected because Wavely's adapter and the WAHA contract expect a synchronous answer, and `/api/v2/sends/{key}` already covers a timeout.
+- **Chosen:** a one-slot lane outside the four media slots that answers `429` with `Retry-After: 30` when busy. An asynchronous job API was rejected because Wavely's adapter and the WAHA contract expect a synchronous answer, and `/api/v1/sends/{key}` already covers a timeout.
 
 ## D11 The design record says what runs (K-03, K-06, K-07, K-08, K-09, K-10)
 
@@ -43,7 +43,7 @@ fingerprints is [history/audits/superreview-ledger.md](history/audits/superrevie
 
 ## D16 Master-key rotation is a route (K-02)
 
-- **Chosen:** `POST /api/v2/master-key/rotate`, admin only, the rewrap and its audit row in one commit. Correcting the design to say rotation is not offered was rejected: the store had the code and the design promised it.
+- **Chosen:** `POST /api/v1/master-key/rotate`, admin only, the rewrap and its audit row in one commit. Correcting the design to say rotation is not offered was rejected: the store had the code and the design promised it.
 
 ## D17 Dead letters expire (E-02)
 

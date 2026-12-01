@@ -40,7 +40,7 @@ async fn ping_and_healthz_answer_and_readyz_follows_the_seal() {
 
 #[tokio::test]
 async fn version_names_the_engine_and_clears_the_client_version_floor() {
-    let (status, body) = rig(false).await.get("/api/server/version").await;
+    let (status, body) = rig(false).await.get("/api/v1/server/version").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["engine"], "FASTWA");
     assert_eq!(body["tier"], "CORE");
@@ -141,10 +141,7 @@ fn config_reads_fastwa_names_and_applies_defaults() {
 
 #[test]
 fn config_refuses_a_missing_key_and_unreadable_values() {
-    for legacy in [
-        &[][..],
-        &[("WAHA_API_KEY", ADMIN_KEY), ("WHATSAPP_API_KEY", ADMIN_KEY)],
-    ] {
+    for legacy in [&[][..], &[("WHATSAPP_API_KEY", ADMIN_KEY)]] {
         assert_eq!(
             lookup(legacy).unwrap_err(),
             ConfigError::Missing {

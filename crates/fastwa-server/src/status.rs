@@ -35,10 +35,10 @@ pub struct DeleteStatusIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/{session}/status/text", post(text))
-        .route("/api/{session}/status/delete", post(delete))
-        .route("/api/{session}/status/new-message-id", get(new_id))
-        .route("/api/{session}/new-message-id", get(new_id))
+        .route("/api/v1/{session}/status/text", post(text))
+        .route("/api/v1/{session}/status/delete", post(delete))
+        .route("/api/v1/{session}/status/new-message-id", get(new_id))
+        .route("/api/v1/{session}/new-message-id", get(new_id))
 }
 
 fn argb_of(color: &str) -> Result<u32, ApiError> {

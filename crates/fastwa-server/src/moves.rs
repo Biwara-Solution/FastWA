@@ -42,11 +42,11 @@ pub struct ImportIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/v2/sessions/{name}/export", post(export))
-        .route("/api/v2/sessions/{name}/export/confirm", post(confirm))
-        .route("/api/v2/sessions/{name}/export/rollback", post(rollback))
+        .route("/api/v1/sessions/{name}/export", post(export))
+        .route("/api/v1/sessions/{name}/export/confirm", post(confirm))
+        .route("/api/v1/sessions/{name}/export/rollback", post(rollback))
         .route(
-            "/api/v2/sessions/import",
+            "/api/v1/sessions/import",
             post(import).layer(DefaultBodyLimit::max(IMPORT_BODY_BYTES)),
         )
 }

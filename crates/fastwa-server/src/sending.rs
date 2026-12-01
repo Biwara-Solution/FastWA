@@ -48,11 +48,11 @@ pub struct ChatIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/sendText", post(send_text))
-        .route("/api/sendSeen", post(send_seen))
-        .route("/api/startTyping", post(start_typing))
-        .route("/api/stopTyping", post(stop_typing))
-        .route("/api/v2/sends/{key}", get(send_status))
+        .route("/api/v1/sendText", post(send_text))
+        .route("/api/v1/sendSeen", post(send_seen))
+        .route("/api/v1/startTyping", post(start_typing))
+        .route("/api/v1/stopTyping", post(stop_typing))
+        .route("/api/v1/sends/{key}", get(send_status))
 }
 
 async fn send_text(

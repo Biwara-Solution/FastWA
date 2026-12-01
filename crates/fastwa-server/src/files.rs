@@ -171,7 +171,7 @@ impl MediaIntake for Files {
             return media;
         }
         unfinished.kept = true;
-        media.url = Some(format!("{}/api/files/{token}", self.base_url));
+        media.url = Some(format!("{}/api/v1/files/{token}", self.base_url));
         media
     }
 }
@@ -184,7 +184,7 @@ pub async fn maintain(files: Arc<Files>) {
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/files/{token}", get(serve))
+    Router::new().route("/api/v1/files/{token}", get(serve))
 }
 
 #[derive(Deserialize)]

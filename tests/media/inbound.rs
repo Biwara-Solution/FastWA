@@ -64,8 +64,8 @@ async fn payload_of_received(rig: &Rig, event: ProtocolEvent) -> Value {
 }
 
 fn path_of(url: &str) -> String {
-    url.split_once("/api/files/")
-        .map(|(_, token)| format!("/api/files/{token}"))
+    url.split_once("/api/v1/files/")
+        .map(|(_, token)| format!("/api/v1/files/{token}"))
         .unwrap()
 }
 
@@ -88,7 +88,10 @@ async fn a_received_image_is_served_at_the_url_in_the_webhook() {
     assert_eq!(media["mimetype"], "image/jpeg");
     assert_eq!(media["filename"], Value::Null);
     let url = media["url"].as_str().unwrap();
-    assert!(url.starts_with("http://localhost:3000/api/files/"), "{url}");
+    assert!(
+        url.starts_with("http://localhost:3000/api/v1/files/"),
+        "{url}"
+    );
     assert_eq!(url.rsplit('/').next().unwrap().len(), 32);
     let served = fetch(&rig, &path_of(url)).await;
     assert_eq!(served.status, StatusCode::OK);
@@ -200,7 +203,10 @@ async fn the_lifetime_and_the_base_url_come_from_config() {
     let payload =
         payload_of_received(&rig, message(image_ref("/v/t/one"), "3EB0000000000007")).await;
     let url = payload["media"]["url"].as_str().unwrap();
-    assert!(url.starts_with("http://worker-7:3000/api/files/"), "{url}");
+    assert!(
+        url.starts_with("http://worker-7:3000/api/v1/files/"),
+        "{url}"
+    );
 
     rig.clock.advance(RETRY_WINDOW + Duration::from_secs(31));
 
@@ -215,9 +221,9 @@ async fn unknown_and_malformed_tokens_are_404_and_a_key_is_required() {
     let rig = working_rig().await;
 
     for path in [
-        "/api/files/00000000000000000000000000000000",
-        "/api/files/not-a-token",
-        "/api/files/..%2F..%2Fetc%2Fpasswd",
+        "/api/v1/files/00000000000000000000000000000000",
+        "/api/v1/files/not-a-token",
+        "/api/v1/files/..%2F..%2Fetc%2Fpasswd",
     ] {
         assert_eq!(
             fetch(&rig, path).await.status,
@@ -228,7 +234,7 @@ async fn unknown_and_malformed_tokens_are_404_and_a_key_is_required() {
     let without_key = rig
         .send(
             Method::GET,
-            "/api/files/00000000000000000000000000000000",
+            "/api/v1/files/00000000000000000000000000000000",
             None,
             Vec::new(),
         )

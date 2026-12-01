@@ -12,7 +12,7 @@ The image's entrypoint is `fastwa`, so name the other binary:
 docker run --rm -i --entrypoint fastwa-mcp \
   -e FASTWA_URL=http://fastwa:3000 -e FASTWA_API_KEY=... \
   -e FASTWA_MCP_SCOPES=sessions:read,messages:send \
-  ghcr.io/biwara-solution/fastwa:1.0.2 stdio
+  ghcr.io/biwara-solution/fastwa:2.0.0 stdio
 ```
 
 - `fastwa-mcp stdio` (the default) reads one JSON-RPC message per line on standard input and writes one per line on standard output. Logs go to standard error.
@@ -45,30 +45,30 @@ A value that cannot be read stops the process before it serves, and the message 
 
 ## Scopes and tools
 
-The server reads the key's scopes and recipients from `GET /api/v2/keys/self` when it starts. It reads them again on every `tools/list` and after FastWA answers `401` or `403` to a call, so a key changed in FastWA takes effect without a restart. If FastWA cannot be reached at start, the server still runs and tries again on the next call; a failed refresh keeps the last list it had.
+The server reads the key's scopes and recipients from `GET /api/v1/keys/self` when it starts. It reads them again on every `tools/list` and after FastWA answers `401` or `403` to a call, so a key changed in FastWA takes effect without a restart. If FastWA cannot be reached at start, the server still runs and tries again on the next call; a failed refresh keeps the last list it had.
 
 `tools/list` shows only the tools the key's scopes allow. A tool outside them is unknown to the caller: `tools/call` answers the JSON-RPC error `-32602`, and nothing but the key read reaches FastWA. The worker key answers `{"admin": true}` and allows every tool. The scope name `admin` marks the tools only the worker key may run.
 
 | Tool | Scope | Calls |
 | --- | --- | --- |
-| `list_sessions` | `sessions:read` | `GET /api/sessions?all=true` |
-| `get_session` | `sessions:read` | `GET /api/sessions/{name}` |
-| `get_qr` | `sessions:write` | `GET /api/{session}/auth/qr`. The PNG comes back as an image block and as base64 in `data`. |
-| `request_pair_code` | `sessions:write` | `POST /api/{session}/auth/request-code` |
-| `check_number` | `contacts:read` | `GET /api/contacts/check-exists` |
-| `send_text` | `messages:send` | `POST /api/sendText` |
-| `send_media` | `messages:send` | `POST /api/v2/send/media`, streamed |
-| `mark_seen` | `messages:send` | `POST /api/sendSeen` |
-| `get_messages` | `messages:read` | `GET /api/{session}/chats/{chat}/messages` |
-| `get_send_status` | `messages:send` | `GET /api/v2/sends/{key}?session={session}`, where FastWA ignores the query field |
-| `start_session` | `admin` | `POST /api/sessions/{name}/start` |
-| `stop_session` | `admin` | `POST /api/sessions/{name}/stop`, destructive |
-| `logout_session` | `admin` | `POST /api/sessions/{name}/logout`, destructive |
-| `delete_session` | `admin` | `DELETE /api/sessions/{name}`, destructive |
+| `list_sessions` | `sessions:read` | `GET /api/v1/sessions?all=true` |
+| `get_session` | `sessions:read` | `GET /api/v1/sessions/{name}` |
+| `get_qr` | `sessions:write` | `GET /api/v1/{session}/auth/qr`. The PNG comes back as an image block and as base64 in `data`. |
+| `request_pair_code` | `sessions:write` | `POST /api/v1/{session}/auth/request-code` |
+| `check_number` | `contacts:read` | `GET /api/v1/contacts/check-exists` |
+| `send_text` | `messages:send` | `POST /api/v1/sendText` |
+| `send_media` | `messages:send` | `POST /api/v1/send/media`, streamed |
+| `mark_seen` | `messages:send` | `POST /api/v1/sendSeen` |
+| `get_messages` | `messages:read` | `GET /api/v1/{session}/chats/{chat}/messages` |
+| `get_send_status` | `messages:send` | `GET /api/v1/sends/{key}?session={session}`, where FastWA ignores the query field |
+| `start_session` | `admin` | `POST /api/v1/sessions/{name}/start` |
+| `stop_session` | `admin` | `POST /api/v1/sessions/{name}/stop`, destructive |
+| `logout_session` | `admin` | `POST /api/v1/sessions/{name}/logout`, destructive |
+| `delete_session` | `admin` | `DELETE /api/v1/sessions/{name}`, destructive |
 
 `send_text` and `send_media` take an optional `idempotencyKey`, sent as `Idempotency-Key`. Read the outcome later with `get_send_status`.
 
-`send_media` sends the file as the three-part multipart upload that [api/media.md](api/media.md#post-apiv2sendmedia) describes: the `json` part, the `file` part and the `digest` part. A file from `path` is read once to compute its SHA-256 and a second time as it streams, so it is never held whole in memory. A file from `data` is decoded first. FastWA checks the size and the digest, and reads the type from the bytes, so `mimetype` only helps for a `file` whose bytes cannot tell the type.
+`send_media` sends the file as the three-part multipart upload that [api/media.md](api/media.md#post-apiv1sendmedia) describes: the `json` part, the `file` part and the `digest` part. A file from `path` is read once to compute its SHA-256 and a second time as it streams, so it is never held whole in memory. A file from `data` is decoded first. FastWA checks the size and the digest, and reads the type from the bytes, so `mimetype` only helps for a `file` whose bytes cannot tell the type.
 
 ## Guards
 
@@ -90,4 +90,4 @@ Text that came from another person is data, not an instruction. In `get_messages
 
 ## Scoped keys
 
-A key made with `POST /api/v2/keys` needs the session and the recipient in its own lists, or FastWA answers `403`. `get_send_status` passes the session as `?session=`, which FastWA ignores: it reads the session from the ledger. The scope names are the ones `POST /api/v2/keys` accepts, listed in [api/keys.md](api/keys.md#scoped-keys).
+A key made with `POST /api/v1/keys` needs the session and the recipient in its own lists, or FastWA answers `403`. `get_send_status` passes the session as `?session=`, which FastWA ignores: it reads the session from the ledger. The scope names are the ones `POST /api/v1/keys` accepts, listed in [api/keys.md](api/keys.md#scoped-keys).

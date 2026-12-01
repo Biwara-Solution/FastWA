@@ -2,15 +2,15 @@
 
 - `fastwa-store` keys: Argon2 parameters are the crate defaults and are not stored per key. Raising
   them needs a `params` column and a rehash on the next successful verify.
-- `fastwa-server` auth: a key changed by editing the store directly, not through `/api/v2/keys`, stays
+- `fastwa-server` auth: a key changed by editing the store directly, not through `/api/v1/keys`, stays
   valid in the 30-second cache for up to 30 seconds. The routes forget the key at once.
 - `fastwa-server` unseal: the request buffer of a JSON body is wiped only when axum hands over an
   unshared buffer. hyper's own read buffer, the socket buffers and the environment variable
   `FASTWA_MASTER_KEY` are not wiped. `main` does not clear the variable after reading it, because
   `std::env::remove_var` is unsafe.
 - `fastwa-server` scopes: the route table in `scopes.rs` is written by hand. A route added by a later
-  task answers only to the admin key until it gets a row. The send cap counts `POST /api/sendText` and the
-  media sends; add each new send route to it with its row. The media routes and `GET /api/files/{token}`
+  task answers only to the admin key until it gets a row. The send cap counts `POST /api/v1/sendText` and the
+  media sends; add each new send route to it with its row. The media routes and `GET /api/v1/files/{token}`
   check the session and recipient in their handlers, so a new route with a large or streamed body does the same.
 - `fastwa-server` scopes: the daily cap is counted per UTC day before the send, so a refused send uses
   one. The overlap of a rotation is counted in whole seconds, so it may end up to one second early.
@@ -107,19 +107,19 @@
   `main` is a binary.
 - `fastwa-server` resources: `LinuxStats` reads cgroup v2 only. On cgroup v1 it falls back to
   `/proc/meminfo`, which reports the host and not the container limit. Memory and disk are sampled
-  every 5 seconds and on `/readyz`, `/api/v2/server/load` and `POST /api/sessions`, so a burst between
+  every 5 seconds and on `/readyz`, `/api/v1/server/load` and `POST /api/v1/sessions`, so a burst between
   samples can pass a mark. `Capacity` keeps the last decision when a sample fails.
 - `fastwa-server` presence: `PresenceBook` keeps the newest 1,000 subscribed chats per session and drops
   the oldest beyond that, so a subscription past the cap stops reporting. `lastSeen` is always `null` because `ProtocolEvent::Presence` carries no timestamp.
 
 - `fastwa-server` resume: `sessions::resume` starts every stored session that was `WORKING` or `STARTING`,
-  at boot when the store is unsealed and after `POST /api/v2/unseal`. Resume starts them all at once; the
+  at boot when the store is unsealed and after `POST /api/v1/unseal`. Resume starts them all at once; the
   start limiter in `Sessions` is the only throttle. A session that was `FAILED` and retrying with backoff
   when the worker stopped stores `FAILED`, so it does not resume; start it again.
 - `fastwa-server` proxy: the update route accepts a proxy change while the session runs and applies it
   at the next start. A failed proxy lookup in the sealed store makes `Protocol::start` fail with
   `could not read the session proxy`, so the session retries with backoff instead of connecting.
-- `fastwa-server` sessions: `GET /api/sessions/{name}/capping` always reports `NONE` and no quota.
+- `fastwa-server` sessions: `GET /api/v1/sessions/{name}/capping` always reports `NONE` and no quota.
 - `fastwa-server` webhooks: a delivery waits for the whole HTTP call on a blocking thread, one per
   request in flight, so the 32-request cap is also a cap of 32 blocked threads. A timeout is 10 seconds
   for the whole request. `config.webhooks[0].retries` is accepted and stored but ignored: every session
@@ -144,10 +144,10 @@
   characters, from the standard library's random hasher seeds. The library's own generator needs a live
   client and only hashes random bytes, so it adds nothing; swap it in if WhatsApp ever checks the shape.
 
-- `tests/compat`: the `location` field of `message` payloads is not replayed, and the fixtures for
+- `tests/contract`: the `location` field of `message` payloads is not replayed, and the fixtures for
   `sendImage`, `sendVideo`, `sendVoice` and `sendFile` are written from WAHA's request shapes, not
   captured from Wavely's adapter.
-- `tests/compat`: the answers only WAHA produces are not replayed: a `CAPPED` capping status, a send
+- `tests/contract`: the answers only WAHA produces are not replayed: a `CAPPED` capping status, a send
   answer of `{"key": {"id": ...}}` or a serialized object id, and the transport cases of Wavely's
   client (timeouts, refused connections, redirects). FastWA never emits them, so the fixtures cover
   what it does emit.
@@ -216,7 +216,7 @@
   releases the row with `media` null, at most the download timeout plus 60 seconds after it was queued. A store error while releasing a row does the
   same. The held rows count in `fastwa_outbox_oldest_pending_seconds` while they wait.
 - `fastwa-server` files: the token is bound to the session by an optional `session` query parameter on
-  `GET /api/files/{token}`: a different session is `404`. Wavely does not send it, so it sees every file with
+  `GET /api/v1/files/{token}`: a different session is `404`. Wavely does not send it, so it sees every file with
   the admin key. A key limited to some sessions sees only the files of those sessions.
 - `fastwa-whatsapp` inbound media: only image, video, audio and document messages are mapped. Stickers,
   locations, contacts and polls carry no `media`, and a media message missing its path, key or hashes is
@@ -245,7 +245,7 @@
   because library text and numbers stay out of the reason; the operator reads the phone for them. `me`
   and `reason` are stored sealed and mirror the in-memory state, so `me` is only ever non-null in the store
   while the status is `WORKING`. A worker that starts sealed shows a `FAILED` session as `STOPPED` until
-  `POST /api/v2/unseal`, because the reason cannot be read before that. WAHA's `me.lid` and `me.jid` are
+  `POST /api/v1/unseal`, because the reason cannot be read before that. WAHA's `me.lid` and `me.jid` are
   still not sent.
 - `docs/api` parity: `tests/server/docs_parity.rs` checks that each route has a heading, a request, a
   `Response 2xx` and an errors table or line. It cannot check that the error list is complete; that stays
@@ -255,7 +255,7 @@
   (session config, webhook URLs) needs an `AppState` and is not fuzzed, and query-string structs have
   no target. The nightly workflow has not run on GitHub yet; the same `cargo fuzz run` arguments ran
   locally for 60 seconds per target with no crash.
-- `fastwa-server` files: a start that is sealed serves no file until `POST /api/v2/unseal`.
+- `fastwa-server` files: a start that is sealed serves no file until `POST /api/v1/unseal`.
 - Video conversion Landlock: the read-only path list in `sandbox.rs` comes from what the dynamic loader needs,
   not from a trace of a conversion. The ignored tests in `tests/media/convert.rs` passed on x86-64 against the
   image's ffmpeg on 2026-11-28 with no path added. Run them on arm64 too; a path that is missing shows as a
@@ -360,7 +360,7 @@ Each entry below was found by the converge sweep and is owed work, not a decisio
   The group, profile, contact, channel, status, label, poll, reaction, star and call-reject calls added
   with the group and directory routes have none either; only `send_content` carries `CALL_DEADLINE`.
   `sendPoll` takes no send token.
-- Compatibility fixtures for `GET /api/v2/backup`, `POST /api/v2/send/media`, and the session export and
+- Compatibility fixtures for `GET /api/v1/backup`, `POST /api/v1/send/media`, and the session export and
   import routes, in the form Wavely's Go client sends; and a check that every `FASTWA_*` name in the crates
   is in `docs/configuration.md`.
 - Guards owed: a `commit-msg` check of the Conventional Commits format and the author; a scan that HTTP

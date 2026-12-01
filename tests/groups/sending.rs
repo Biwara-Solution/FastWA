@@ -27,7 +27,7 @@ fn image_to(chat: &str) -> Value {
 async fn scoped_key(rig: &Rig, recipients: &[&str]) -> String {
     let (status, body) = rig
         .post(
-            "/api/v2/keys",
+            "/api/v1/keys",
             &json!({"scopes": ["messages:send"], "sessions": ["alpha"], "recipients": recipients}),
         )
         .await;
@@ -50,7 +50,7 @@ async fn post_with(rig: &Rig, key: &str, path: &str, body: &Value) -> StatusCode
 async fn a_text_and_an_image_reach_a_group_chat() {
     let rig = working_rig().await;
 
-    let (status, text) = rig.post("/api/sendText", &text_to(GROUP)).await;
+    let (status, text) = rig.post("/api/v1/sendText", &text_to(GROUP)).await;
     assert_eq!(status, StatusCode::CREATED, "{text}");
     assert_eq!(text["to"], GROUP);
     assert!(
@@ -59,7 +59,7 @@ async fn a_text_and_an_image_reach_a_group_chat() {
             .unwrap()
             .starts_with(&format!("true_{GROUP}_3EB0"))
     );
-    let (status, image) = rig.post("/api/sendImage", &image_to(GROUP)).await;
+    let (status, image) = rig.post("/api/v1/sendImage", &image_to(GROUP)).await;
     assert_eq!(status, StatusCode::CREATED, "{image}");
     assert_eq!(image["to"], GROUP);
 
@@ -82,9 +82,9 @@ async fn a_key_can_be_limited_to_one_group() {
     let rig = working_rig().await;
     let key = scoped_key(&rig, &["120363000000000001"]).await;
 
-    for route in ["/api/sendText", "/api/sendImage"] {
+    for route in ["/api/v1/sendText", "/api/v1/sendImage"] {
         let body = |chat: &str| {
-            if route == "/api/sendText" {
+            if route == "/api/v1/sendText" {
                 text_to(chat)
             } else {
                 image_to(chat)
@@ -113,7 +113,7 @@ async fn a_key_refuses_recipients_that_are_neither_phones_nor_groups() {
     ] {
         let (status, body) = rig
             .post(
-                "/api/v2/keys",
+                "/api/v1/keys",
                 &json!({"scopes": ["messages:send"], "recipients": recipients}),
             )
             .await;
@@ -125,7 +125,7 @@ async fn a_key_refuses_recipients_that_are_neither_phones_nor_groups() {
     }
     let (status, body) = rig
         .post(
-            "/api/v2/keys",
+            "/api/v1/keys",
             &json!({"scopes": ["messages:send"], "recipients": ["628000000000-1600000000"]}),
         )
         .await;

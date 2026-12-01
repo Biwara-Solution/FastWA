@@ -25,7 +25,7 @@ async fn labels_are_created_with_the_next_id_and_listed() {
     let rig = working_rig().await;
     let (status, first) = rig
         .post(
-            "/api/alpha/labels",
+            "/api/v1/alpha/labels",
             &json!({"name": "VIP", "colorHex": "#dfaef0"}),
         )
         .await;
@@ -33,43 +33,48 @@ async fn labels_are_created_with_the_next_id_and_listed() {
     assert_eq!(first["id"], "1");
     assert_eq!(first["color"], 3);
     let (_, second) = rig
-        .post("/api/alpha/labels", &json!({"name": "Late"}))
+        .post("/api/v1/alpha/labels", &json!({"name": "Late"}))
         .await;
     assert_eq!(second["id"], "2");
     assert_eq!(second["colorHex"], "#ff9485");
-    let (_, listed) = rig.get("/api/alpha/labels").await;
+    let (_, listed) = rig.get("/api/v1/alpha/labels").await;
     assert_eq!(listed.as_array().unwrap().len(), 2);
     assert_eq!(actions(&rig), ["label 1 VIP 3", "label 2 Late 0"]);
-    let (empty, _) = rig.post("/api/alpha/labels", &json!({"name": ""})).await;
+    let (empty, _) = rig.post("/api/v1/alpha/labels", &json!({"name": ""})).await;
     assert_eq!(empty, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]
 async fn a_label_is_renamed_and_deleted() {
     let rig = working_rig().await;
-    rig.post("/api/alpha/labels", &json!({"name": "VIP"})).await;
+    rig.post("/api/v1/alpha/labels", &json!({"name": "VIP"}))
+        .await;
     let (status, renamed) = put(
         &rig,
-        "/api/alpha/labels/1",
+        "/api/v1/alpha/labels/1",
         &json!({"name": "Gold", "color": 5}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{renamed}");
     assert_eq!(renamed["name"], "Gold");
-    let (missing, _) = put(&rig, "/api/alpha/labels/9", &json!({"name": "x"})).await;
+    let (missing, _) = put(&rig, "/api/v1/alpha/labels/9", &json!({"name": "x"})).await;
     assert_eq!(missing, StatusCode::NOT_FOUND);
-    let (deleted, _) = rig.call(Method::DELETE, "/api/alpha/labels/1", None).await;
+    let (deleted, _) = rig
+        .call(Method::DELETE, "/api/v1/alpha/labels/1", None)
+        .await;
     assert_eq!(deleted, StatusCode::OK);
-    let (_, listed) = rig.get("/api/alpha/labels").await;
+    let (_, listed) = rig.get("/api/v1/alpha/labels").await;
     assert_eq!(listed, json!([]));
 }
 
 #[tokio::test]
 async fn a_chat_gets_exactly_the_labels_sent() {
     let rig = working_rig().await;
-    rig.post("/api/alpha/labels", &json!({"name": "A"})).await;
-    rig.post("/api/alpha/labels", &json!({"name": "B"})).await;
-    let url = format!("/api/alpha/labels/chats/{SITI}");
+    rig.post("/api/v1/alpha/labels", &json!({"name": "A"}))
+        .await;
+    rig.post("/api/v1/alpha/labels", &json!({"name": "B"}))
+        .await;
+    let url = format!("/api/v1/alpha/labels/chats/{SITI}");
     let (status, _) = put(&rig, &url, &json!({"labels": [{"id": "1"}, {"id": "2"}]})).await;
     assert_eq!(status, StatusCode::OK);
     let (_, both) = rig.get(&url).await;
@@ -77,7 +82,7 @@ async fn a_chat_gets_exactly_the_labels_sent() {
     put(&rig, &url, &json!({"labels": [{"id": "2"}]})).await;
     let (_, only) = rig.get(&url).await;
     assert_eq!(only[0]["id"], "2");
-    let (_, chats) = rig.get("/api/alpha/labels/2/chats").await;
+    let (_, chats) = rig.get("/api/v1/alpha/labels/2/chats").await;
     assert_eq!(chats, json!([{"id": SITI}]));
     let (unknown, _) = put(&rig, &url, &json!({"labels": [{"id": "9"}]})).await;
     assert_eq!(unknown, StatusCode::UNPROCESSABLE_ENTITY);
@@ -89,7 +94,7 @@ async fn a_chat_gets_exactly_the_labels_sent() {
 #[tokio::test]
 async fn the_presence_list_is_empty_until_a_chat_reports() {
     let rig = working_rig().await;
-    let (status, listed) = rig.get("/api/alpha/presence").await;
+    let (status, listed) = rig.get("/api/v1/alpha/presence").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(listed, json!([]));
 }

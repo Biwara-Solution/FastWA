@@ -135,32 +135,32 @@ pub fn routes(max_media_bytes: u64) -> Router<AppState> {
         usize::try_from(max_media_bytes / 3 * 4 + FRAMING_BYTES).unwrap_or(usize::MAX);
     let legacy = Router::new()
         .route(
-            "/api/sendImage",
+            "/api/v1/sendImage",
             post(|state, caller, headers, body| {
                 send_legacy(state, caller, headers, body, MediaKind::Image)
             }),
         )
         .route(
-            "/api/sendVideo",
+            "/api/v1/sendVideo",
             post(|state, caller, headers, body| {
                 send_legacy(state, caller, headers, body, MediaKind::Video)
             }),
         )
         .route(
-            "/api/sendVoice",
+            "/api/v1/sendVoice",
             post(|state, caller, headers, body| {
                 send_legacy(state, caller, headers, body, MediaKind::Voice)
             }),
         )
         .route(
-            "/api/sendFile",
+            "/api/v1/sendFile",
             post(|state, caller, headers, body| {
                 send_legacy(state, caller, headers, body, MediaKind::File)
             }),
         )
         .layer(DefaultBodyLimit::max(legacy_body));
     Router::new()
-        .route("/api/v2/send/media", post(send_streamed))
+        .route("/api/v1/send/media", post(send_streamed))
         .merge(legacy)
 }
 

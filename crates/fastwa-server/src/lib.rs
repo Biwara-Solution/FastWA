@@ -49,7 +49,6 @@ pub mod status;
 pub mod supervisor;
 pub mod thumbnail;
 pub mod unseal;
-pub mod unsupported;
 pub mod webhook_stats;
 pub mod webhooks;
 
@@ -60,12 +59,8 @@ use axum::middleware::{from_fn, from_fn_with_state};
 pub use error::ApiError;
 pub use state::AppState;
 
-async fn unknown_route(method: axum::http::Method, uri: axum::http::Uri) -> ApiError {
-    if unsupported::is_not_provided(method.as_str(), uri.path()) {
-        ApiError::NotProvided
-    } else {
-        ApiError::NotFound
-    }
+async fn unknown_route() -> ApiError {
+    ApiError::NotFound
 }
 
 pub fn router(state: AppState) -> Router {

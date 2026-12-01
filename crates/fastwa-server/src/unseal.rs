@@ -26,7 +26,7 @@ pub struct RotateRequest {
     new_master_key: Redacted,
 }
 
-pub const ROTATE_PATH: &str = "/api/v2/master-key/rotate";
+pub const ROTATE_PATH: &str = "/api/v1/master-key/rotate";
 
 pub fn routes() -> Router<AppState> {
     Router::new()

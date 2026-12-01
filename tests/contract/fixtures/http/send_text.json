@@ -1,0 +1,31 @@
+{
+  "arrange": [
+    {
+      "op": "working_session",
+      "name": "wv_0a1b2c3d_99887766_AbCdEfGh-_1"
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/sendText",
+    "body": {
+      "session": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
+      "chatId": "628000000001@c.us",
+      "text": "Nota siap"
+    }
+  },
+  "response": {
+    "status": 201,
+    "body": {
+      "fromMe": true,
+      "hasMedia": false,
+      "id": "true_628000000001@c.us_3EB0",
+      "source": "api",
+      "timestamp": 0,
+      "to": "628000000001@c.us"
+    },
+    "volatile": {
+      "/id": "true_628000000001@c.us_3EB0"
+    }
+  }
+}

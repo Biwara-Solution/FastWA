@@ -37,27 +37,27 @@ async fn a_failing_send_a_refused_webhook_and_a_qr_request_log_none_of_their_con
 
     let (_, _) = rig
         .post(
-            "/api/sendText",
+            "/api/v1/sendText",
             &json!({"session": "alpha", "chatId": CHAT, "text": TEXT}),
         )
         .await;
     let (_, _) = rig
         .post(
-            "/api/sendImage",
+            "/api/v1/sendImage",
             &json!({"session": "alpha", "chatId": CHAT, "caption": CAPTION,
                     "file": {"mimetype": "image/png", "data": "AAAA"}}),
         )
         .await;
     let (_, _) = rig
         .post(
-            "/api/sessions",
+            "/api/v1/sessions",
             &json!({"name": "beta", "config": {"webhooks": [{"url": HOOK}]}}),
         )
         .await;
     let _ = rig
         .send(
             Method::GET,
-            "/api/alpha/auth/qr",
+            "/api/v1/alpha/auth/qr",
             Some(fastwa_tests::rig::ADMIN_KEY),
             Vec::new(),
         )

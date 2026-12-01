@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 
 use crate::probe::{CHAT, METHODS, guarded_paths, key_for, open_rig, probe};
 
-const SELF_PATH: &str = "/api/v2/keys/self";
+const SELF_PATH: &str = "/api/v1/keys/self";
 const OVERLAP_SECONDS: u64 = 2;
 const AFTER_OVERLAP: Duration = Duration::from_millis(3100);
-const ADMIN_ONLY: [&str; 4] = ["/api/v2/unseal", "/api/v2/keys", "webhook-key", "/export"];
+const ADMIN_ONLY: [&str; 4] = ["/api/v1/unseal", "/api/v1/keys", "webhook-key", "/export"];
 
 #[tokio::test]
 async fn every_route_answers_to_at_most_one_scope_and_admin_routes_to_none() {
@@ -48,19 +48,22 @@ async fn every_route_answers_to_at_most_one_scope_and_admin_routes_to_none() {
         );
     }
     for (route, scope) in [
-        ("POST /api/sendText", "messages:send"),
-        ("GET /api/sessions", "sessions:read"),
-        ("POST /api/sessions/{name}/stop", "sessions:write"),
-        ("GET /api/v2/server/load", "server:read"),
-        ("GET /api/{session}/chats/{chat}/messages", "messages:read"),
-        ("GET /api/contacts/check-exists", "contacts:read"),
-        ("GET /api/{session}/lids/pn/{phone}", "contacts:read"),
+        ("POST /api/v1/sendText", "messages:send"),
+        ("GET /api/v1/sessions", "sessions:read"),
+        ("POST /api/v1/sessions/{name}/stop", "sessions:write"),
+        ("GET /api/v1/server/load", "server:read"),
         (
-            "GET /api/{session}/groups/{chat}/participants/v2",
+            "GET /api/v1/{session}/chats/{chat}/messages",
+            "messages:read",
+        ),
+        ("GET /api/v1/contacts/check-exists", "contacts:read"),
+        ("GET /api/v1/{session}/lids/pn/{phone}", "contacts:read"),
+        (
+            "GET /api/v1/{session}/groups/{chat}/participants/v2",
             "contacts:read",
         ),
-        ("GET /api/{session}/presence/{chat}", "presence:read"),
-        ("GET /api/v2/sends/{key}", "messages:send"),
+        ("GET /api/v1/{session}/presence/{chat}", "presence:read"),
+        ("GET /api/v1/sends/{key}", "messages:send"),
     ] {
         let found = granted
             .get(route)
@@ -95,7 +98,7 @@ async fn a_key_names_its_sessions_and_recipients_or_reaches_none() {
         let reply = rig
             .send(
                 Method::POST,
-                "/api/sendText",
+                "/api/v1/sendText",
                 Some(&key),
                 serde_json::to_vec(chat_body).unwrap(),
             )
@@ -107,12 +110,12 @@ async fn a_key_names_its_sessions_and_recipients_or_reaches_none() {
 #[tokio::test]
 async fn a_scoped_key_lists_only_its_own_sessions() {
     let rig = working_rig().await;
-    rig.post("/api/sessions", &json!({"name": "beta"})).await;
+    rig.post("/api/v1/sessions", &json!({"name": "beta"})).await;
     let key = key_for(&rig, &["sessions:read"], &["alpha"], &[], None).await;
     let reply = rig
         .send(
             Method::GET,
-            "/api/sessions?all=true",
+            "/api/v1/sessions?all=true",
             Some(&key),
             Vec::new(),
         )
@@ -130,7 +133,7 @@ async fn a_scoped_key_lists_only_its_own_sessions() {
     let reply = rig
         .send(
             Method::GET,
-            "/api/sessions?all=true",
+            "/api/v1/sessions?all=true",
             Some(&empty),
             Vec::new(),
         )
@@ -147,12 +150,22 @@ async fn the_daily_send_cap_stops_the_next_send_with_retry_after() {
         serde_json::to_vec(&json!({"session": "alpha", "chatId": CHAT, "text": "a"})).unwrap();
     for _ in 0..2 {
         let sent = rig
-            .send(Method::POST, "/api/sendText", Some(&capped), body.clone())
+            .send(
+                Method::POST,
+                "/api/v1/sendText",
+                Some(&capped),
+                body.clone(),
+            )
             .await;
         assert_eq!(sent.status, StatusCode::CREATED);
     }
     let refused = rig
-        .send(Method::POST, "/api/sendText", Some(&capped), body.clone())
+        .send(
+            Method::POST,
+            "/api/v1/sendText",
+            Some(&capped),
+            body.clone(),
+        )
         .await;
     assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(
@@ -170,7 +183,7 @@ async fn the_daily_send_cap_stops_the_next_send_with_retry_after() {
     let seen = rig
         .send(
             Method::POST,
-            "/api/sendSeen",
+            "/api/v1/sendSeen",
             Some(&capped),
             serde_json::to_vec(&json!({"session": "alpha", "chatId": CHAT})).unwrap(),
         )
@@ -181,7 +194,7 @@ async fn the_daily_send_cap_stops_the_next_send_with_retry_after() {
         "only sends count"
     );
     let other = rig
-        .send(Method::POST, "/api/sendText", Some(&uncapped), body)
+        .send(Method::POST, "/api/v1/sendText", Some(&uncapped), body)
         .await;
     assert_eq!(other.status, StatusCode::CREATED);
 }
@@ -192,7 +205,7 @@ async fn keys_are_created_listed_and_revoked_by_the_admin_key_alone() {
     fastwa_tests::seed::sessions(&rig.store, &["alpha"]).await;
     let created = rig
         .post(
-            "/api/v2/keys",
+            "/api/v1/keys",
             &json!({
                 "scopes": ["sessions:read", "messages:send"],
                 "sessions": ["alpha"],
@@ -207,7 +220,7 @@ async fn keys_are_created_listed_and_revoked_by_the_admin_key_alone() {
     assert!(key.starts_with(&format!("fwk_{id}.")));
     assert_eq!(created.1["dailySendCap"], 50);
 
-    let (status, listed) = rig.get("/api/v2/keys").await;
+    let (status, listed) = rig.get("/api/v1/keys").await;
     assert_eq!(status, StatusCode::OK);
     assert!(!listed.to_string().contains(key.split_once('.').unwrap().1));
     assert!(
@@ -222,21 +235,21 @@ async fn keys_are_created_listed_and_revoked_by_the_admin_key_alone() {
         let key = key.to_owned();
         let rig = &rig;
         async move {
-            rig.send(Method::GET, "/api/sessions", Some(&key), Vec::new())
+            rig.send(Method::GET, "/api/v1/sessions", Some(&key), Vec::new())
                 .await
                 .status
         }
     };
     assert_eq!(version(&key).await, StatusCode::OK);
     let by_scoped = rig
-        .send(Method::GET, "/api/v2/keys", Some(&key), Vec::new())
+        .send(Method::GET, "/api/v1/keys", Some(&key), Vec::new())
         .await;
     assert_eq!(by_scoped.status, StatusCode::FORBIDDEN);
 
     let revoked = rig
         .send(
             Method::DELETE,
-            &format!("/api/v2/keys/{id}"),
+            &format!("/api/v1/keys/{id}"),
             Some(ADMIN_KEY),
             Vec::new(),
         )
@@ -246,7 +259,7 @@ async fn keys_are_created_listed_and_revoked_by_the_admin_key_alone() {
     let again = rig
         .send(
             Method::DELETE,
-            &format!("/api/v2/keys/{id}"),
+            &format!("/api/v1/keys/{id}"),
             Some(ADMIN_KEY),
             Vec::new(),
         )
@@ -255,7 +268,7 @@ async fn keys_are_created_listed_and_revoked_by_the_admin_key_alone() {
     let worker = rig
         .send(
             Method::DELETE,
-            "/api/v2/keys/admin",
+            "/api/v1/keys/admin",
             Some(ADMIN_KEY),
             Vec::new(),
         )
@@ -275,7 +288,7 @@ async fn a_key_request_that_cannot_be_honoured_is_refused() {
         json!({"scopes": ["sessions:read"], "sessions": ["has space"]}),
         json!({"scopes": ["sessions:read"], "extra": 1}),
     ] {
-        let (status, reply) = rig.post("/api/v2/keys", &body).await;
+        let (status, reply) = rig.post("/api/v1/keys", &body).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body} {reply}");
     }
     assert_eq!(rig.store.list_api_keys().await.unwrap().len(), 1);
@@ -287,7 +300,7 @@ async fn the_worker_key_rotates_and_both_keys_work_for_the_overlap() {
     let replacement = "c".repeat(64);
     let rotate = |body: Value| {
         let rig = &rig;
-        async move { rig.post("/api/v2/keys/admin/rotate", &body).await }
+        async move { rig.post("/api/v1/keys/admin/rotate", &body).await }
     };
     assert_eq!(rotate(json!({})).await.0, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
@@ -303,9 +316,14 @@ async fn the_worker_key_rotates_and_both_keys_work_for_the_overlap() {
         let key = key.to_owned();
         let rig = &rig;
         async move {
-            rig.send(Method::GET, "/api/server/version", Some(&key), Vec::new())
-                .await
-                .status
+            rig.send(
+                Method::GET,
+                "/api/v1/server/version",
+                Some(&key),
+                Vec::new(),
+            )
+            .await
+            .status
         }
     };
     assert_eq!(reach(ADMIN_KEY).await, StatusCode::OK);
@@ -326,12 +344,12 @@ async fn a_scoped_key_rotates_and_both_secrets_work_for_the_overlap() {
         .unwrap()
         .0
         .to_owned();
-    let path = format!("/api/v2/keys/{id}/rotate");
+    let path = format!("/api/v1/keys/{id}/rotate");
 
     let (status, _) = rig.post(&path, &json!({"key": "x".repeat(40)})).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, _) = rig
-        .post("/api/v2/keys/0000000000000000/rotate", &json!({}))
+        .post("/api/v1/keys/0000000000000000/rotate", &json!({}))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = rig.post(&path, &json!({"overlapSeconds": 604_801})).await;
@@ -348,7 +366,7 @@ async fn a_scoped_key_rotates_and_both_secrets_work_for_the_overlap() {
         let key = key.to_owned();
         let rig = &rig;
         async move {
-            rig.send(Method::GET, "/api/sessions", Some(&key), Vec::new())
+            rig.send(Method::GET, "/api/v1/sessions", Some(&key), Vec::new())
                 .await
                 .status
         }
@@ -363,12 +381,12 @@ async fn a_scoped_key_rotates_and_both_secrets_work_for_the_overlap() {
 #[tokio::test]
 async fn a_webhook_key_rotation_needs_the_admin_key_and_a_session() {
     let rig = working_rig().await;
-    let path = "/api/v2/sessions/alpha/webhook-key/rotate";
+    let path = "/api/v1/sessions/alpha/webhook-key/rotate";
     let (status, _) = rig.post(path, &json!({"overlapSeconds": 60})).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (status, _) = rig
         .post(
-            "/api/v2/sessions/missing/webhook-key/rotate",
+            "/api/v1/sessions/missing/webhook-key/rotate",
             &json!({"key": "new-secret"}),
         )
         .await;
@@ -419,7 +437,7 @@ async fn send_with_key(rig: &Rig, worker: &Worker, key: &str) -> Value {
     let reply = rig
         .send_with(
             Method::POST,
-            "/api/sendText",
+            "/api/v1/sendText",
             Some(&worker.token),
             &[("Idempotency-Key", key)],
             serde_json::to_vec(&body).unwrap(),
@@ -448,7 +466,7 @@ async fn the_same_idempotency_key_under_another_api_key_is_a_different_send() {
         let reply = rig
             .send(
                 Method::GET,
-                "/api/v2/sends/k-1",
+                "/api/v1/sends/k-1",
                 Some(&worker.token),
                 Vec::new(),
             )
@@ -474,11 +492,11 @@ async fn a_key_reads_a_send_by_the_session_the_ledger_stored() {
         rig.store.finish(&key, SendState::Sent).await.unwrap();
     }
     for (path, expected) in [
-        ("/api/v2/sends/k-alpha", StatusCode::OK),
-        ("/api/v2/sends/k-alpha?session=beta", StatusCode::OK),
-        ("/api/v2/sends/k-beta", StatusCode::NOT_FOUND),
-        ("/api/v2/sends/k-beta?session=alpha", StatusCode::NOT_FOUND),
-        ("/api/v2/sends/k-none", StatusCode::NOT_FOUND),
+        ("/api/v1/sends/k-alpha", StatusCode::OK),
+        ("/api/v1/sends/k-alpha?session=beta", StatusCode::OK),
+        ("/api/v1/sends/k-beta", StatusCode::NOT_FOUND),
+        ("/api/v1/sends/k-beta?session=alpha", StatusCode::NOT_FOUND),
+        ("/api/v1/sends/k-none", StatusCode::NOT_FOUND),
     ] {
         let reply = rig
             .send(Method::GET, path, Some(&own.token), Vec::new())
@@ -489,7 +507,7 @@ async fn a_key_reads_a_send_by_the_session_the_ledger_stored() {
     let refused = rig
         .send(
             Method::GET,
-            "/api/v2/sends/k-alpha",
+            "/api/v1/sends/k-alpha",
             Some(&reader),
             Vec::new(),
         )
@@ -521,7 +539,7 @@ async fn every_key_reads_its_own_limits_and_the_admin_key_says_admin() {
     let body =
         serde_json::to_vec(&json!({"session": "alpha", "chatId": CHAT, "text": "a"})).unwrap();
     let first = rig
-        .send(Method::POST, "/api/sendText", Some(&key), body)
+        .send(Method::POST, "/api/v1/sendText", Some(&key), body)
         .await;
     assert_eq!(first.status, StatusCode::CREATED);
     let reply = rig
@@ -554,7 +572,7 @@ async fn a_session_write_key_cannot_point_the_proxy_at_the_worker_itself() {
         let reply = rig
             .send(
                 axum::http::Method::PUT,
-                "/api/sessions/alpha",
+                "/api/v1/sessions/alpha",
                 Some(&key),
                 body,
             )
@@ -598,7 +616,7 @@ async fn every_route_has_a_scope_row_or_is_named_admin_only_and_every_row_is_liv
 async fn an_admin_only_route_refuses_every_scoped_key() {
     use fastwa_server::scopes::ADMIN_ONLY as ADMIN_ROUTES;
     let rig = open_rig().await;
-    rig.post("/api/sessions", &json!({"name": "alpha"})).await;
+    rig.post("/api/v1/sessions", &json!({"name": "alpha"})).await;
     for scope in SCOPES {
         let key = key_for(&rig, &[scope], &["alpha"], &["*"], None).await;
         for (method, path) in ADMIN_ROUTES {
@@ -618,7 +636,7 @@ async fn a_sessions_write_key_cannot_set_the_webhook_key_or_the_proxy_and_keeps_
     let rig = open_rig().await;
     let (status, reply) = rig
         .post(
-            "/api/sessions",
+            "/api/v1/sessions",
             &json!({"name": "alpha", "config": {
                 "webhooks": [{"url": "http://channels:8090/h", "hmac": {"key": "stored-secret"}}],
                 "proxy": {"server": "proxy.example:3128"},
@@ -633,7 +651,7 @@ async fn a_sessions_write_key_cannot_set_the_webhook_key_or_the_proxy_and_keeps_
         async move {
             rig.send(
                 Method::PUT,
-                "/api/sessions/alpha",
+                "/api/v1/sessions/alpha",
                 Some(&key),
                 serde_json::to_vec(&json!({"config": config})).unwrap(),
             )

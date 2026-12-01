@@ -56,7 +56,7 @@ Each of ten rounds:
 
 1. The receiver starts answering `503`, so deliveries cannot finish before the kill and every message sits in the outbox.
 2. The drill prints a prompt. The person sends one message to their own chat.
-3. The drill polls `GET /api/{session}/chats/{chat}/messages` until a new message id appears. That route reads the recent-ids rows, which the inbound hook writes after the outbox batch, so a visible id means the outbox holds the message.
+3. The drill polls `GET /api/v1/{session}/chats/{chat}/messages` until a new message id appears. That route reads the recent-ids rows, which the inbound hook writes after the outbox batch, so a visible id means the outbox holds the message.
 4. `docker kill -s KILL`, then `docker start`, then a wait for the session to be `WORKING` again.
 5. The receiver answers `204` again.
 
@@ -93,10 +93,10 @@ First run, 2026-11-28, against the local `fastwa:dev` image: it passed. `Max cor
 
 ## Soak
 
-`soak.rs` starts the real store, routes, session loop and webhook sender in the test process, with the fake `Protocol` from `tests/support` in place of whatsapp-rust. whatsapp-rust's mock server is a private image, so the soak does not use it. It creates 300 sessions through `POST /api/sessions`, each with a webhook to a receiver inside the test, then runs three kinds of traffic until `FASTWA_SOAK_SECS` pass:
+`soak.rs` starts the real store, routes, session loop and webhook sender in the test process, with the fake `Protocol` from `tests/support` in place of whatsapp-rust. whatsapp-rust's mock server is a private image, so the soak does not use it. It creates 300 sessions through `POST /api/v1/sessions`, each with a webhook to a receiver inside the test, then runs three kinds of traffic until `FASTWA_SOAK_SECS` pass:
 
 - inbound messages, spread round-robin over all sessions at `FASTWA_SOAK_INBOUND_PER_SEC`;
-- `POST /api/sendText` with a fresh `Idempotency-Key`, at `FASTWA_SOAK_SENDS_PER_SEC`;
+- `POST /api/v1/sendText` with a fresh `Idempotency-Key`, at `FASTWA_SOAK_SENDS_PER_SEC`;
 - one webhook per inbound message, delivered by the real sender to the receiver.
 
 A sampler thread reads `VmRSS` from `/proc/self/status` every `FASTWA_SOAK_SAMPLE_SECS` and appends `elapsed_secs,rss_kb,injected,received,sent` to `soak-rss.csv`. After the traffic stops, the test waits up to 5 minutes for every event to arrive, then fails when:
@@ -144,6 +144,6 @@ Drill: take a snapshot from a worker that has run the soak for 7 days, or grow a
 
 ## Restore drill
 
-Monthly, on a canary number: take a snapshot with `GET /api/v2/backup`, send ten messages from the canary, then `fastwa restore` the snapshot onto a scratch volume with the same master key, start that worker, unseal it, and send one probe from the restored session to a phone you hold.
+Monthly, on a canary number: take a snapshot with `GET /api/v1/backup`, send ten messages from the canary, then `fastwa restore` the snapshot onto a scratch volume with the same master key, start that worker, unseal it, and send one probe from the restored session to a phone you hold.
 
 Pass rule: the probe arrives and decrypts, the session is `WORKING` without a new QR, and the next ten sends all arrive. Record the date, the snapshot age and the result here; the first `PASS` line closes the open-work entry for the live restore and removes the `unproven` note from [operations.md](operations.md#restore-from-a-backup). A decrypt failure after an old snapshot is the key-reuse risk: record the age and file it in [open-work.md](open-work.md).

@@ -50,7 +50,7 @@ async fn no_key_check_runs_argon2_so_a_burst_is_never_refused_as_busy() {
 
 async fn status_from(rig: &Rig, peer: [u8; 4], key: &str) -> StatusCode {
     let mut request = Request::builder()
-        .uri("/api/server/version")
+        .uri("/api/v1/server/version")
         .header("X-Api-Key", key)
         .body(Body::empty())
         .unwrap();

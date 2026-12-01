@@ -26,12 +26,12 @@ async fn a_sent_message_puts_its_chat_in_the_list() {
     let rig = working_rig().await;
     let (status, _) = rig
         .post(
-            "/api/sendText",
+            "/api/v1/sendText",
             &json!({"session": "alpha", "chatId": SITI, "text": "halo"}),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED);
-    let (status, listed) = rig.get("/api/alpha/chats").await;
+    let (status, listed) = rig.get("/api/v1/alpha/chats").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(listed[0]["id"], SITI);
     assert_eq!(listed[0]["name"], SITI);
@@ -44,7 +44,7 @@ async fn pinned_chats_come_first_and_carry_the_contact_name() {
     let rig = working_rig().await;
     for who in [SITI, BUDI] {
         rig.post(
-            "/api/sendText",
+            "/api/v1/sendText",
             &json!({"session": "alpha", "chatId": who, "text": "halo"}),
         )
         .await;
@@ -68,18 +68,18 @@ async fn pinned_chats_come_first_and_carry_the_contact_name() {
         )
         .await
         .unwrap();
-    let (_, listed) = rig.get("/api/alpha/chats").await;
+    let (_, listed) = rig.get("/api/v1/alpha/chats").await;
     assert_eq!(listed[0]["id"], SITI);
     assert_eq!(listed[0]["name"], "Siti");
     assert_eq!(listed[0]["_chat"]["pinned"], true);
     assert_eq!(listed[1]["_chat"]["archived"], true);
     let (_, narrowed) = rig
-        .get(&format!("/api/alpha/chats/overview?ids={BUDI}"))
+        .get(&format!("/api/v1/alpha/chats/overview?ids={BUDI}"))
         .await;
     assert_eq!(narrowed.as_array().unwrap().len(), 1);
     let (status, posted) = rig
         .post(
-            "/api/alpha/chats/overview",
+            "/api/v1/alpha/chats/overview",
             &json!({"pagination": {"limit": 1}, "filter": {"ids": [SITI]}}),
         )
         .await;
@@ -94,19 +94,19 @@ async fn reading_a_chat_clears_its_unread_count() {
         .apply(&alpha(), &DirectoryChange::ChatRead(chat(SITI), false))
         .await
         .unwrap();
-    let (_, unread) = rig.get("/api/alpha/chats").await;
+    let (_, unread) = rig.get("/api/v1/alpha/chats").await;
     assert_eq!(unread[0]["_chat"]["unreadCount"], 1);
     rig.store
         .apply(&alpha(), &DirectoryChange::ChatRead(chat(SITI), true))
         .await
         .unwrap();
-    let (_, read) = rig.get("/api/alpha/chats").await;
+    let (_, read) = rig.get("/api/v1/alpha/chats").await;
     assert_eq!(read[0]["_chat"]["unreadCount"], 0);
     rig.store
         .apply(&alpha(), &DirectoryChange::ChatDeleted(chat(SITI)))
         .await
         .unwrap();
-    let (_, gone) = rig.get("/api/alpha/chats").await;
+    let (_, gone) = rig.get("/api/v1/alpha/chats").await;
     assert_eq!(gone, json!([]));
 }
 
@@ -135,21 +135,21 @@ async fn contacts_are_listed_read_and_paired_with_their_lids() {
         )
         .await
         .unwrap();
-    let (_, all) = rig.get("/api/contacts/all?session=alpha").await;
+    let (_, all) = rig.get("/api/v1/contacts/all?session=alpha").await;
     assert_eq!(all.as_array().unwrap().len(), 2);
     let (status, one) = rig
-        .get(&format!("/api/contacts?session=alpha&contactId={SITI}"))
+        .get(&format!("/api/v1/contacts?session=alpha&contactId={SITI}"))
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(one["pushname"], "Siti A");
     assert_eq!(one["number"], "628000000000");
-    let (_, by_path) = rig.get(&format!("/api/alpha/contacts/{lid}")).await;
+    let (_, by_path) = rig.get(&format!("/api/v1/alpha/contacts/{lid}")).await;
     assert_eq!(by_path["number"], "628000000000");
-    let (missing, _) = rig.get(&format!("/api/alpha/contacts/{BUDI}")).await;
+    let (missing, _) = rig.get(&format!("/api/v1/alpha/contacts/{BUDI}")).await;
     assert_eq!(missing, StatusCode::NOT_FOUND);
-    let (_, lids) = rig.get("/api/alpha/lids").await;
+    let (_, lids) = rig.get("/api/v1/alpha/lids").await;
     assert_eq!(lids, json!([{"lid": lid, "pn": SITI}]));
-    let (_, count) = rig.get("/api/alpha/lids/count").await;
+    let (_, count) = rig.get("/api/v1/alpha/lids/count").await;
     assert_eq!(count, json!({"count": 1}));
 }
 
@@ -175,7 +175,7 @@ async fn a_scoped_key_sees_only_the_chats_in_its_recipients() {
     let reply = rig
         .send(
             Method::GET,
-            "/api/alpha/chats",
+            "/api/v1/alpha/chats",
             Some(token.expose()),
             Vec::new(),
         )
@@ -204,7 +204,7 @@ async fn a_directory_event_from_the_worker_reaches_the_lists() {
         )
         .await;
     for _ in 0..100 {
-        let (_, all) = rig.get("/api/contacts/all?session=alpha").await;
+        let (_, all) = rig.get("/api/v1/contacts/all?session=alpha").await;
         if all.as_array().is_some_and(|rows| !rows.is_empty()) {
             assert_eq!(all[0]["pushname"], "Siti");
             return;

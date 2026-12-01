@@ -1,10 +1,10 @@
 # Profile and presence
 
-Read the linked account and change its name, about text and picture, and set its own presence. The shapes follow WAHA. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
+Read the linked account and change its name, about text and picture, and set its own presence. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
 
-`GET /api/sessions/{name}/me` answers for a session in any status that knows its account. The other routes need a session in status `WORKING` and wait up to 10 seconds for a `STARTING` session. A session that does not exist or is `STOPPED` answers `404`; any other status answers `422`. A scoped key reads with `sessions:read`, changes the profile with `sessions:write` and sets presence with `messages:send`.
+`GET /api/v1/sessions/{name}/me` answers for a session in any status that knows its account. The other routes need a session in status `WORKING` and wait up to 10 seconds for a `STARTING` session. A session that does not exist or is `STOPPED` answers `404`; any other status answers `422`. A scoped key reads with `sessions:read`, changes the profile with `sessions:write` and sets presence with `messages:send`.
 
-## GET /api/sessions/{name}/me
+## GET /api/v1/sessions/{name}/me
 
 Reads the linked account.
 
@@ -21,7 +21,7 @@ Response `200`:
 | `404` | The session does not exist. |
 | `422` | The session has no account yet, because it never reached `WORKING`. |
 
-## GET /api/{session}/profile
+## GET /api/v1/{session}/profile
 
 Reads the account's name and picture.
 
@@ -39,7 +39,7 @@ Response `200`: `picture` is a URL, or `null` when the account has none.
 | `422` | The session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## PUT /api/{session}/profile/name
+## PUT /api/v1/{session}/profile/name
 
 Changes the name other people see.
 
@@ -57,7 +57,7 @@ Response `200`: `{"success": true}`.
 | `422` | `name` is missing or empty, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the change, or the connection failed. |
 
-## PUT /api/{session}/profile/status
+## PUT /api/v1/{session}/profile/status
 
 Changes the about text. An empty `status` clears it.
 
@@ -75,7 +75,7 @@ Response `200`: `{"success": true}`.
 | `422` | `status` is missing, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the change, or the connection failed. |
 
-## PUT /api/{session}/profile/picture
+## PUT /api/v1/{session}/profile/picture
 
 Sets the profile picture.
 
@@ -93,7 +93,7 @@ Response `200`: `{"success": true}`.
 | `422` | `file.data` is missing or not base64, is empty or over 5 MiB, `file.url` is given, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the picture, or the connection failed. |
 
-## DELETE /api/{session}/profile/picture
+## DELETE /api/v1/{session}/profile/picture
 
 Removes the profile picture.
 
@@ -107,7 +107,7 @@ Response `200`: `{"success": true}`.
 | `422` | The session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the change, or the connection failed. |
 
-## POST /api/{session}/presence
+## POST /api/v1/{session}/presence
 
 Sets the account's own presence. `online` and `offline` apply to the account. `typing`, `recording` and `paused` apply to one chat and need `chatId`.
 

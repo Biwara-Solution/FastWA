@@ -27,7 +27,7 @@ groups:
         labels:
           severity: warn
         annotations:
-          summary: "{{ $labels.instance }} holds dead-lettered webhook events. List them with GET /api/v2/webhooks/dead."
+          summary: "{{ $labels.instance }} holds dead-lettered webhook events. List them with GET /api/v1/webhooks/dead."
           runbook: "docs/operations.md#outbox-growing"
 
       - alert: FastwaMemoryHigh

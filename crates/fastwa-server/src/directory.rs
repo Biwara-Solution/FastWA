@@ -82,27 +82,27 @@ pub struct SetLabelsIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/{session}/chats", get(chats))
+        .route("/api/v1/{session}/chats", get(chats))
         .route(
-            "/api/{session}/chats/overview",
+            "/api/v1/{session}/chats/overview",
             get(overview).post(overview_post),
         )
-        .route("/api/contacts/all", get(contacts_all))
-        .route("/api/contacts", get(contact_query))
-        .route("/api/{session}/contacts/{chat}", get(contact_path))
-        .route("/api/{session}/lids", get(lids))
-        .route("/api/{session}/lids/count", get(lid_count))
-        .route("/api/{session}/presence", get(presences))
-        .route("/api/{session}/labels", get(labels).post(create_label))
+        .route("/api/v1/contacts/all", get(contacts_all))
+        .route("/api/v1/contacts", get(contact_query))
+        .route("/api/v1/{session}/contacts/{chat}", get(contact_path))
+        .route("/api/v1/{session}/lids", get(lids))
+        .route("/api/v1/{session}/lids/count", get(lid_count))
+        .route("/api/v1/{session}/presence", get(presences))
+        .route("/api/v1/{session}/labels", get(labels).post(create_label))
         .route(
-            "/api/{session}/labels/{label}",
+            "/api/v1/{session}/labels/{label}",
             put(update_label).delete(delete_label),
         )
         .route(
-            "/api/{session}/labels/chats/{chat}",
+            "/api/v1/{session}/labels/chats/{chat}",
             get(chat_labels).put(set_chat_labels),
         )
-        .route("/api/{session}/labels/{label}/chats", get(label_chats))
+        .route("/api/v1/{session}/labels/{label}/chats", get(label_chats))
 }
 
 async fn known(state: &AppState, raw: &str) -> Result<SessionName, ApiError> {

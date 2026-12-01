@@ -30,14 +30,15 @@ depend on the traits in `fastwa-core::port`, never on an adapter.
   outranks ponytail's `shortcut:` markers: a deferred shortcut becomes a GitHub issue.
 - `#![forbid(unsafe_code)]` in every crate. No `unwrap` or `expect` outside `tests/`.
 - Errors are `thiserror` enums per module, mapped to HTTP status in one place in `fastwa-server`.
+- All HTTP routes live under `/api/v1`.
 - Never log or label with message text, a caption, a phone number, a chat id in the clear, a QR
   value, a key or a token.
 
 ## Tests
 
 Tests live in `tests/`, never inside a crate. Write the test first and watch it fail. Use the fake
-`Protocol` from `tests/support`; a test never needs a WhatsApp account. `tests/compat` replays
-client fixtures and must stay byte-compatible. `tests/drills` is ignored by default.
+`Protocol` from `tests/support`; a test never needs a WhatsApp account. `tests/contract` replays
+request/response fixtures and must stay byte-compatible. `tests/drills` is ignored by default.
 
 ## Gates
 
