@@ -30,8 +30,8 @@ pub struct ReplayIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/v2/webhooks/dead", get(list))
-        .route("/api/v2/webhooks/dead/replay", post(replay))
+        .route("/api/v1/webhooks/dead", get(list))
+        .route("/api/v1/webhooks/dead/replay", post(replay))
 }
 
 async fn list(

@@ -22,7 +22,17 @@ use crate::resources::refresh_or_keep;
 use crate::scopes::is_admin;
 use crate::state::{AppState, Task};
 
-const WEBHOOK_EVENTS: [&str; 8] = [
+const WEBHOOK_EVENTS: [&str; 18] = [
+    "message.ack.group",
+    "message.waiting",
+    "group.v2.join",
+    "group.v2.leave",
+    "group.v2.participants",
+    "group.v2.update",
+    "call.received",
+    "call.accepted",
+    "call.rejected",
+    "chat.archive",
     "message",
     "message.any",
     "message.ack",
@@ -103,13 +113,16 @@ struct Prepared {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/sessions", post(create).get(list))
-        .route("/api/sessions/{name}", get(show).put(update).delete(remove))
-        .route("/api/sessions/{name}/start", post(start))
-        .route("/api/sessions/{name}/stop", post(stop))
-        .route("/api/sessions/{name}/restart", post(restart))
-        .route("/api/sessions/{name}/logout", post(logout))
-        .route("/api/sessions/{name}/capping", get(capping))
+        .route("/api/v1/sessions", post(create).get(list))
+        .route(
+            "/api/v1/sessions/{name}",
+            get(show).put(update).delete(remove),
+        )
+        .route("/api/v1/sessions/{name}/start", post(start))
+        .route("/api/v1/sessions/{name}/stop", post(stop))
+        .route("/api/v1/sessions/{name}/restart", post(restart))
+        .route("/api/v1/sessions/{name}/logout", post(logout))
+        .route("/api/v1/sessions/{name}/capping", get(capping))
 }
 
 fn invalid(message: &str) -> ApiError {

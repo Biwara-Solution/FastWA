@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::domain::{ChatId, MessageId, SessionName, SessionStatus};
+use crate::group_events;
 use crate::port::{
     AckLevel, FailureReason, Me, MediaRef, OutboxEvent, PresenceState, ProtocolEvent, Redacted,
     UnixMillis,
@@ -21,11 +22,11 @@ pub fn hex(bytes: &[u8]) -> String {
     })
 }
 
-fn waha_id(from_me: bool, chat: &ChatId, id: &MessageId) -> String {
+pub(crate) fn wire_message_id(from_me: bool, chat: &ChatId, id: &MessageId) -> String {
     format!("{from_me}_{chat}_{id}")
 }
 
-fn digest(parts: &[&str]) -> String {
+pub(crate) fn digest(parts: &[&str]) -> String {
     let mut hasher = Sha256::new();
     for part in parts {
         hasher.update(part.as_bytes());
@@ -36,7 +37,7 @@ fn digest(parts: &[&str]) -> String {
     text
 }
 
-fn millis(secs: u64) -> UnixMillis {
+pub(crate) fn millis(secs: u64) -> UnixMillis {
     secs.saturating_mul(1000)
 }
 
@@ -60,12 +61,13 @@ fn chat_of(event: &ProtocolEvent) -> Option<&ChatId> {
         | ProtocolEvent::Edited { chat, .. }
         | ProtocolEvent::Revoked { chat, .. }
         | ProtocolEvent::Reaction { chat, .. }
+        | ProtocolEvent::MessageWaiting { chat, .. }
         | ProtocolEvent::Presence { chat, .. } => Some(chat),
         _ => None,
     }
 }
 
-fn envelope(
+pub(crate) fn envelope(
     session: &SessionName,
     me: Option<&Me>,
     chat: Option<&ChatId>,
@@ -95,7 +97,13 @@ fn envelope(
     }
 }
 
-fn message_payload(
+struct Content<'a> {
+    body: &'a str,
+    media: Option<&'a MediaRef>,
+    sender: Option<(&'a ChatId, &'a str)>,
+}
+
+pub(crate) fn message_payload(
     me: Option<&Me>,
     from_me: bool,
     chat: &ChatId,
@@ -106,7 +114,7 @@ fn message_payload(
 ) -> Value {
     let (from, to) = sides(from_me, chat, me);
     let mut payload = json!({
-        "id": waha_id(from_me, chat, id),
+        "id": wire_message_id(from_me, chat, id),
         "timestamp": timestamp_secs,
         "from": from,
         "to": to,
@@ -126,7 +134,7 @@ fn message_payload(
     payload
 }
 
-fn ack_number(level: AckLevel) -> (u8, &'static str) {
+pub(crate) fn ack_number(level: AckLevel) -> (u8, &'static str) {
     match level {
         AckLevel::Server => (1, "SERVER"),
         AckLevel::Device => (2, "DEVICE"),
@@ -152,9 +160,23 @@ fn message_events(
     chat: &ChatId,
     from_me: bool,
     timestamp_secs: u64,
-    (body, media): (&str, Option<&MediaRef>),
+    content: &Content<'_>,
 ) -> Vec<OutboxEvent> {
-    let payload = message_payload(me, from_me, chat, id, timestamp_secs, body, media);
+    let mut payload = message_payload(
+        me,
+        from_me,
+        chat,
+        id,
+        timestamp_secs,
+        content.body,
+        content.media,
+    );
+    if let Some((participant, push_name)) = content.sender {
+        payload["participant"] = json!(participant.as_str());
+        if !push_name.is_empty() {
+            payload["_data"] = json!({"notifyName": push_name});
+        }
+    }
     let names: &[&str] = if from_me {
         &["message.any"]
     } else {
@@ -187,7 +209,7 @@ fn ack_events(
 ) -> Vec<OutboxEvent> {
     let (ack, ack_name) = ack_number(level);
     let payload = json!({
-        "id": waha_id(true, chat, id),
+        "id": wire_message_id(true, chat, id),
         "from": chat.as_str(),
         "to": null,
         "participant": null,
@@ -301,7 +323,7 @@ fn reaction_events(
         "fromMe": from_me,
         "reaction": {
             "text": emoji,
-            "messageId": waha_id(target_from_me, chat, id),
+            "messageId": wire_message_id(target_from_me, chat, id),
         },
     });
     vec![envelope(
@@ -374,7 +396,32 @@ pub fn outbox_events(
             chat,
             *from_me,
             *timestamp_secs,
-            (text.as_ref().map_or("", Redacted::expose), media.as_ref()),
+            &Content {
+                body: text.as_ref().map_or("", Redacted::expose),
+                media: media.as_ref(),
+                sender: None,
+            },
+        ),
+        ProtocolEvent::GroupMessage {
+            id,
+            chat,
+            participant,
+            from_me,
+            timestamp_secs,
+            text,
+            push_name,
+        } => message_events(
+            session,
+            me,
+            id,
+            chat,
+            *from_me,
+            *timestamp_secs,
+            &Content {
+                body: text.expose(),
+                media: None,
+                sender: Some((participant, push_name.expose())),
+            },
         ),
         ProtocolEvent::Ack { id, chat, level } => ack_events(session, me, id, chat, *level, now),
         ProtocolEvent::Edited {
@@ -413,7 +460,7 @@ pub fn outbox_events(
             (*from_me, *target_from_me, *timestamp_secs, emoji),
         ),
         ProtocolEvent::Presence { chat, state } => presence_events(session, me, chat, *state, now),
-        _ => Vec::new(),
+        other => group_events::outbox(session, other, now, me),
     }
 }
 

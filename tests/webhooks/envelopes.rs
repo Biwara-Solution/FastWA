@@ -401,3 +401,87 @@ fn the_linked_accounts_side_of_a_message_carries_me_when_it_is_known() {
     assert_eq!(body(envelope)["payload"]["after"]["from"], own);
     assert_eq!(body(envelope)["payload"]["after"]["to"], peer);
 }
+
+const GROUP: &str = "120363000000000001@g.us";
+
+fn group_text(from_me: bool, participant: &str, push_name: &str) -> ProtocolEvent {
+    ProtocolEvent::GroupMessage {
+        id: message_id("3EB0000000000004"),
+        chat: ChatId::try_from(GROUP).unwrap(),
+        participant: ChatId::try_from(participant).unwrap(),
+        from_me,
+        timestamp_secs: 1_790_000_012,
+        text: text("approve 1a2b3c4d"),
+        push_name: text(push_name),
+    }
+}
+
+#[test]
+fn a_group_text_becomes_message_and_message_any_with_its_sender() {
+    let me = fixture_me();
+    let events = outbox_events(
+        &session(),
+        &group_text(false, "202323578073217@lid", "Budi"),
+        NOW,
+        Some(&me),
+    );
+
+    let names: Vec<&str> = events.iter().map(|event| event.event.as_str()).collect();
+    assert_eq!(names, ["message", "message.any"]);
+    assert_ne!(events[0].key, events[1].key);
+    for event in &events {
+        assert_eq!(event.chat, Some(ChatId::try_from(GROUP).unwrap()));
+        let payload = &body(event)["payload"];
+        assert_eq!(payload["id"], format!("false_{GROUP}_3EB0000000000004"));
+        assert_eq!(payload["from"], GROUP);
+        assert_eq!(payload["to"], "628000000001@c.us");
+        assert_eq!(payload["participant"], "202323578073217@lid");
+        assert_eq!(payload["fromMe"], false);
+        assert_eq!(payload["body"], "approve 1a2b3c4d");
+        assert_eq!(payload["hasMedia"], false);
+        assert_eq!(payload["_data"]["notifyName"], "Budi");
+        assert_eq!(body(event)["event"], event.event.as_str());
+    }
+}
+
+#[test]
+fn a_group_text_without_a_push_name_has_no_data_block() {
+    let events = outbox_events(
+        &session(),
+        &group_text(false, "628000000002@c.us", ""),
+        NOW,
+        None,
+    );
+
+    let payload = &body(&events[0])["payload"];
+    assert_eq!(payload["participant"], "628000000002@c.us");
+    assert!(payload.get("_data").is_none());
+}
+
+#[test]
+fn a_group_text_from_the_own_account_is_message_any_only() {
+    let events = outbox_events(
+        &session(),
+        &group_text(true, "628000000001@c.us", "Toko Contoh"),
+        NOW,
+        Some(&fixture_me()),
+    );
+
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event, "message.any");
+    assert_eq!(body(&events[0])["payload"]["fromMe"], true);
+}
+
+#[test]
+fn a_group_text_gets_the_same_event_ids_every_time() {
+    let again = || {
+        outbox_events(
+            &session(),
+            &group_text(false, "628000000002@c.us", "Budi"),
+            NOW,
+            None,
+        )
+    };
+
+    assert_eq!(again(), again());
+}

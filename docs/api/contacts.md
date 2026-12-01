@@ -1,10 +1,10 @@
 # Contacts
 
-Check a number, read a profile picture URL and resolve a LID. The shapes follow WAHA's contact routes, as far as Wavely uses them. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
+Check a number, read a profile picture URL and resolve a LID or a phone number. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
 
-Every route needs a `WORKING` session. A session that does not exist or has another status answers `422`, as WAHA does.
+Every route needs a `WORKING` session. A session that does not exist or has another status answers `422`.
 
-## GET /api/contacts/check-exists
+## GET /api/v1/contacts/check-exists
 
 Tells whether a phone number has a WhatsApp account.
 
@@ -23,7 +23,7 @@ Response `200` for an unregistered number: `{"numberExists": false}`, with no `c
 | `422` | `phone` or `session` is missing, `phone` is not 7 to 15 digits, or the session does not exist or is not `WORKING`. |
 | `502` | WhatsApp refused the lookup, or the session has no connection. |
 
-## GET /api/contacts/profile-picture
+## GET /api/v1/contacts/profile-picture
 
 Returns the URL of a contact's profile picture. The URL points at WhatsApp's CDN, and the caller downloads it.
 
@@ -42,7 +42,7 @@ Response `200`:
 | `422` | `contactId` or `session` is missing, `contactId` is not a chat id, or the session does not exist or is not `WORKING`. |
 | `502` | WhatsApp refused the lookup, or the session has no connection. |
 
-## GET /api/{session}/lids/{id}
+## GET /api/v1/{session}/lids/{id}
 
 Maps a LID to its phone chat id. `id` may be the bare number, as in `123123123`, or the full `123123123@lid`.
 
@@ -60,3 +60,22 @@ Response `200`:
 | --- | --- |
 | `422` | `id` does not end with `@lid` after the suffix is added, or the session does not exist or is not `WORKING`. |
 | `502` | WhatsApp refused the lookup, or the session has no connection. |
+
+## GET /api/v1/{session}/lids/pn/{phone}
+
+Maps a phone number to its LID. `phone` is the digits, as in `628000000001`, or the full `628000000001@c.us`.
+
+Request: no body.
+
+Response `200`:
+
+```json
+{"lid": "123123123@lid", "pn": "628000000001@c.us"}
+```
+
+`lid` is `null` when the session does not know a LID for this number. The session learns the pairs from the messages and groups it sees, and this route does not ask WhatsApp.
+
+| Status | When |
+| --- | --- |
+| `422` | `phone` is not 7 to 15 digits (with or without `@c.us`), or the session does not exist or is not `WORKING`. |
+| `502` | The session has no connection. |

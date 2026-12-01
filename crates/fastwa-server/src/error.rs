@@ -17,7 +17,7 @@ pub enum ApiError {
     Forbidden,
     #[error("the master key does not open this store")]
     WrongMasterKey,
-    #[error("the store is sealed; send the master key to POST /api/v2/unseal")]
+    #[error("the store is sealed; send the master key to POST /api/v1/unseal")]
     Sealed,
     #[error("too many requests; retry after {} seconds", .0.as_secs())]
     RateLimited(Duration),
@@ -129,7 +129,7 @@ impl From<MessageError> for ApiError {
         match error {
             MessageError::Pending => Self::Conflict(error.to_string()),
             MessageError::Unknown => {
-                Self::Conflict(format!("{error}; read it from GET /api/v2/sends/{{key}}"))
+                Self::Conflict(format!("{error}; read it from GET /api/v1/sends/{{key}}"))
             }
             MessageError::Id(_) => Self::Internal,
             MessageError::Store(error) => error.into(),

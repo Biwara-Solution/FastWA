@@ -67,7 +67,7 @@ async fn no_label_or_value_carries_a_chat_id_number_or_session_secret() {
         "webhooks": [{"url": "http://channels:8080/h", "hmac": {"key": HMAC_SECRET}}],
         "proxy": {"server": "proxy.internal:3128", "username": PROXY_USER, "password": PROXY_SECRET},
     }});
-    let (status, _) = rig.post("/api/sessions", &create).await;
+    let (status, _) = rig.post("/api/v1/sessions", &create).await;
     assert_eq!(status, StatusCode::CREATED);
     enqueue(&rig, "evt_one", 0).await;
     enqueue(&rig, "evt_two", 0).await;
@@ -143,7 +143,7 @@ async fn the_series_the_alerts_read_follow_the_worker() {
     assert_eq!(rig.get("/readyz").await.0, StatusCode::OK);
 
     let backup = rig
-        .send(Method::GET, "/api/v2/backup", Some(ADMIN_KEY), Vec::new())
+        .send(Method::GET, "/api/v1/backup", Some(ADMIN_KEY), Vec::new())
         .await;
     assert_eq!(backup.status, StatusCode::OK);
     let body = scrape(&rig).await;

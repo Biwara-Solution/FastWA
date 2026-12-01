@@ -5,6 +5,7 @@ use fastwa_core::port::{MessageStore, RecentMessage, StoreError};
 use crate::{Error, Store};
 
 const CHAT_LABEL: &str = "recent_messages.chat";
+const CHATS_KEPT_EXTRA_SECS: i64 = 83 * 24 * 60 * 60;
 
 fn seconds(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
@@ -18,6 +19,9 @@ impl MessageStore for Store {
         chat: &ChatId,
         message: &RecentMessage,
     ) -> Result<(), StoreError> {
+        let chat_keys = self.chat_keys(session, chat)?;
+        let (unread, session_name) = (u32::from(!message.from_me), session.as_str().to_owned());
+        let at_secs = message.at_secs;
         let row = (
             session.as_str().to_owned(),
             self.keyed_hash(CHAT_LABEL, chat.as_str())?,
@@ -31,6 +35,7 @@ impl MessageStore for Store {
                  VALUES (?1, ?2, ?3, ?4, ?5)",
                 row,
             )?;
+            crate::directory::note_chat(conn, &session_name, &chat_keys, at_secs, unread)?;
             Ok(())
         })
         .await?;
@@ -76,6 +81,10 @@ impl MessageStore for Store {
         let cutoff = seconds(older_than_secs);
         let removed = self
             .write(move |conn| {
+                conn.execute(
+                    "DELETE FROM chats WHERE last_at < ?1",
+                    [cutoff.saturating_sub(CHATS_KEPT_EXTRA_SECS)],
+                )?;
                 Ok(conn.execute("DELETE FROM recent_messages WHERE at < ?1", [cutoff])? as u64)
             })
             .await?;

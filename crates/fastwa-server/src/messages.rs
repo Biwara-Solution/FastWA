@@ -31,9 +31,9 @@ struct RecentQuery {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/{session}/chats/{chat}/messages", get(recent))
+        .route("/api/v1/{session}/chats/{chat}/messages", get(recent))
         .route(
-            "/api/{session}/chats/{chat}/messages/{id}",
+            "/api/v1/{session}/chats/{chat}/messages/{id}",
             put(edit).delete(remove),
         )
 }

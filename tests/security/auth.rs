@@ -8,8 +8,8 @@ use fastwa_tests::fakes::FakeClock;
 use fastwa_tests::rig::{ADMIN_KEY, MASTER_KEY_HEX, Rig, config, rig, rig_with};
 use serde_json::json;
 
-const VERSION: &str = "/api/server/version";
-const UNSEAL: &str = "/api/v2/unseal";
+const VERSION: &str = "/api/v1/server/version";
+const UNSEAL: &str = "/api/v1/unseal";
 const OTHER_MASTER_KEY_HEX: &str =
     "0202020202020202020202020202020202020202020202020202020202020202";
 
@@ -85,7 +85,7 @@ async fn a_scoped_key_reaches_only_the_routes_of_its_scopes() {
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        status_with(&rig, "/api/sessions", Some(token.expose())).await,
+        status_with(&rig, "/api/v1/sessions", Some(token.expose())).await,
         StatusCode::OK
     );
     assert_eq!(
@@ -102,7 +102,7 @@ async fn the_admin_key_comes_from_the_environment_and_never_lands_on_disk() {
 
     let rotated = "a".repeat(64);
     AppState::new(
-        config(&[("WAHA_API_KEY", rotated.as_str())]),
+        config(&[("FASTWA_API_KEY", rotated.as_str())]),
         rig.store.clone(),
         rig.protocol.clone(),
         Arc::new(FakeClock::new(0)),
@@ -195,8 +195,8 @@ async fn every_route_but_the_open_three_and_unseal_refuses_while_sealed() {
     let rig = rig(true).await;
     for path in [
         VERSION,
-        "/api/sessions",
-        "/api/v2/server/load",
+        "/api/v1/sessions",
+        "/api/v1/server/load",
         "/no/such/route",
     ] {
         let reply = rig

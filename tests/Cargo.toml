@@ -79,6 +79,10 @@ name = "contacts"
 path = "contacts/main.rs"
 
 [[test]]
+name = "groups"
+path = "groups/main.rs"
+
+[[test]]
 name = "presence"
 path = "presence/main.rs"
 
@@ -87,8 +91,8 @@ name = "capacity"
 path = "capacity/main.rs"
 
 [[test]]
-name = "compat"
-path = "compat/main.rs"
+name = "contract"
+path = "contract/main.rs"
 
 [[test]]
 name = "drills"
@@ -116,3 +120,11 @@ path = "mcp/main.rs"
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[[test]]
+name = "groups_admin"
+path = "groups_admin/main.rs"
+
+[[test]]
+name = "directory"
+path = "directory/main.rs"

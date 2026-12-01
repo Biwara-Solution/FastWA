@@ -104,7 +104,7 @@ async fn post_body(
 ) -> (StatusCode, HeaderMap, Value) {
     let mut request = Request::builder()
         .method(Method::POST)
-        .uri("/api/v2/send/media")
+        .uri("/api/v1/send/media")
         .header("X-Api-Key", ADMIN_KEY)
         .header(
             "Content-Type",
@@ -376,7 +376,7 @@ async fn a_request_that_is_not_multipart_is_400_and_unknown_json_fields_are_422(
         .oneshot(
             Request::builder()
                 .method(Method::POST)
-                .uri("/api/v2/send/media")
+                .uri("/api/v1/send/media")
                 .header("X-Api-Key", ADMIN_KEY)
                 .header("Content-Type", "application/json")
                 .body(Body::from("{}"))
@@ -440,7 +440,7 @@ async fn the_69th_concurrent_job_is_429() {
                 .oneshot(
                     Request::builder()
                         .method(Method::POST)
-                        .uri("/api/v2/send/media")
+                        .uri("/api/v1/send/media")
                         .header("X-Api-Key", ADMIN_KEY)
                         .header(
                             "Content-Type",

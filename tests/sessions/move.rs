@@ -53,7 +53,7 @@ async fn update_config(source: &Rig, config: Value) -> (StatusCode, Value) {
     source
         .call(
             Method::PUT,
-            "/api/sessions/alpha",
+            "/api/v1/sessions/alpha",
             Some(&json!({"config": config})),
         )
         .await
@@ -61,14 +61,14 @@ async fn update_config(source: &Rig, config: Value) -> (StatusCode, Value) {
 
 async fn export(source: &Rig) -> (StatusCode, Value) {
     source
-        .post("/api/v2/sessions/alpha/export", &json!({}))
+        .post("/api/v1/sessions/alpha/export", &json!({}))
         .await
 }
 
 async fn import(target: &Rig, bundle: &Value, key: &Value) -> (StatusCode, Value) {
     target
         .post(
-            "/api/v2/sessions/import",
+            "/api/v1/sessions/import",
             &json!({"bundle": bundle, "transferKey": key}),
         )
         .await
@@ -102,11 +102,13 @@ async fn a_moved_session_starts_on_the_target_and_the_source_deletes_on_confirm(
 
     let (status, exported) = export(&source).await;
     assert_eq!(status, StatusCode::OK, "{exported}");
-    let (_, shown) = source.get("/api/sessions/alpha").await;
+    let (_, shown) = source.get("/api/v1/sessions/alpha").await;
     assert_eq!(shown["status"], "STOPPED");
     assert!(calls(&source).await.contains(&Call::Stop(name("alpha"))));
 
-    let (status, _) = source.post("/api/sessions/alpha/start", &json!({})).await;
+    let (status, _) = source
+        .post("/api/v1/sessions/alpha/start", &json!({}))
+        .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
     let (status, imported) = import(&target, &exported["bundle"], &exported["transferKey"]).await;
@@ -118,7 +120,9 @@ async fn a_moved_session_starts_on_the_target_and_the_source_deletes_on_confirm(
         "http://channels:8080/hooks/alpha"
     );
 
-    let (status, _) = target.post("/api/sessions/alpha/start", &json!({})).await;
+    let (status, _) = target
+        .post("/api/v1/sessions/alpha/start", &json!({}))
+        .await;
     assert_eq!(status, StatusCode::CREATED);
     assert!(calls(&target).await.contains(&Call::Start(name("alpha"))));
     for (kind, key, value) in [
@@ -145,11 +149,11 @@ async fn a_moved_session_starts_on_the_target_and_the_source_deletes_on_confirm(
     );
 
     let (status, _) = source
-        .post("/api/v2/sessions/alpha/export/confirm", &json!({}))
+        .post("/api/v1/sessions/alpha/export/confirm", &json!({}))
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
-        source.get("/api/sessions/alpha").await.0,
+        source.get("/api/v1/sessions/alpha").await.0,
         StatusCode::NOT_FOUND
     );
     assert!(
@@ -176,7 +180,7 @@ async fn an_unconfirmed_export_can_be_rolled_back_on_the_source() {
     let source = paired_source().await;
     let (status, _) = export(&source).await;
     assert_eq!(status, StatusCode::OK);
-    let rollback = "/api/v2/sessions/alpha/export/rollback";
+    let rollback = "/api/v1/sessions/alpha/export/rollback";
 
     let (status, refused) = source.post(rollback, &json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
@@ -184,14 +188,18 @@ async fn an_unconfirmed_export_can_be_rolled_back_on_the_source() {
         .post(rollback, &json!({"confirmNotImported": false}))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    let (status, _) = source.post("/api/sessions/alpha/start", &json!({})).await;
+    let (status, _) = source
+        .post("/api/v1/sessions/alpha/start", &json!({}))
+        .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
     let (status, rolled) = source
         .post(rollback, &json!({"confirmNotImported": true}))
         .await;
     assert_eq!(status, StatusCode::OK, "{rolled}");
-    let (status, _) = source.post("/api/sessions/alpha/start", &json!({})).await;
+    let (status, _) = source
+        .post("/api/v1/sessions/alpha/start", &json!({}))
+        .await;
     assert_eq!(status, StatusCode::CREATED);
     assert!(
         SignalState::get(&*source.store, &name("alpha"), "device", "main")
@@ -208,10 +216,10 @@ async fn an_unconfirmed_export_can_be_rolled_back_on_the_source() {
     );
 
     let (status, _) = source
-        .post("/api/v2/sessions/alpha/export/confirm", &json!({}))
+        .post("/api/v1/sessions/alpha/export/confirm", &json!({}))
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(source.get("/api/sessions/alpha").await.0, StatusCode::OK);
+    assert_eq!(source.get("/api/v1/sessions/alpha").await.0, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -219,7 +227,7 @@ async fn an_export_that_never_returned_its_bundle_rolls_back_without_the_overrid
     let source = paired_source().await;
     source.store.hold_session(&name("alpha")).await.unwrap();
     let (status, rolled) = source
-        .post("/api/v2/sessions/alpha/export/rollback", &json!({}))
+        .post("/api/v1/sessions/alpha/export/rollback", &json!({}))
         .await;
     assert_eq!(status, StatusCode::OK, "{rolled}");
     assert_eq!(audit_actions(&source), ["session.export.rollback alpha"]);
@@ -261,7 +269,7 @@ async fn an_import_with_the_wrong_key_or_a_blocked_webhook_stores_nothing() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     for rig in [&target, &strict] {
-        assert_eq!(rig.get("/api/sessions?all=true").await.1, json!([]));
+        assert_eq!(rig.get("/api/v1/sessions?all=true").await.1, json!([]));
     }
 
     let (status, _) = import(&target, &exported["bundle"], &exported["transferKey"]).await;

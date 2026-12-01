@@ -2,8 +2,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
-use fastwa_core::port::{Clock, Outbox, OutboxEvent, Redacted, SessionRecord, SessionStore};
+use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
+use fastwa_core::events::outbox_events;
+use fastwa_core::port::{
+    Clock, Outbox, OutboxEvent, ProtocolEvent, Redacted, SessionRecord, SessionStore,
+};
 use fastwa_core::sessions::Jitter;
 use fastwa_core::webhooks::{RETRY_WINDOW, sign};
 use fastwa_server::config::WebhookAllow;
@@ -233,6 +236,38 @@ async fn failures_retry_at_the_documented_schedule() {
 }
 
 #[tokio::test]
+async fn a_group_message_is_signed_over_its_raw_body_and_stamped_in_unix_milliseconds() {
+    let rig = rig().await;
+    register(&rig, "alpha", &["message"]).await;
+    let group_text = ProtocolEvent::GroupMessage {
+        id: MessageId::try_from("3EB0000000000004").unwrap(),
+        chat: ChatId::try_from("120363000000000001@g.us").unwrap(),
+        participant: ChatId::try_from("202323578073217@lid").unwrap(),
+        from_me: false,
+        timestamp_secs: START / 1000,
+        text: Redacted::new("approve 1a2b3c4d".to_owned()),
+        push_name: Redacted::new("Budi".to_owned()),
+    };
+    let events = outbox_events(&name("alpha"), &group_text, START, None);
+    assert_eq!(events.len(), 2);
+    queue(&rig, events).await;
+
+    let seen = requests_reach(&rig, 1).await;
+
+    assert_eq!(seen.len(), 1);
+    let body: Value = serde_json::from_str(&seen[0].body).unwrap();
+    assert_eq!(body["event"], "message");
+    assert_eq!(body["payload"]["from"], "120363000000000001@g.us");
+    assert_eq!(body["payload"]["participant"], "202323578073217@lid");
+    assert_eq!(
+        seen[0].headers["x-webhook-hmac"],
+        sign(KEY, seen[0].body.as_bytes())
+    );
+    assert_eq!(seen[0].headers["x-webhook-hmac-algorithm"], "sha512");
+    assert_eq!(seen[0].headers["x-webhook-timestamp"], START.to_string());
+}
+
+#[tokio::test]
 async fn every_attempt_is_stamped_and_signed_again() {
     let rig = rig().await;
     register(&rig, "alpha", &[]).await;
@@ -445,6 +480,10 @@ async fn keep_file(rig: &Rig) {
 }
 
 fn message_with_file(key: &str) -> OutboxEvent {
+    message_with_file_at(key, "/api/v1/files/")
+}
+
+fn message_with_file_at(key: &str, files_path: &str) -> OutboxEvent {
     let mut message = event("alpha", 1, key);
     message.body = Redacted::new(
         json!({
@@ -453,7 +492,7 @@ fn message_with_file(key: &str) -> OutboxEvent {
             "event": "message",
             "session": "alpha",
             "payload": {"hasMedia": true, "media": {
-                "url": format!("http://localhost:3000/api/files/{FILE_TOKEN}"),
+                "url": format!("http://localhost:3000{files_path}{FILE_TOKEN}"),
                 "mimetype": "image/jpeg",
                 "filename": null,
             }},
@@ -478,6 +517,20 @@ async fn a_delivered_message_shortens_its_file_to_the_lifetime_after_delivery() 
     keep_file(&rig).await;
 
     queue(&rig, vec![message_with_file("evt_1")]).await;
+    requests_reach(&rig, 1).await;
+    outbox_drains(&rig).await;
+
+    assert!(file_lives_at(&rig, 599_000).await);
+    assert!(!file_lives_at(&rig, 601_000).await);
+}
+
+#[tokio::test]
+async fn a_queued_message_with_the_old_file_path_still_shortens_its_file() {
+    let rig = rig().await;
+    register(&rig, "alpha", &["message"]).await;
+    keep_file(&rig).await;
+
+    queue(&rig, vec![message_with_file_at("evt_1", "/api/files/")]).await;
     requests_reach(&rig, 1).await;
     outbox_drains(&rig).await;
 

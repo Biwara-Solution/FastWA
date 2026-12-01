@@ -23,7 +23,7 @@ const COMPACT_EVERY: Duration = Duration::from_mins(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const STORE_RETRY: Duration = Duration::from_secs(5);
 const HMAC_ALGORITHM: &str = "sha512";
-const FILES_PATH: &str = "/api/files/";
+const FILES_PATHS: [&str; 2] = ["/api/v1/files/", "/api/files/"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
@@ -81,12 +81,10 @@ fn classify(status: Option<u16>) -> Outcome {
 }
 
 fn file_token(body: &str) -> Option<String> {
-    if !body.contains(FILES_PATH) {
-        return None;
-    }
+    let files_path = FILES_PATHS.iter().find(|path| body.contains(**path))?;
     let envelope: Value = serde_json::from_str(body).ok()?;
     let url = envelope["payload"]["media"]["url"].as_str()?;
-    url.rsplit_once(FILES_PATH)
+    url.rsplit_once(files_path)
         .map(|(_, token)| token.to_owned())
 }
 

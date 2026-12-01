@@ -24,7 +24,7 @@ struct ListQuery {
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/v2/audit", get(list))
+    Router::new().route("/api/v1/audit", get(list))
 }
 
 async fn list(

@@ -3,18 +3,26 @@ use std::collections::HashMap;
 use axum::body::Body;
 use axum::extract::{FromRequestParts, MatchedPath, Query, RawPathParams, Request};
 use axum::http::Method;
+use fastwa_core::domain::MessageRef;
 use fastwa_store::ApiKeyInfo;
 use serde_json::Value;
 
 use crate::error::ApiError;
 use crate::state::AppState;
 
-pub const SCOPES: [&str; 8] = [
+pub const SCOPES: [&str; 15] = [
     "sessions:read",
     "sessions:write",
     "messages:send",
     "messages:read",
+    "channels:read",
+    "channels:write",
+    "labels:read",
+    "labels:write",
+    "groups:read",
+    "groups:write",
     "contacts:read",
+    "contacts:write",
     "presence:read",
     "server:read",
     "backup:export",
@@ -69,82 +77,451 @@ const fn handled(scope: &'static str) -> Rule {
 }
 
 const RULES: &[(&str, &str, Rule)] = &[
-    ("GET", "/api/v2/keys/self", open(ANY_KEY)),
-    ("GET", "/api/server/version", open("server:read")),
-    ("GET", "/api/v2/server/load", open("server:read")),
-    ("GET", "/api/v2/backup", open("backup:export")),
-    ("GET", "/api/sessions", open("sessions:read")),
-    ("GET", "/api/sessions/{name}", bound("sessions:read")),
+    ("GET", "/api/v1/keys/self", open(ANY_KEY)),
+    ("GET", "/api/v1/server/version", open("server:read")),
+    ("GET", "/api/v1/server/load", open("server:read")),
+    ("GET", "/api/v1/backup", open("backup:export")),
+    ("GET", "/api/v1/sessions", open("sessions:read")),
+    ("GET", "/api/v1/sessions/{name}", bound("sessions:read")),
     (
         "GET",
-        "/api/sessions/{name}/capping",
+        "/api/v1/sessions/{name}/capping",
         bound("sessions:read"),
     ),
-    ("PUT", "/api/sessions/{name}", bound("sessions:write")),
-    ("DELETE", "/api/sessions/{name}", bound("sessions:write")),
+    ("PUT", "/api/v1/sessions/{name}", bound("sessions:write")),
+    ("DELETE", "/api/v1/sessions/{name}", bound("sessions:write")),
     (
         "POST",
-        "/api/sessions/{name}/start",
-        bound("sessions:write"),
-    ),
-    ("POST", "/api/sessions/{name}/stop", bound("sessions:write")),
-    (
-        "POST",
-        "/api/sessions/{name}/restart",
+        "/api/v1/sessions/{name}/start",
         bound("sessions:write"),
     ),
     (
         "POST",
-        "/api/sessions/{name}/logout",
+        "/api/v1/sessions/{name}/stop",
         bound("sessions:write"),
     ),
-    ("GET", "/api/{session}/auth/qr", bound("sessions:write")),
     (
         "POST",
-        "/api/{session}/auth/request-code",
+        "/api/v1/sessions/{name}/restart",
         bound("sessions:write"),
     ),
-    ("POST", "/api/sendText", counted("messages:send")),
-    ("POST", "/api/sendImage", handled("messages:send")),
-    ("POST", "/api/sendVideo", handled("messages:send")),
-    ("POST", "/api/sendVoice", handled("messages:send")),
-    ("POST", "/api/sendFile", handled("messages:send")),
-    ("POST", "/api/v2/send/media", handled("messages:send")),
-    ("GET", "/api/files/{token}", handled("messages:read")),
-    ("GET", "/api/v2/sends/{key}", open("messages:send")),
-    ("POST", "/api/sendSeen", bound("messages:send")),
-    ("POST", "/api/startTyping", bound("messages:send")),
-    ("POST", "/api/stopTyping", bound("messages:send")),
+    (
+        "POST",
+        "/api/v1/sessions/{name}/logout",
+        bound("sessions:write"),
+    ),
+    ("GET", "/api/v1/{session}/auth/qr", bound("sessions:write")),
+    (
+        "POST",
+        "/api/v1/{session}/auth/request-code",
+        bound("sessions:write"),
+    ),
+    ("POST", "/api/v1/{session}/groups", bound("groups:write")),
+    ("GET", "/api/v1/{session}/groups", bound("groups:read")),
     (
         "GET",
-        "/api/{session}/chats/{chat}/messages",
-        bound("messages:read"),
+        "/api/v1/{session}/groups/count",
+        bound("groups:read"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/groups/refresh",
+        bound("groups:read"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/groups/join",
+        bound("groups:write"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/groups/join-info",
+        bound("groups:read"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/groups/{chat}",
+        bound("groups:read"),
+    ),
+    (
+        "DELETE",
+        "/api/v1/{session}/groups/{chat}",
+        bound("groups:write"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/groups/{chat}/leave",
+        bound("groups:write"),
     ),
     (
         "PUT",
-        "/api/{session}/chats/{chat}/messages/{id}",
+        "/api/v1/{session}/groups/{chat}/subject",
+        bound("groups:write"),
+    ),
+    (
+        "PUT",
+        "/api/v1/{session}/groups/{chat}/description",
+        bound("groups:write"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/groups/{chat}/invite-code",
+        bound("groups:read"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/groups/{chat}/invite-code/revoke",
+        bound("groups:write"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/groups/{chat}/participants",
+        bound("groups:read"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/groups/{chat}/participants/add",
+        bound("groups:write"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/groups/{chat}/participants/remove",
+        bound("groups:write"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/groups/{chat}/admin/promote",
+        bound("groups:write"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/groups/{chat}/admin/demote",
+        bound("groups:write"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/groups/{chat}/participants/join-requests",
+        bound("groups:read"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/groups/{chat}/participants/join-requests/approve",
+        bound("groups:write"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/groups/{chat}/participants/join-requests/reject",
+        bound("groups:write"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/groups/{chat}/settings/security/info-admin-only",
+        bound("groups:read"),
+    ),
+    (
+        "PUT",
+        "/api/v1/{session}/groups/{chat}/settings/security/info-admin-only",
+        bound("groups:write"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/groups/{chat}/settings/security/messages-admin-only",
+        bound("groups:read"),
+    ),
+    (
+        "PUT",
+        "/api/v1/{session}/groups/{chat}/settings/security/messages-admin-only",
+        bound("groups:write"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/groups/{chat}/settings/security/member-add-mode",
+        bound("groups:read"),
+    ),
+    (
+        "PUT",
+        "/api/v1/{session}/groups/{chat}/settings/security/member-add-mode",
+        bound("groups:write"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/groups/{chat}/settings/security/membership-approval",
+        bound("groups:read"),
+    ),
+    (
+        "PUT",
+        "/api/v1/{session}/groups/{chat}/settings/security/membership-approval",
+        bound("groups:write"),
+    ),
+    ("GET", "/api/v1/sessions/{name}/me", bound("sessions:read")),
+    ("GET", "/api/v1/{session}/profile", bound("sessions:read")),
+    (
+        "PUT",
+        "/api/v1/{session}/profile/name",
+        bound("sessions:write"),
+    ),
+    (
+        "PUT",
+        "/api/v1/{session}/profile/status",
+        bound("sessions:write"),
+    ),
+    (
+        "PUT",
+        "/api/v1/{session}/profile/picture",
+        bound("sessions:write"),
+    ),
+    (
+        "DELETE",
+        "/api/v1/{session}/profile/picture",
+        bound("sessions:write"),
+    ),
+    ("POST", "/api/v1/{session}/presence", bound("messages:send")),
+    (
+        "POST",
+        "/api/v1/{session}/chats/{chat}/archive",
+        bound("messages:send"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/chats/{chat}/unarchive",
+        bound("messages:send"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/chats/{chat}/unread",
+        bound("messages:send"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/chats/{chat}/messages/read",
         bound("messages:send"),
     ),
     (
         "DELETE",
-        "/api/{session}/chats/{chat}/messages/{id}",
+        "/api/v1/{session}/chats/{chat}",
         bound("messages:send"),
     ),
-    ("GET", "/api/contacts/check-exists", bound("contacts:read")),
+    (
+        "DELETE",
+        "/api/v1/{session}/chats/{chat}/messages",
+        bound("messages:send"),
+    ),
     (
         "GET",
-        "/api/contacts/profile-picture",
+        "/api/v1/{session}/chats/{chat}/picture",
         bound("contacts:read"),
     ),
-    ("GET", "/api/{session}/lids/{id}", bound("contacts:read")),
+    ("GET", "/api/v1/contacts/about", bound("contacts:read")),
+    ("POST", "/api/v1/contacts/block", bound("contacts:write")),
+    ("POST", "/api/v1/contacts/unblock", bound("contacts:write")),
+    (
+        "PUT",
+        "/api/v1/{session}/contacts/{chat}",
+        bound("contacts:write"),
+    ),
+    ("GET", "/api/v1/{session}/channels", bound("channels:read")),
     (
         "POST",
-        "/api/{session}/presence/{chat}/subscribe",
+        "/api/v1/{session}/channels",
+        bound("channels:write"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/channels/{id}",
+        bound("channels:read"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/channels/{id}/follow",
+        bound("channels:write"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/channels/{id}/unfollow",
+        bound("channels:write"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/channels/{id}/mute",
+        bound("channels:write"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/channels/{id}/unmute",
+        bound("channels:write"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/calls/reject",
+        bound("messages:send"),
+    ),
+    ("GET", "/api/v1/{session}/chats", bound("messages:read")),
+    (
+        "GET",
+        "/api/v1/{session}/chats/overview",
+        bound("messages:read"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/chats/overview",
+        bound("messages:read"),
+    ),
+    ("GET", "/api/v1/contacts/all", bound("contacts:read")),
+    ("GET", "/api/v1/contacts", bound("contacts:read")),
+    (
+        "GET",
+        "/api/v1/{session}/contacts/{chat}",
+        bound("contacts:read"),
+    ),
+    ("GET", "/api/v1/{session}/lids", bound("contacts:read")),
+    (
+        "GET",
+        "/api/v1/{session}/lids/count",
+        bound("contacts:read"),
+    ),
+    ("GET", "/api/v1/{session}/presence", bound("presence:read")),
+    ("GET", "/api/v1/{session}/labels", bound("labels:read")),
+    ("POST", "/api/v1/{session}/labels", bound("labels:write")),
+    (
+        "PUT",
+        "/api/v1/{session}/labels/{label}",
+        bound("labels:write"),
+    ),
+    (
+        "DELETE",
+        "/api/v1/{session}/labels/{label}",
+        bound("labels:write"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/labels/chats/{chat}",
+        bound("labels:read"),
+    ),
+    (
+        "PUT",
+        "/api/v1/{session}/labels/chats/{chat}",
+        bound("labels:write"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/labels/{label}/chats",
+        bound("labels:read"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/groups/{chat}/picture",
+        bound("groups:read"),
+    ),
+    (
+        "PUT",
+        "/api/v1/{session}/groups/{chat}/picture",
+        bound("groups:write"),
+    ),
+    (
+        "DELETE",
+        "/api/v1/{session}/groups/{chat}/picture",
+        bound("groups:write"),
+    ),
+    (
+        "PUT",
+        "/api/v1/{session}/groups/{chat}/participants/v2/tags/my",
+        bound("groups:write"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/groups/{chat}/settings/security/member-share-history-mode",
+        bound("groups:read"),
+    ),
+    (
+        "PUT",
+        "/api/v1/{session}/groups/{chat}/settings/security/member-share-history-mode",
+        bound("groups:write"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/status/text",
+        bound("messages:send"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/status/delete",
+        bound("messages:send"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/status/new-message-id",
+        bound("messages:send"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/new-message-id",
+        bound("messages:send"),
+    ),
+    ("POST", "/api/v1/sendText", counted("messages:send")),
+    ("POST", "/api/v1/sendLocation", counted("messages:send")),
+    ("POST", "/api/v1/sendContactVcard", counted("messages:send")),
+    ("POST", "/api/v1/sendPoll", counted("messages:send")),
+    (
+        "POST",
+        "/api/v1/send/link-custom-preview",
+        counted("messages:send"),
+    ),
+    ("PUT", "/api/v1/reaction", bound("messages:send")),
+    ("PUT", "/api/v1/star", bound("messages:send")),
+    ("POST", "/api/v1/sendImage", handled("messages:send")),
+    ("POST", "/api/v1/sendVideo", handled("messages:send")),
+    ("POST", "/api/v1/sendVoice", handled("messages:send")),
+    ("POST", "/api/v1/sendFile", handled("messages:send")),
+    ("POST", "/api/v1/send/media", handled("messages:send")),
+    ("GET", "/api/v1/files/{token}", handled("messages:read")),
+    ("GET", "/api/v1/sends/{key}", open("messages:send")),
+    ("POST", "/api/v1/sendSeen", bound("messages:send")),
+    ("POST", "/api/v1/startTyping", bound("messages:send")),
+    ("POST", "/api/v1/stopTyping", bound("messages:send")),
+    (
+        "GET",
+        "/api/v1/{session}/chats/{chat}/messages",
+        bound("messages:read"),
+    ),
+    (
+        "PUT",
+        "/api/v1/{session}/chats/{chat}/messages/{id}",
+        bound("messages:send"),
+    ),
+    (
+        "DELETE",
+        "/api/v1/{session}/chats/{chat}/messages/{id}",
+        bound("messages:send"),
+    ),
+    (
+        "GET",
+        "/api/v1/contacts/check-exists",
+        bound("contacts:read"),
+    ),
+    (
+        "GET",
+        "/api/v1/contacts/profile-picture",
+        bound("contacts:read"),
+    ),
+    ("GET", "/api/v1/{session}/lids/{id}", bound("contacts:read")),
+    (
+        "GET",
+        "/api/v1/{session}/lids/pn/{phone}",
+        bound("contacts:read"),
+    ),
+    (
+        "GET",
+        "/api/v1/{session}/groups/{chat}/participants/v2",
+        bound("contacts:read"),
+    ),
+    (
+        "POST",
+        "/api/v1/{session}/presence/{chat}/subscribe",
         bound("presence:read"),
     ),
     (
         "GET",
-        "/api/{session}/presence/{chat}",
+        "/api/v1/{session}/presence/{chat}",
         bound("presence:read"),
     ),
 ];
@@ -276,6 +653,12 @@ pub async fn authorize(
         if let Ok(json) = serde_json::from_slice::<Value>(&bytes) {
             sessions.extend(text_of(&json, "session"));
             chats.extend(text_of(&json, "chatId"));
+            chats.extend(text_of(&json, "contactId"));
+            chats.extend(
+                text_of(&json, "messageId")
+                    .and_then(|id| MessageRef::parse(&id).ok())
+                    .map(|target| target.chat.as_str().to_owned()),
+            );
         }
         body = Body::from(bytes);
     }

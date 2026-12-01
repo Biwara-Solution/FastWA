@@ -15,7 +15,7 @@ use crate::error::ApiError;
 use crate::scopes::authorize;
 use crate::state::AppState;
 
-pub const UNSEAL_PATH: &str = "/api/v2/unseal";
+pub const UNSEAL_PATH: &str = "/api/v1/unseal";
 pub const PUBLIC_PATHS: [&str; 3] = ["/ping", "/healthz", "/readyz"];
 const KEY_HEADER: &str = "x-api-key";
 const VERIFIED_KEY_TTL: Duration = Duration::from_secs(30);

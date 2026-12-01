@@ -1,0 +1,16 @@
+{
+  "arrange": [
+    {
+      "op": "working_session",
+      "name": "wv_0a1b2c3d_99887766_AbCdEfGh-_1"
+    }
+  ],
+  "request": {
+    "method": "DELETE",
+    "path": "/api/v1/wv_0a1b2c3d_99887766_AbCdEfGh-_1/chats/628000000001%40c.us/messages/true_628000000001%40c.us_3EB0AA11"
+  },
+  "response": {
+    "status": 200,
+    "body": null
+  }
+}

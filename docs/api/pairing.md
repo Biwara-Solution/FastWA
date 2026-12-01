@@ -1,10 +1,10 @@
 # Pairing
 
-Link a WhatsApp account to a session with a QR code or a pair code. The shapes follow WAHA's auth routes, as far as Wavely uses them. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
+Link a WhatsApp account to a session with a QR code or a pair code. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
 
 Both routes only work while the session is `SCAN_QR_CODE`. Every response, errors included, carries `Cache-Control: no-store`. A QR value and a pair code are never written to a log.
 
-## GET /api/{session}/auth/qr
+## GET /api/v1/{session}/auth/qr
 
 Returns the current QR code of a session that waits for a scan. WhatsApp replaces the code about every 20 seconds, so ask again when the phone cannot read it. A code older than 60 seconds is not served.
 
@@ -22,7 +22,7 @@ The reply depends on `format` and the `Accept` header:
 | --- | --- |
 | `422` | `format` is not `image` or `raw`. The session does not exist, is not `SCAN_QR_CODE`, or has no QR code younger than 60 seconds. |
 
-## POST /api/{session}/auth/request-code
+## POST /api/v1/{session}/auth/request-code
 
 Asks WhatsApp for an 8-character code that the user types on the phone under Linked devices, Link with phone number instead.
 

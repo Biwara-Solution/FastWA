@@ -350,6 +350,9 @@ impl SessionStore for Store {
         let name = name.as_str().to_owned();
         self.write(move |conn| {
             conn.execute("DELETE FROM recent_messages WHERE session = ?1", [&name])?;
+            for table in ["chats", "contacts", "labels", "chat_labels"] {
+                conn.execute(&format!("DELETE FROM {table} WHERE session = ?1"), [&name])?;
+            }
             conn.execute("DELETE FROM sessions WHERE name = ?1", [name])?;
             Ok(())
         })

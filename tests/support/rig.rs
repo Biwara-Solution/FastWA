@@ -23,7 +23,7 @@ pub const ADMIN_KEY: &str = "5f1c0ab7d9e24c6e8b3a41f7c2d09e86a1b4c7d3e5f60812934
 
 pub fn config(overrides: &[(&str, &str)]) -> Config {
     let mut env: HashMap<String, String> = HashMap::new();
-    env.insert("WAHA_API_KEY".to_owned(), ADMIN_KEY.to_owned());
+    env.insert("FASTWA_API_KEY".to_owned(), ADMIN_KEY.to_owned());
     env.insert(
         "FASTWA_WEBHOOK_ALLOW".to_owned(),
         "channels:8080".to_owned(),
@@ -178,7 +178,7 @@ impl Rig {
     pub async fn working_session(&self, name: &str) {
         self.protocol.keep_events_open();
         let (status, body) = self
-            .post("/api/sessions", &json!({"name": name, "start": true}))
+            .post("/api/v1/sessions", &json!({"name": name, "start": true}))
             .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
         self.wait_working(name).await;
@@ -191,7 +191,7 @@ impl Rig {
                 .emit(&session, ProtocolEvent::Connected(Some(fixture_me())))
                 .await;
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            let (_, shown) = self.get(&format!("/api/sessions/{name}")).await;
+            let (_, shown) = self.get(&format!("/api/v1/sessions/{name}")).await;
             if shown["status"] == "WORKING" {
                 return;
             }
@@ -251,11 +251,11 @@ pub async fn working_rig() -> Rig {
     .await;
     rig.protocol.keep_events_open();
     let (status, _) = rig
-        .post("/api/sessions", &json!({"name": "alpha", "start": true}))
+        .post("/api/v1/sessions", &json!({"name": "alpha", "start": true}))
         .await;
     assert_eq!(status, StatusCode::CREATED);
     for _ in 0..200 {
-        let (_, session) = rig.get("/api/sessions/alpha").await;
+        let (_, session) = rig.get("/api/v1/sessions/alpha").await;
         if session["status"] == "WORKING" {
             return rig;
         }

@@ -42,7 +42,7 @@ fn restart_with_every_session_connected_stays_under_the_memory_limit() {
     );
     for name in &names {
         if !api.is_working(name) {
-            api.post(&format!("/api/sessions/{name}/start"));
+            api.post(&format!("/api/v1/sessions/{name}/start"));
         }
     }
     let back = wait_until(reconnect_wait, || {

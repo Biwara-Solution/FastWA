@@ -35,8 +35,8 @@ pub struct CodeIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/{session}/auth/qr", get(qr))
-        .route("/api/{session}/auth/request-code", post(request_code))
+        .route("/api/v1/{session}/auth/qr", get(qr))
+        .route("/api/v1/{session}/auth/request-code", post(request_code))
         .route_layer(from_fn(no_store))
 }
 

@@ -25,9 +25,10 @@ struct PictureQuery {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/contacts/check-exists", get(check_exists))
-        .route("/api/contacts/profile-picture", get(profile_picture))
-        .route("/api/{session}/lids/{id}", get(lid))
+        .route("/api/v1/contacts/check-exists", get(check_exists))
+        .route("/api/v1/contacts/profile-picture", get(profile_picture))
+        .route("/api/v1/{session}/lids/{id}", get(lid))
+        .route("/api/v1/{session}/lids/pn/{phone}", get(lid_of_phone))
 }
 
 fn bad_query(_: QueryRejection) -> ApiError {
@@ -86,4 +87,16 @@ async fn lid(
     let name = session_in(&state, &session, &[SessionStatus::Working]).await?;
     let phone = state.protocol.lookup_lid(&name, &lid).await?;
     Ok(Json(json!({"lid": lid, "pn": phone})))
+}
+
+async fn lid_of_phone(
+    State(state): State<AppState>,
+    Path((session, phone)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let digits = phone.strip_suffix("@c.us").unwrap_or(&phone);
+    let pn = ChatId::try_from(format!("{}@c.us", phone_digits(digits)?))
+        .map_err(|error| ApiError::Invalid(error.to_string()))?;
+    let name = session_in(&state, &session, &[SessionStatus::Working]).await?;
+    let lid = state.protocol.lookup_lid(&name, &pn).await?;
+    Ok(Json(json!({"lid": lid, "pn": pn})))
 }

@@ -7,15 +7,15 @@ use serde_json::{Value, json};
 
 const CHAT: &str = "628000000000@c.us";
 const MESSAGE: &str =
-    "/api/alpha/chats/628000000000%40c.us/messages/true_628000000000%40c.us_3EB0AA11";
+    "/api/v1/alpha/chats/628000000000%40c.us/messages/true_628000000000%40c.us_3EB0AA11";
 const ROUTES: usize = 5;
 
 async fn call(rig: &Rig, route: usize) -> (StatusCode, Value) {
     let chat = json!({"session": "alpha", "chatId": CHAT});
     match route {
-        0 => rig.post("/api/sendSeen", &chat).await,
-        1 => rig.post("/api/startTyping", &chat).await,
-        2 => rig.post("/api/stopTyping", &chat).await,
+        0 => rig.post("/api/v1/sendSeen", &chat).await,
+        1 => rig.post("/api/v1/startTyping", &chat).await,
+        2 => rig.post("/api/v1/stopTyping", &chat).await,
         3 => {
             let text = json!({"text": "Nota diperbarui"});
             rig.call(Method::PUT, MESSAGE, Some(&text)).await
@@ -28,7 +28,7 @@ async fn starting_rig() -> Rig {
     let rig = rig(false).await;
     rig.protocol.keep_events_open();
     let (status, _) = rig
-        .post("/api/sessions", &json!({"name": "alpha", "start": true}))
+        .post("/api/v1/sessions", &json!({"name": "alpha", "start": true}))
         .await;
     assert_eq!(status, StatusCode::CREATED);
     rig
@@ -79,10 +79,10 @@ async fn a_failed_or_stopped_session_answers_at_once() {
         }],
     )
     .await;
-    rig.post("/api/sessions", &json!({"name": "alpha", "start": true}))
+    rig.post("/api/v1/sessions", &json!({"name": "alpha", "start": true}))
         .await;
     for _ in 0..200 {
-        if rig.get("/api/sessions/alpha").await.1["status"] == "FAILED" {
+        if rig.get("/api/v1/sessions/alpha").await.1["status"] == "FAILED" {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -93,7 +93,7 @@ async fn a_failed_or_stopped_session_answers_at_once() {
             .expect("a failed session made the request wait");
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "route {route}");
     }
-    rig.post("/api/sessions/alpha/stop", &json!({})).await;
+    rig.post("/api/v1/sessions/alpha/stop", &json!({})).await;
     for route in 0..ROUTES {
         let (status, _) = tokio::time::timeout(Duration::from_secs(2), call(&rig, route))
             .await
