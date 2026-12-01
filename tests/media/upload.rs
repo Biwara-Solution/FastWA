@@ -429,7 +429,12 @@ async fn the_same_idempotency_key_sends_once() {
 fn stalled_upload(rig: &Rig, session: &str, file: &[u8]) -> tokio::task::JoinHandle<()> {
     let mut declared = meta(file);
     declared["session"] = json!(session);
-    let body = stalling(&json_part(&declared));
+    let first_frame = [
+        json_part(&declared),
+        format!("--{BOUNDARY}\r\n").into_bytes(),
+    ]
+    .concat();
+    let body = stalling(&first_frame);
     let router = rig.router.clone();
     tokio::spawn(async move {
         let _ = router
