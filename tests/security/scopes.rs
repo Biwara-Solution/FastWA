@@ -636,7 +636,9 @@ async fn a_sessions_write_key_cannot_set_the_webhook_key_or_the_proxy_and_keeps_
         }
     };
 
-    let with_hmac = put(json!({"webhooks": [{"url": "http://channels:8090/h", "hmac": {"key": "mine"}}]})).await;
+    let with_hmac =
+        put(json!({"webhooks": [{"url": "http://channels:8090/h", "hmac": {"key": "mine"}}]}))
+            .await;
     assert_eq!(with_hmac.status, StatusCode::FORBIDDEN);
     let with_proxy = put(json!({"proxy": {"server": "other.example:3128"}})).await;
     assert_eq!(with_proxy.status, StatusCode::FORBIDDEN);

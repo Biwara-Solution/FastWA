@@ -299,7 +299,10 @@ async fn every_family_on_the_page_is_described_in_the_operations_page() {
     for line in page.lines().filter_map(|line| line.strip_prefix("# TYPE ")) {
         let name = line.split_whitespace().next().unwrap();
         families += 1;
-        assert!(operations.contains(name), "{name} is not in docs/operations.md");
+        assert!(
+            operations.contains(name),
+            "{name} is not in docs/operations.md"
+        );
     }
     assert!(families > 20, "{families}");
 }

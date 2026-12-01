@@ -40,7 +40,10 @@ impl DownloadSlots {
         }
     }
 
-    async fn acquire(&self, session: &SessionName) -> Option<(OwnedSemaphorePermit, OwnedSemaphorePermit)> {
+    async fn acquire(
+        &self,
+        session: &SessionName,
+    ) -> Option<(OwnedSemaphorePermit, OwnedSemaphorePermit)> {
         let share = Arc::clone(
             self.sessions
                 .lock()

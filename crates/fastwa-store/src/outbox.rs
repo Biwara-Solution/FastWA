@@ -356,21 +356,21 @@ impl Outbox for Store {
         self.writer
             .write_applied(
                 move |conn| {
-                let old: Option<i64> = conn
-                    .query_row(
-                        "SELECT length(body) FROM outbox \
+                    let old: Option<i64> = conn
+                        .query_row(
+                            "SELECT length(body) FROM outbox \
                          WHERE session = ?1 AND event_id = ?2 AND held = 1 \
                          AND delivered_at_ms IS NULL",
-                        (&session, &key),
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                conn.execute(
-                    "UPDATE outbox SET body = ?3, due_at_ms = ?4, held = 0 \
+                            (&session, &key),
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    conn.execute(
+                        "UPDATE outbox SET body = ?3, due_at_ms = ?4, held = 0 \
                      WHERE session = ?1 AND event_id = ?2 AND held = 1 AND delivered_at_ms IS NULL",
-                    (session, key, sealed, signed(now)),
-                )?;
-                Ok(old.map(unsigned))
+                        (session, key, sealed, signed(now)),
+                    )?;
+                    Ok(old.map(unsigned))
                 },
                 move |replaced| {
                     if let Some(old) = replaced {
@@ -493,7 +493,9 @@ impl OutboxQueue for Store {
             let (rows, _) = self
                 .writer
                 .write_applied(
-                    move |conn| delete_chunk(conn, OUTBOX_DELIVERED_BEFORE, (before, COMPACT_CHUNK)),
+                    move |conn| {
+                        delete_chunk(conn, OUTBOX_DELIVERED_BEFORE, (before, COMPACT_CHUNK))
+                    },
                     move |(_, bytes)| pending.remove_bytes(*bytes),
                 )
                 .await?;

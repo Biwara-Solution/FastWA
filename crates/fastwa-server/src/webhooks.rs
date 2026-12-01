@@ -357,7 +357,8 @@ impl WebhookSender {
             .as_ref()
             .is_some_and(|target| target.previous_hmac_key.is_some());
         if !overlapping {
-            locked(&self.targets).insert(session.clone(), (Instant::now(), generation, found.clone()));
+            locked(&self.targets)
+                .insert(session.clone(), (Instant::now(), generation, found.clone()));
         }
         Ok(found)
     }
@@ -393,10 +394,7 @@ impl WebhookSender {
     }
 
     fn hold_back(&self, entry: &OutboxEntry) {
-        let until = self
-            .clock
-            .now_millis()
-            .saturating_add(millis(STORE_RETRY));
+        let until = self.clock.now_millis().saturating_add(millis(STORE_RETRY));
         locked(&self.held_back).insert(entry.id, until);
     }
 

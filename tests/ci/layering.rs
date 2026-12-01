@@ -28,12 +28,18 @@ fn dependencies(krate: &str) -> Vec<String> {
 
 #[test]
 fn a_workspace_dependency_line_names_its_crate() {
-    assert_eq!(dependency_name("rusqlite.workspace = true"), Some("rusqlite"));
+    assert_eq!(
+        dependency_name("rusqlite.workspace = true"),
+        Some("rusqlite")
+    );
     assert_eq!(
         dependency_name("tokio = { workspace = true, features = [\"rt\"] }"),
         Some("tokio")
     );
-    assert_eq!(dependency_name("fastwa-core = { path = \"../fastwa-core\" }"), Some("fastwa-core"));
+    assert_eq!(
+        dependency_name("fastwa-core = { path = \"../fastwa-core\" }"),
+        Some("fastwa-core")
+    );
     assert_eq!(dependency_name(""), None);
 }
 
@@ -85,11 +91,17 @@ fn only_the_store_opens_sqlite_and_only_the_whatsapp_crate_imports_the_library()
 #[test]
 fn the_sources_import_only_what_their_crate_may() {
     let forbidden: [(&str, &[&str]); 5] = [
-        ("fastwa-core", &["rusqlite", "whatsapp_rust", "wacore", "axum"]),
+        (
+            "fastwa-core",
+            &["rusqlite", "whatsapp_rust", "wacore", "axum"],
+        ),
         ("fastwa-store", &["whatsapp_rust", "wacore", "axum"]),
         ("fastwa-whatsapp", &["rusqlite", "axum"]),
         ("fastwa-server", &["rusqlite", "whatsapp_rust", "wacore"]),
-        ("fastwa-mcp", &["rusqlite", "whatsapp_rust", "wacore", "fastwa_core"]),
+        (
+            "fastwa-mcp",
+            &["rusqlite", "whatsapp_rust", "wacore", "fastwa_core"],
+        ),
     ];
     for (krate, names) in forbidden {
         for (path, text) in crate_sources(krate) {

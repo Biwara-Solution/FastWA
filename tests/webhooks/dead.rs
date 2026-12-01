@@ -286,9 +286,7 @@ async fn discard_deletes_only_what_it_names_and_writes_one_audit_row() {
         .unwrap();
     assert_eq!(audited, 1);
 
-    let (_, everything) = rig
-        .post("/api/v2/webhooks/dead/discard", &json!({}))
-        .await;
+    let (_, everything) = rig.post("/api/v2/webhooks/dead/discard", &json!({})).await;
     assert_eq!(everything, json!({"discarded": 1}));
     assert_eq!(count_rows(&rig, "dead_letters"), 0);
 }
