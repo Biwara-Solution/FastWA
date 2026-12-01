@@ -151,6 +151,8 @@ async fn the_series_the_alerts_read_follow_the_worker() {
     }
     assert_eq!(rig.get("/readyz").await.0, StatusCode::OK);
 
+    rig.clock
+        .advance(std::time::Duration::from_secs(1_700_000_001));
     let backup = rig
         .send(Method::GET, "/api/v1/backup", Some(ADMIN_KEY), Vec::new())
         .await;
