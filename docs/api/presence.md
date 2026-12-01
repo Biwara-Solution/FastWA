@@ -8,7 +8,7 @@ FastWA keeps the last state of each subscribed chat in memory. A restart of the 
 
 FastWA remembers at most 1,000 subscribed chats per session. A subscription past that makes it forget the chat that was subscribed longest ago, so a read of the forgotten chat subscribes it again and shows no presence until an update arrives.
 
-## POST /api/{session}/presence/{chat}/subscribe
+## POST /api/v1/{session}/presence/{chat}/subscribe
 
 Asks WhatsApp to send presence updates for the chat.
 
@@ -21,7 +21,7 @@ Response `201`, empty body.
 | `422` | `{chat}` is not a chat id, or the session does not exist or is not `WORKING`. |
 | `502` | WhatsApp refused the subscription, or the session has no connection. The chat is not remembered as subscribed. |
 
-## GET /api/{session}/presence/{chat}
+## GET /api/v1/{session}/presence/{chat}
 
 Returns the last presence seen for the chat. A chat that is not subscribed yet is subscribed first and answers with no presence until an update arrives.
 

@@ -5,7 +5,7 @@ use axum::http::{Method, StatusCode};
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::events::hex;
 use fastwa_core::media::MediaKind;
-use fastwa_core::port::{MediaRef, Outbox, ProtocolEvent, Redacted};
+use fastwa_core::port::{MediaRef, OutboxQueue, ProtocolEvent, Redacted};
 use fastwa_tests::rig::{ADMIN_KEY, Reply, Rig, working_rig};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -16,10 +16,10 @@ const BOUNDARY: &str = "isolation-boundary";
 const PICTURE: &[u8] = b"\xFF\xD8\xFF\xE0 the bytes of a picture";
 const OTHER_CHAT: &str = "628000000002@c.us";
 const LEGACY_ROUTES: [&str; 4] = [
-    "/api/sendImage",
-    "/api/sendVideo",
-    "/api/sendVoice",
-    "/api/sendFile",
+    "/api/v1/sendImage",
+    "/api/v1/sendVideo",
+    "/api/v1/sendVoice",
+    "/api/v1/sendFile",
 ];
 
 async fn two_sessions() -> Rig {
@@ -60,7 +60,7 @@ fn upload(session: &str, chat: &str) -> Vec<u8> {
 async fn streamed(rig: &Rig, key: &str, session: &str, chat: &str) -> Reply {
     let request = axum::http::Request::builder()
         .method(Method::POST)
-        .uri("/api/v2/send/media")
+        .uri("/api/v1/send/media")
         .header("X-Api-Key", key)
         .header(
             "Content-Type",
@@ -140,8 +140,8 @@ async fn file_arrives(rig: &Rig, session: &str, id: &str) -> String {
 }
 
 fn path_of(url: &str) -> String {
-    url.split_once("/api/files/")
-        .map(|(_, token)| format!("/api/files/{token}"))
+    url.split_once("/api/v1/files/")
+        .map(|(_, token)| format!("/api/v1/files/{token}"))
         .unwrap()
 }
 
@@ -200,11 +200,11 @@ async fn media_sends_count_against_the_daily_send_cap() {
     let key = key_for(&rig, &["messages:send"], &["alpha"], &["*"], Some(2)).await;
     let first = streamed(&rig, &key, "alpha", CHAT).await;
     assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
-    let second = legacy(&rig, "/api/sendImage", &key, "alpha", CHAT).await;
+    let second = legacy(&rig, "/api/v1/sendImage", &key, "alpha", CHAT).await;
     assert_ne!(second.status, StatusCode::TOO_MANY_REQUESTS);
     for refused in [
         streamed(&rig, &key, "alpha", CHAT).await,
-        legacy(&rig, "/api/sendFile", &key, "alpha", CHAT).await,
+        legacy(&rig, "/api/v1/sendFile", &key, "alpha", CHAT).await,
     ] {
         assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
         assert!(refused.headers.contains_key("retry-after"));

@@ -41,6 +41,27 @@ pub(crate) fn millis(secs: u64) -> UnixMillis {
     secs.saturating_mul(1000)
 }
 
+pub const EVENT_NAMES: [&str; 18] = [
+    "message.ack.group",
+    "message.waiting",
+    "group.v2.join",
+    "group.v2.leave",
+    "group.v2.participants",
+    "group.v2.update",
+    "call.received",
+    "call.accepted",
+    "call.rejected",
+    "chat.archive",
+    "message",
+    "message.any",
+    "message.ack",
+    "message.edited",
+    "message.revoked",
+    "message.reaction",
+    "presence.update",
+    "session.status",
+];
+
 fn sides<'a>(
     from_me: bool,
     chat: &'a ChatId,
@@ -223,7 +244,6 @@ fn ack_events(
         chat.as_str(),
         id.as_str(),
         ack_name,
-        &now.to_string(),
     ]);
     vec![envelope(
         session,
@@ -363,7 +383,7 @@ fn presence_events(
     vec![envelope(
         session,
         me,
-        Some(chat),
+        None,
         "presence.update",
         &key,
         now,

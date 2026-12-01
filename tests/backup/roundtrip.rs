@@ -19,7 +19,7 @@ async fn key_with(rig: &Rig, scopes: &[&str]) -> (String, String) {
 
 async fn download(rig: &Rig, key: &str) -> Vec<u8> {
     let reply = rig
-        .send(Method::GET, "/api/v2/backup", Some(key), Vec::new())
+        .send(Method::GET, "/api/v1/backup", Some(key), Vec::new())
         .await;
     assert_eq!(reply.status, StatusCode::OK);
     reply.bytes
@@ -34,7 +34,9 @@ fn write_snapshot(dir: &Path, bytes: &[u8]) -> std::path::PathBuf {
 #[tokio::test]
 async fn a_restored_store_opens_with_the_same_master_key_and_fails_with_another() {
     let rig = rig(false).await;
-    let (status, _) = rig.post("/api/sessions", &json!({"name": "alpha"})).await;
+    let (status, _) = rig
+        .post("/api/v1/sessions", &json!({"name": "alpha"}))
+        .await;
     assert_eq!(status, StatusCode::CREATED);
     let (_, token) = key_with(&rig, &["backup:export"]).await;
     let snapshot = write_snapshot(rig.dir.path(), &download(&rig, &token).await);
@@ -117,15 +119,15 @@ async fn a_key_without_the_scope_gets_403_and_the_scoped_key_reaches_only_the_ba
     let (_, backup) = key_with(&rig, &["backup:export"]).await;
 
     let refused = rig
-        .send(Method::GET, "/api/v2/backup", Some(&other), Vec::new())
+        .send(Method::GET, "/api/v1/backup", Some(&other), Vec::new())
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     let anonymous = rig
-        .send(Method::GET, "/api/v2/backup", None, Vec::new())
+        .send(Method::GET, "/api/v1/backup", None, Vec::new())
         .await;
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
     let elsewhere = rig
-        .send(Method::GET, "/api/sessions", Some(&backup), Vec::new())
+        .send(Method::GET, "/api/v1/sessions", Some(&backup), Vec::new())
         .await;
     assert_eq!(elsewhere.status, StatusCode::FORBIDDEN);
 
@@ -141,7 +143,7 @@ async fn every_served_call_leaves_an_audit_row() {
     download(&rig, ADMIN_KEY).await;
     let (_, other) = key_with(&rig, &[]).await;
     let refused = rig
-        .send(Method::GET, "/api/v2/backup", Some(&other), Vec::new())
+        .send(Method::GET, "/api/v1/backup", Some(&other), Vec::new())
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
 
@@ -161,4 +163,74 @@ async fn every_served_call_leaves_an_audit_row() {
             ("admin".to_owned(), "backup.export".to_owned()),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_second_backup_is_refused_while_the_first_one_streams() {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let rig = rig(false).await;
+    let ask = || {
+        Request::get("/api/v1/backup")
+            .header("X-Api-Key", ADMIN_KEY)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let first = rig.router.clone().oneshot(ask()).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+
+    let second = rig.router.clone().oneshot(ask()).await.unwrap();
+    assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    let bytes = axum::body::to_bytes(first.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(!bytes.is_empty());
+    let third = rig.router.clone().oneshot(ask()).await.unwrap();
+    assert_eq!(third.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_snapshot_is_no_larger_than_the_live_pages_of_the_store() {
+    let rig = rig(false).await;
+    let path = rig.dir.path().join("fastwa.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "INSERT INTO sessions (name, config, status) VALUES ('alpha', '{}', 'WORKING'); \
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000) \
+         INSERT INTO outbox (session, event, event_id, body, due_at_ms, enqueued_at_ms) \
+         SELECT 'alpha', 'message', 'e' || i, zeroblob(2000), 1, 1 FROM n; \
+         DELETE FROM outbox;",
+    )
+    .unwrap();
+    let pages: i64 = conn
+        .pragma_query_value(None, "page_count", |row| row.get(0))
+        .unwrap();
+    let free: i64 = conn
+        .pragma_query_value(None, "freelist_count", |row| row.get(0))
+        .unwrap();
+    let size: i64 = conn
+        .pragma_query_value(None, "page_size", |row| row.get(0))
+        .unwrap();
+    assert!(free > 100, "the test needs free pages: {free}");
+
+    let snapshot = download(&rig, ADMIN_KEY).await;
+
+    let live = u64::try_from((pages - free + 1) * size).unwrap();
+    assert!(snapshot.len() as u64 <= live, "{} > {live}", snapshot.len());
+}
+
+#[tokio::test]
+async fn the_backup_time_moves_only_when_a_snapshot_was_made() {
+    let rig = rig(false).await;
+    let (_, token) = key_with(&rig, &["backup:export"]).await;
+    assert_eq!(rig.store.last_backup_at().await.unwrap(), None);
+
+    rig.store.audit("admin", "backup.export", "").await.unwrap();
+    assert_eq!(rig.store.last_backup_at().await.unwrap(), None);
+
+    download(&rig, &token).await;
+    assert!(rig.store.last_backup_at().await.unwrap().is_some());
 }

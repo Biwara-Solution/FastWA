@@ -1,12 +1,19 @@
 use async_trait::async_trait;
 use fastwa_core::domain::{ChatId, SessionName, SessionStatus};
 use fastwa_core::port::{
-    FailureReason, Me, Redacted, SessionProxies, SessionRecord, SessionStore, StoreError,
+    FailureReason, Me, OutboxEvent, Redacted, SessionProxies, SessionRecord, SessionStore,
+    StoreError, UnixMillis,
 };
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde_json::{Value, json};
 
-use crate::keys::now_secs;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use crate::audit::{AuditNote, record_note};
+use crate::moves::hold_key;
+use crate::outbox::{PendingOutbox, PendingSnapshot};
+use crate::signal::clear_cache;
 use crate::{Error, Store};
 
 pub(crate) const PROXY_COLUMN: &str = "sessions.proxy";
@@ -38,7 +45,7 @@ pub(crate) fn network_columns(
     Ok(conn
         .query_row(
             "SELECT proxy, webhook_url, webhook_hmac_key, webhook_hmac_previous, \
-             webhook_hmac_previous_until FROM sessions WHERE name = ?1",
+             webhook_hmac_previous_until_ms FROM sessions WHERE name = ?1",
             [name],
             |row| {
                 Ok((
@@ -92,11 +99,83 @@ impl Store {
         let hmac_key = seal(HMAC_COLUMN, network.webhook_hmac_key.as_ref())?;
         let webhook_url = network.webhook_url.clone();
         let name = name.as_str().to_owned();
-        self.write(move |conn| {
+        self.write_settings(move |conn| {
             let changed = conn.execute(
                 "UPDATE sessions SET proxy = ?2, webhook_url = ?3, webhook_hmac_key = ?4 \
                  WHERE name = ?1",
                 (name, proxy, webhook_url, hmac_key),
+            )?;
+            if changed == 0 {
+                return Err(Error::NoSuchSession);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn purge_session(
+        &self,
+        name: &SessionName,
+        note: Option<AuditNote>,
+    ) -> Result<Vec<u64>, Error> {
+        let text = name.as_str().to_owned();
+        let hold = hold_key(name);
+        let cache = Arc::clone(&self.signal_cache);
+        let cleared = text.clone();
+        let generation = Arc::clone(&self.settings_generation);
+        let pending = Arc::clone(&self.outbox_pending);
+        let (spooled, _): (Vec<i64>, PendingSnapshot) = self
+            .writer
+            .write_applied(
+                move |conn| {
+                    let spooled = conn
+                        .prepare("SELECT spool_id FROM inbound_files WHERE session = ?1")?
+                        .query_map([&text], |row| row.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    if !crate::recent::is_contracted(conn)? {
+                        conn.execute("DELETE FROM recent_messages WHERE session = ?1", [&text])?;
+                    }
+                    for table in ["chats", "contacts", "labels", "chat_labels"] {
+                        conn.execute(&format!("DELETE FROM {table} WHERE session = ?1"), [&text])?;
+                    }
+                    conn.execute("DELETE FROM sessions WHERE name = ?1", [&text])?;
+                    conn.execute("DELETE FROM meta WHERE key = ?1", [hold])?;
+                    record_note(conn, note.as_ref())?;
+                    Ok((spooled, PendingOutbox::snapshot(conn)?))
+                },
+                move |(_, fresh)| {
+                    clear_cache(&cache, &cleared);
+                    generation.fetch_add(1, Ordering::SeqCst);
+                    pending.replace(fresh.clone());
+                },
+            )
+            .await?;
+        Ok(spooled
+            .into_iter()
+            .map(|id| u64::try_from(id).unwrap_or_default())
+            .collect())
+    }
+
+    pub async fn replace_session_settings(
+        &self,
+        name: &SessionName,
+        config: &str,
+        network: &SessionNetwork,
+    ) -> Result<(), Error> {
+        let seal = |column: &str, value: Option<&Redacted>| {
+            value
+                .map(|secret| self.seal_secret(column, name.as_str(), secret.expose().as_bytes()))
+                .transpose()
+        };
+        let proxy = seal(PROXY_COLUMN, network.proxy.as_ref())?;
+        let hmac_key = seal(HMAC_COLUMN, network.webhook_hmac_key.as_ref())?;
+        let webhook_url = network.webhook_url.clone();
+        let config = config.to_owned();
+        let name = name.as_str().to_owned();
+        self.write_settings(move |conn| {
+            let changed = conn.execute(
+                "UPDATE sessions SET config = ?2, proxy = ?3, webhook_url = ?4,                  webhook_hmac_key = ?5 WHERE name = ?1",
+                (name, config, proxy, webhook_url, hmac_key),
             )?;
             if changed == 0 {
                 return Err(Error::NoSuchSession);
@@ -156,7 +235,7 @@ impl Store {
             webhook_hmac_key: open(HMAC_COLUMN, hmac_key)?,
             webhook_hmac_previous: open(
                 HMAC_COLUMN,
-                previous.filter(|_| previous_until.is_some_and(|until| until > now_secs())),
+                previous.filter(|_| previous_until.is_some_and(|until| until > self.now_millis())),
             )?,
         }))
     }
@@ -167,19 +246,34 @@ impl Store {
         key: &Redacted,
         overlap_secs: u64,
     ) -> Result<(), Error> {
+        self.rotate_webhook_key_noted(name, key, overlap_secs, None)
+            .await
+    }
+
+    pub async fn rotate_webhook_key_noted(
+        &self,
+        name: &SessionName,
+        key: &Redacted,
+        overlap_secs: u64,
+        note: Option<AuditNote>,
+    ) -> Result<(), Error> {
         let sealed = self.seal_secret(HMAC_COLUMN, name.as_str(), key.expose().as_bytes())?;
-        let until = now_secs().saturating_add(i64::try_from(overlap_secs).unwrap_or(i64::MAX));
+        let until = self.now_millis().saturating_add(
+            i64::try_from(overlap_secs)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1000),
+        );
         let name = name.as_str().to_owned();
-        self.write(move |conn| {
+        self.write_settings(move |conn| {
             let changed = conn.execute(
                 "UPDATE sessions SET webhook_hmac_previous = webhook_hmac_key, \
-                 webhook_hmac_previous_until = ?2, webhook_hmac_key = ?3 WHERE name = ?1",
+                 webhook_hmac_previous_until_ms = ?2, webhook_hmac_key = ?3 WHERE name = ?1",
                 (name, until, sealed),
             )?;
             if changed == 0 {
                 return Err(Error::NoSuchSession);
             }
-            Ok(())
+            record_note(conn, note.as_ref())
         })
         .await
     }
@@ -199,7 +293,7 @@ impl SessionStore for Store {
         let name = record.name.as_str().to_owned();
         let config = record.config.clone();
         let status = status_text(record.status)?;
-        self.write(move |conn| {
+        self.write_settings(move |conn| {
             conn.execute(
                 "INSERT INTO sessions (name, config, status) VALUES (?1, ?2, ?3) \
                  ON CONFLICT(name) DO UPDATE SET config = excluded.config, status = excluded.status",
@@ -262,6 +356,48 @@ impl SessionStore for Store {
             Ok(())
         })
         .await?;
+        Ok(())
+    }
+
+    async fn set_state(
+        &self,
+        name: &SessionName,
+        status: SessionStatus,
+        me: Option<&Me>,
+        reason: Option<FailureReason>,
+        events: Vec<OutboxEvent>,
+        now: UnixMillis,
+    ) -> Result<(), StoreError> {
+        let status = status_text(status)?;
+        let me = me
+            .map(|me| {
+                let plain = json!({"id": me.id.as_str(), "pushName": me.push_name.expose()});
+                self.seal_secret(ME_COLUMN, name.as_str(), plain.to_string().as_bytes())
+            })
+            .transpose()?;
+        let reason = reason
+            .map(|reason| {
+                let plain = serde_json::to_vec(&reason).map_err(Error::from)?;
+                self.seal_secret(REASON_COLUMN, name.as_str(), &plain)
+            })
+            .transpose()?;
+        let prepared = self.prepare_commit(name, &[], events, now)?;
+        let text = name.as_str().to_owned();
+        let inserted = self
+            .write(move |conn| {
+                let changed = conn.execute(
+                    "UPDATE sessions SET status = ?2, me = ?3, reason = ?4 WHERE name = ?1",
+                    (text, status, me, reason),
+                )?;
+                if changed == 0 {
+                    return Err(Error::NoSuchSession);
+                }
+                prepared
+                    .write_keys(conn)
+                    .map(|inserted| (prepared.stamp(), inserted))
+            })
+            .await?;
+        self.record_inserted(inserted.0, &inserted.1);
         Ok(())
     }
 
@@ -347,16 +483,7 @@ impl SessionStore for Store {
     }
 
     async fn delete(&self, name: &SessionName) -> Result<(), StoreError> {
-        let name = name.as_str().to_owned();
-        self.write(move |conn| {
-            conn.execute("DELETE FROM recent_messages WHERE session = ?1", [&name])?;
-            for table in ["chats", "contacts", "labels", "chat_labels"] {
-                conn.execute(&format!("DELETE FROM {table} WHERE session = ?1"), [&name])?;
-            }
-            conn.execute("DELETE FROM sessions WHERE name = ?1", [name])?;
-            Ok(())
-        })
-        .await?;
+        self.purge_session(name, None).await?;
         Ok(())
     }
 }

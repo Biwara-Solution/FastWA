@@ -338,7 +338,7 @@ impl Tools {
     pub fn refresh(&self) -> Result<(), ToolError> {
         let reply = self
             .api
-            .call(request("GET", "/api/v2/keys/self".to_owned(), None))?;
+            .call(request("GET", "/api/v1/keys/self".to_owned(), None))?;
         if !(200..300).contains(&reply.status) {
             return Err(refused(&reply));
         }
@@ -404,22 +404,22 @@ impl Tools {
 
     fn request(&self, name: &str, args: &Value, identity: &Identity) -> Result<Request, ToolError> {
         Ok(match name {
-            "list_sessions" => request("GET", "/api/sessions?all=true".to_owned(), None),
-            "get_session" => request("GET", format!("/api/sessions/{}", session(args)?), None),
+            "list_sessions" => request("GET", "/api/v1/sessions?all=true".to_owned(), None),
+            "get_session" => request("GET", format!("/api/v1/sessions/{}", session(args)?), None),
             "get_qr" => request(
                 "GET",
-                format!("/api/{}/auth/qr?format=image", session(args)?),
+                format!("/api/v1/{}/auth/qr?format=image", session(args)?),
                 None,
             ),
             "request_pair_code" => request(
                 "POST",
-                format!("/api/{}/auth/request-code", session(args)?),
+                format!("/api/v1/{}/auth/request-code", session(args)?),
                 Some(json!({"phoneNumber": digits(args, "phoneNumber")?})),
             ),
             "check_number" => request(
                 "GET",
                 format!(
-                    "/api/contacts/check-exists?phone={}&session={}",
+                    "/api/v1/contacts/check-exists?phone={}&session={}",
                     digits(args, "phone")?,
                     session(args)?
                 ),
@@ -431,7 +431,7 @@ impl Tools {
                     idempotency_key: idempotency_key(args)?,
                     ..request(
                         "POST",
-                        "/api/sendText".to_owned(),
+                        "/api/v1/sendText".to_owned(),
                         Some(json!({
                             "session": session(args)?,
                             "chatId": chat,
@@ -443,7 +443,7 @@ impl Tools {
             "send_media" => self.media(args, identity)?,
             "mark_seen" => request(
                 "POST",
-                "/api/sendSeen".to_owned(),
+                "/api/v1/sendSeen".to_owned(),
                 Some(json!({
                     "session": session(args)?,
                     "chatId": self.recipient(args, identity)?
@@ -457,7 +457,7 @@ impl Tools {
                 request(
                     "GET",
                     format!(
-                        "/api/{}/chats/{}/messages?limit={limit}",
+                        "/api/v1/{}/chats/{}/messages?limit={limit}",
                         session(args)?,
                         chat(args)?
                     ),
@@ -470,7 +470,7 @@ impl Tools {
                 })?;
                 request(
                     "GET",
-                    format!("/api/v2/sends/{key}?session={}", session(args)?),
+                    format!("/api/v1/sends/{key}?session={}", session(args)?),
                     None,
                 )
             }
@@ -478,13 +478,15 @@ impl Tools {
                 let action = name.trim_end_matches("_session");
                 request(
                     "POST",
-                    format!("/api/sessions/{}/{action}", session(args)?),
+                    format!("/api/v1/sessions/{}/{action}", session(args)?),
                     None,
                 )
             }
-            "delete_session" => {
-                request("DELETE", format!("/api/sessions/{}", session(args)?), None)
-            }
+            "delete_session" => request(
+                "DELETE",
+                format!("/api/v1/sessions/{}", session(args)?),
+                None,
+            ),
             _ => return Err(ToolError::Unknown),
         })
     }
@@ -561,7 +563,7 @@ impl Tools {
                 length,
                 reader: Box::new(reader),
             }),
-            ..request("POST", "/api/v2/send/media".to_owned(), None)
+            ..request("POST", "/api/v1/send/media".to_owned(), None)
         })
     }
 

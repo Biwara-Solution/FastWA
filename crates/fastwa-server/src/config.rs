@@ -25,6 +25,7 @@ const DEFAULT_MAX_MEDIA_BYTES: u64 = 25 * 1024 * 1024;
 const DEFAULT_SPOOL_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const DEFAULT_FILES_LIFETIME_SECONDS: u64 = 600;
 const DEFAULT_MEDIA_DOWNLOAD_TIMEOUT_SECONDS: u64 = 120;
+pub const MIN_ADMIN_KEY_LENGTH: usize = 32;
 const DEFAULT_BASE_URL: &str = "http://localhost:3000";
 const DEFAULT_FFMPEG_PATH: &str = "/usr/local/bin/ffmpeg";
 const DEFAULT_SCRATCH_DIR: &str = "/scratch";
@@ -157,9 +158,12 @@ pub struct Config {
     pub scratch_dir: PathBuf,
     pub rate_per_second: u32,
     pub rate_burst: u32,
+    pub send_rate_per_second: u32,
+    pub send_burst: u32,
     pub concurrent_starts: usize,
     pub start_deadline: Duration,
     pub media_download_timeout: Duration,
+    pub signal_cache_bytes: Option<usize>,
     pub audit_retention: Duration,
     pub resend_pending: bool,
     pub worker_id: Option<String>,
@@ -281,19 +285,33 @@ fn master_key_secret(
     Ok(key)
 }
 
+fn admin_key_secret(
+    lookup: &impl Fn(&str) -> Option<String>,
+    loose_secret_files: &mut Vec<&'static str>,
+) -> Result<Zeroizing<String>, ConfigError> {
+    let admin_key = secret(
+        lookup,
+        &["FASTWA_API_KEY"],
+        "FASTWA_API_KEY_FILE",
+        loose_secret_files,
+    )?
+    .ok_or(ConfigError::Missing {
+        name: "FASTWA_API_KEY",
+    })?;
+    if admin_key.trim().chars().count() < MIN_ADMIN_KEY_LENGTH {
+        return Err(ConfigError::Invalid {
+            name: "FASTWA_API_KEY",
+            reason: "must be at least 32 characters",
+        });
+    }
+    Ok(admin_key)
+}
+
 impl Config {
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let non_empty = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
         let mut loose_secret_files = Vec::new();
-        let admin_key = secret(
-            &lookup,
-            &["FASTWA_API_KEY"],
-            "FASTWA_API_KEY_FILE",
-            &mut loose_secret_files,
-        )?
-        .ok_or(ConfigError::Missing {
-            name: "FASTWA_API_KEY",
-        })?;
+        let admin_key = admin_key_secret(&lookup, &mut loose_secret_files)?;
         let master_key = master_key_secret(&lookup, &mut loose_secret_files)?;
         Ok(Self {
             bind: parsed(&lookup, "FASTWA_BIND", DEFAULT_BIND)?,
@@ -347,6 +365,8 @@ impl Config {
                 "FASTWA_RATE_LIMIT_BURST",
                 &DEFAULT_RATE_BURST.to_string(),
             )?,
+            send_rate_per_second: positive(&lookup, "FASTWA_SEND_RATE_PER_SECOND", "5")?,
+            send_burst: positive(&lookup, "FASTWA_SEND_BURST", "20")?,
             concurrent_starts: positive(
                 &lookup,
                 "FASTWA_CONCURRENT_STARTS",
@@ -362,6 +382,10 @@ impl Config {
                 "FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS",
                 &DEFAULT_MEDIA_DOWNLOAD_TIMEOUT_SECONDS.to_string(),
             )?),
+            signal_cache_bytes: match non_empty("FASTWA_SIGNAL_CACHE_BYTES") {
+                Some(_) => Some(positive(&lookup, "FASTWA_SIGNAL_CACHE_BYTES", "1")?),
+                None => None,
+            },
             audit_retention: Duration::from_secs(
                 positive::<u64>(
                     &lookup,

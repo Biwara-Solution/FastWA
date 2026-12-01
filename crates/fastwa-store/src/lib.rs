@@ -19,24 +19,25 @@ mod recent;
 mod sends;
 mod sessions;
 mod signal;
+pub mod statements;
 mod writer;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
 use tokio::task::spawn_blocking;
 use zeroize::Zeroizing;
 
-pub use audit::AuditRow;
+pub use audit::{AuditNote, AuditRow};
 pub use crypto::MasterKey;
 pub use db::SCHEMA_VERSION;
 pub use dead::DeadLetter;
 pub use error::Error;
 pub use files::{InboundFile, NewInboundFile};
 pub use keys::{ADMIN_ID, ADMIN_SCOPE, ApiKeyInfo, NewKey};
-pub use metrics::OutboxStats;
+pub use metrics::{OutboxStats, SignalCacheStats};
 pub use moves::SessionBundle;
 pub use outbox::PreparedCommit;
 pub use sessions::SessionNetwork;
@@ -50,11 +51,14 @@ pub struct Store {
     keyring: Arc<crypto::Keyring>,
     key_mac_secret: Zeroizing<Vec<u8>>,
     argon2_permits: tokio::sync::Semaphore,
-    admin_digests: Mutex<keys::AdminDigests>,
-    signal_cache: Mutex<cache::ByteLru>,
-    signal_generation: AtomicU64,
-    dead_letters_moved: AtomicU64,
-    outbox_pending: outbox::PendingOutbox,
+    admin_digests: Arc<Mutex<keys::AdminDigests>>,
+    signal_cache: signal::SharedCache,
+    dead_letters_moved: Arc<AtomicU64>,
+    outbox_undecodable: AtomicU64,
+    recent_contracted: Arc<AtomicBool>,
+    outbox_pending: Arc<outbox::PendingOutbox>,
+    clock: Arc<dyn fastwa_core::port::Clock>,
+    settings_generation: Arc<AtomicU64>,
 }
 
 impl Store {
@@ -67,6 +71,7 @@ impl Store {
         let conn = db::open(path)?;
         let key_mac_secret = keys::load_mac_secret(&conn)?;
         let outbox_pending = outbox::PendingOutbox::load(&conn)?;
+        let recent_contracted = Arc::new(AtomicBool::new(recent::is_contracted(&conn)?));
         let writer = writer::Writer::start(conn)?;
         Ok(Self {
             path: path.to_owned(),
@@ -75,31 +80,67 @@ impl Store {
             keyring: Arc::default(),
             key_mac_secret,
             argon2_permits: tokio::sync::Semaphore::new(keys::ARGON2_PERMITS),
-            admin_digests: Mutex::default(),
-            signal_cache: Mutex::new(cache::ByteLru::new(budget)),
-            signal_generation: AtomicU64::new(0),
-            dead_letters_moved: AtomicU64::new(0),
-            outbox_pending,
+            admin_digests: Arc::default(),
+            signal_cache: Arc::new(Mutex::new(cache::ByteLru::new(budget))),
+            dead_letters_moved: Arc::default(),
+            outbox_undecodable: AtomicU64::new(0),
+            recent_contracted,
+            outbox_pending: Arc::new(outbox_pending),
+            clock: Arc::new(fastwa_core::sync::SystemClock),
+            settings_generation: Arc::default(),
         })
     }
 
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn fastwa_core::port::Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    #[must_use]
+    pub fn settings_generation(&self) -> u64 {
+        self.settings_generation.load(Ordering::SeqCst)
+    }
+
+    pub(crate) async fn write_settings<T, F>(&self, work: F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Connection) -> Result<T, Error> + Send + 'static,
+    {
+        let generation = Arc::clone(&self.settings_generation);
+        self.writer
+            .write_then(work, move || {
+                generation.fetch_add(1, Ordering::SeqCst);
+            })
+            .await
+    }
+
+    pub(crate) fn now_millis(&self) -> i64 {
+        i64::try_from(self.clock.now_millis()).unwrap_or(i64::MAX)
+    }
+
+    pub(crate) fn now_secs(&self) -> i64 {
+        self.now_millis() / 1000
+    }
+
     fn signal_cache(&self) -> MutexGuard<'_, cache::ByteLru> {
-        self.signal_cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn signal_generation(&self) -> u64 {
-        self.signal_generation.load(Ordering::SeqCst)
-    }
-
-    fn bump_signal_generation(&self) {
-        self.signal_generation.fetch_add(1, Ordering::SeqCst);
+        signal::lock_cache(&self.signal_cache)
     }
 
     #[must_use]
     pub fn signal_cache_bytes(&self) -> usize {
         self.signal_cache().used()
+    }
+
+    #[must_use]
+    pub fn signal_cache_stats(&self) -> SignalCacheStats {
+        let cache = self.signal_cache();
+        SignalCacheStats {
+            used: cache.used() as u64,
+            budget: cache.budget() as u64,
+            hits: cache.hits(),
+            misses: cache.misses(),
+        }
     }
 
     fn reader(&self) -> MutexGuard<'_, Connection> {
@@ -125,6 +166,33 @@ impl Store {
         self.writer.write(work).await
     }
 
+    pub async fn optimize(&self) -> Result<(), Error> {
+        self.write(|conn| {
+            conn.execute_batch("PRAGMA optimize")?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn verify_integrity(&self) -> Result<(), Error> {
+        let verdict: String = self
+            .read(|conn| {
+                conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))
+                    .map_err(db::classify)
+            })
+            .await?;
+        if verdict == "ok" {
+            Ok(())
+        } else {
+            Err(Error::StoreCorrupt(verdict))
+        }
+    }
+
+    #[must_use]
+    pub fn writer_alive(&self) -> bool {
+        self.writer.alive()
+    }
+
     #[must_use]
     pub fn commit_count(&self) -> u64 {
         self.writer.commits()
@@ -147,9 +215,20 @@ impl Store {
     }
 
     pub async fn rotate_master_key(&self, new_master: MasterKey) -> Result<(), Error> {
+        self.rotate_master_key_noted(new_master, None).await
+    }
+
+    pub async fn rotate_master_key_noted(
+        &self,
+        new_master: MasterKey,
+        note: Option<AuditNote>,
+    ) -> Result<(), Error> {
         let keyring = Arc::clone(&self.keyring);
-        self.write(move |conn| keyring.rewrap(conn, &new_master))
-            .await
+        self.write(move |conn| {
+            keyring.rewrap(conn, &new_master)?;
+            audit::record_note(conn, note.as_ref())
+        })
+        .await
     }
 
     pub fn seal_secret(

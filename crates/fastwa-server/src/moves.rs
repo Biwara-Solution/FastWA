@@ -6,8 +6,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fastwa_core::domain::SessionName;
 use fastwa_core::events::hex;
-use fastwa_core::port::{Redacted, SessionStore};
-use fastwa_store::{ApiKeyInfo, MasterKey, Store};
+use fastwa_core::port::{Redacted, SessionStore, Spool};
+use fastwa_store::{ApiKeyInfo, AuditNote, MasterKey, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -15,9 +15,9 @@ use zeroize::Zeroizing;
 use crate::config::master_key_from_hex;
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::resources::refresh_or_keep;
-use crate::sessions::{existing, halt, live_view};
+use crate::requests::{existing, live_view};
 use crate::state::AppState;
+use crate::supervisor::halt;
 
 const IMPORT_BODY_BYTES: usize = 64 * 1024 * 1024;
 const TRANSFER_KEY_BYTES: usize = 32;
@@ -42,11 +42,11 @@ pub struct ImportIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/v2/sessions/{name}/export", post(export))
-        .route("/api/v2/sessions/{name}/export/confirm", post(confirm))
-        .route("/api/v2/sessions/{name}/export/rollback", post(rollback))
+        .route("/api/v1/sessions/{name}/export", post(export))
+        .route("/api/v1/sessions/{name}/export/confirm", post(confirm))
+        .route("/api/v1/sessions/{name}/export/rollback", post(rollback))
         .route(
-            "/api/v2/sessions/import",
+            "/api/v1/sessions/import",
             post(import).layer(DefaultBodyLimit::max(IMPORT_BODY_BYTES)),
         )
 }
@@ -79,10 +79,10 @@ async fn export(
     halt(&state, &mut tasks, &record.name).await?;
     let sealed = Zeroizing::new(state.store.export_session(&record.name, &transfer).await?);
     let bundle_text = Zeroizing::new(STANDARD.encode(&*sealed));
-    state.store.hold_session(&record.name).await?;
+    let note = AuditNote::new(&key.id, "session.export", record.name.as_str());
     state
         .store
-        .audit(&key.id, "session.export", record.name.as_str())
+        .hold_session_noted(&record.name, Some(note))
         .await?;
     state.store.mark_export_returned(&record.name).await?;
     Ok((
@@ -102,13 +102,11 @@ async fn confirm(
     let name = waiting_export(&state, &name).await?;
     let mut tasks = state.running.lock(&name).await;
     halt(&state, &mut tasks, &name).await?;
-    fastwa_core::port::SignalState::clear(&*state.store, &name).await?;
-    SessionStore::delete(&*state.store, &name).await?;
-    state.store.release_session(&name).await?;
-    state
-        .store
-        .audit(&key.id, "session.export.confirm", name.as_str())
-        .await?;
+    let note = AuditNote::new(&key.id, "session.export.confirm", name.as_str());
+    let spooled = state.store.confirm_export(&name, Some(note)).await?;
+    for id in spooled {
+        state.spool.remove(fastwa_core::port::SpoolId(id));
+    }
     Ok((StatusCode::OK, Json(json!({"name": name}))))
 }
 
@@ -124,13 +122,13 @@ async fn rollback(
     if returned && !request.confirm_not_imported {
         return Err(ApiError::Conflict(ROLLBACK_NEEDS_CONFIRMATION.into()));
     }
-    state.store.release_session(&name).await?;
     let action = if returned {
         "session.export.rollback.override"
     } else {
         "session.export.rollback"
     };
-    state.store.audit(&key.id, action, name.as_str()).await?;
+    let note = AuditNote::new(&key.id, action, name.as_str());
+    state.store.release_session_noted(&name, Some(note)).await?;
     Ok((StatusCode::OK, Json(json!({"name": name}))))
 }
 
@@ -139,10 +137,7 @@ async fn import(
     Extension(key): Extension<ApiKeyInfo>,
     ApiJson(request): ApiJson<ImportIn>,
 ) -> Reply {
-    refresh_or_keep(&state.capacity);
-    if !state.capacity.accepting() {
-        return Err(ApiError::AtCapacity);
-    }
+    state.ensure_accepting()?;
     let transfer = transfer_key(request.transfer_key.expose())?;
     let sealed = STANDARD
         .decode(&request.bundle)
@@ -164,11 +159,8 @@ async fn import(
             "a session with this name already exists".into(),
         ));
     }
-    state.store.import_session(bundle).await?;
-    state
-        .store
-        .audit(&key.id, "session.import", name.as_str())
-        .await?;
+    let note = AuditNote::new(&key.id, "session.import", name.as_str());
+    state.store.import_session_noted(bundle, Some(note)).await?;
     let record = existing(&state, name.as_str()).await?;
     Ok((StatusCode::CREATED, Json(live_view(&state, &record))))
 }

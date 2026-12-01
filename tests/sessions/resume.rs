@@ -42,7 +42,7 @@ async fn resume_starts_only_sessions_that_were_working() {
     stored(&rig, "alpha", SessionStatus::Working).await;
     stored(&rig, "beta", SessionStatus::Stopped).await;
     stored(&rig, "gamma", SessionStatus::Failed).await;
-    fastwa_server::sessions::resume(&rig.state).await;
+    fastwa_server::supervisor::resume(&rig.state).await;
     assert_eq!(started(&rig).await, [name("alpha")]);
 }
 
@@ -51,7 +51,7 @@ async fn resume_starts_starting_rows_and_stops_scan_qr_rows() {
     let rig = rig(false).await;
     stored(&rig, "alpha", SessionStatus::Starting).await;
     stored(&rig, "beta", SessionStatus::ScanQrCode).await;
-    fastwa_server::sessions::resume(&rig.state).await;
+    fastwa_server::supervisor::resume(&rig.state).await;
     assert_eq!(started(&rig).await, [name("alpha")]);
     let beta = rig.store.get(&name("beta")).await.unwrap().unwrap();
     assert_eq!(beta.status, SessionStatus::Stopped);
@@ -65,11 +65,11 @@ async fn a_failed_session_keeps_its_reason_after_a_restart() {
         .set_reason(&name("alpha"), Some(FailureReason::Banned))
         .await
         .unwrap();
-    fastwa_server::sessions::resume(&rig.state).await;
-    let (_, shown) = rig.get("/api/sessions/alpha").await;
+    fastwa_server::supervisor::resume(&rig.state).await;
+    let (_, shown) = rig.get("/api/v1/sessions/alpha").await;
     assert_eq!(shown["status"], "FAILED");
     assert_eq!(shown["reason"], "banned");
-    let (_, listed) = rig.get("/api/sessions").await;
+    let (_, listed) = rig.get("/api/v1/sessions").await;
     assert_eq!(listed[0]["reason"], "banned");
     assert_eq!(started(&rig).await, []);
 }
@@ -80,7 +80,7 @@ async fn a_sealed_worker_resumes_its_sessions_after_unseal() {
     stored(&rig, "alpha", SessionStatus::Working).await;
     assert_eq!(started(&rig).await.len(), 0);
     let (status, _) = rig
-        .post("/api/v2/unseal", &json!({"masterKey": MASTER_KEY_HEX}))
+        .post("/api/v1/unseal", &json!({"masterKey": MASTER_KEY_HEX}))
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(started(&rig).await, [name("alpha")]);
@@ -91,8 +91,8 @@ async fn a_proxy_server_with_an_unsupported_scheme_is_422() {
     let rig = rig(false).await;
     for server in ["https://proxy.internal:3128", "proxy.internal"] {
         let request = json!({"name": "alpha", "config": {"proxy": {"server": server}}});
-        let (status, _) = rig.post("/api/sessions", &request).await;
+        let (status, _) = rig.post("/api/v1/sessions", &request).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{server}");
     }
-    assert_eq!(rig.get("/api/sessions?all=true").await.1, json!([]));
+    assert_eq!(rig.get("/api/v1/sessions?all=true").await.1, json!([]));
 }

@@ -25,13 +25,13 @@ fn qr_event(value: &str) -> ProtocolEvent {
 async fn started(rig: &Rig, session: &str) {
     rig.protocol.keep_events_open();
     let (status, reply) = rig
-        .post("/api/sessions", &json!({"name": session, "start": true}))
+        .post("/api/v1/sessions", &json!({"name": session, "start": true}))
         .await;
     assert_eq!(status, StatusCode::CREATED, "{reply}");
 }
 
 async fn status_of(rig: &Rig, session: &str) -> String {
-    let (_, reply) = rig.get(&format!("/api/sessions/{session}")).await;
+    let (_, reply) = rig.get(&format!("/api/v1/sessions/{session}")).await;
     reply["status"].as_str().unwrap().to_owned()
 }
 
@@ -56,7 +56,7 @@ async fn show_qr(rig: &Rig, session: &str, value: &str) {
 async fn qr_reply(rig: &Rig, query: &str, accept: Option<&str>) -> Reply {
     rig.send_accepting(
         Method::GET,
-        &format!("/api/alpha/auth/qr{query}"),
+        &format!("/api/v1/alpha/auth/qr{query}"),
         Some(ADMIN_KEY),
         accept,
         Vec::new(),
@@ -88,14 +88,15 @@ fn is_no_store(reply: &Reply) -> bool {
 #[tokio::test]
 async fn a_qr_is_refused_before_it_exists_and_after_pairing() {
     let rig = rig(false).await;
-    rig.post("/api/sessions", &json!({"name": "alpha"})).await;
+    rig.post("/api/v1/sessions", &json!({"name": "alpha"}))
+        .await;
     let stopped = qr_reply(&rig, "", None).await;
     assert_eq!(stopped.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(is_no_store(&stopped));
 
     rig.protocol.keep_events_open();
     rig.protocol.hold_starts();
-    rig.post("/api/sessions/alpha/start", &json!({})).await;
+    rig.post("/api/v1/sessions/alpha/start", &json!({})).await;
     assert_eq!(status_of(&rig, "alpha").await, "STARTING");
     assert_eq!(
         qr_reply(&rig, "", None).await.status,
@@ -188,7 +189,7 @@ async fn a_pair_code_is_requested_for_the_phone_and_never_cached() {
     let reply = rig
         .send_accepting(
             Method::POST,
-            "/api/alpha/auth/request-code",
+            "/api/v1/alpha/auth/request-code",
             Some(ADMIN_KEY),
             None,
             serde_json::to_vec(&json!({"phoneNumber": PHONE, "method": null})).unwrap(),
@@ -205,7 +206,7 @@ async fn a_pair_code_is_requested_for_the_phone_and_never_cached() {
     rig.protocol.refuse_every_call_with(400);
     let (status, _) = rig
         .post(
-            "/api/alpha/auth/request-code",
+            "/api/v1/alpha/auth/request-code",
             &json!({"phoneNumber": PHONE}),
         )
         .await;
@@ -215,17 +216,18 @@ async fn a_pair_code_is_requested_for_the_phone_and_never_cached() {
 #[tokio::test]
 async fn a_pair_code_request_that_cannot_work_is_refused_without_calling_whatsapp() {
     let rig = rig(false).await;
-    rig.post("/api/sessions", &json!({"name": "alpha"})).await;
+    rig.post("/api/v1/sessions", &json!({"name": "alpha"}))
+        .await;
     let (status, _) = rig
         .post(
-            "/api/alpha/auth/request-code",
+            "/api/v1/alpha/auth/request-code",
             &json!({"phoneNumber": PHONE}),
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     rig.protocol.keep_events_open();
-    rig.post("/api/sessions/alpha/start", &json!({})).await;
+    rig.post("/api/v1/sessions/alpha/start", &json!({})).await;
     show_qr(&rig, "alpha", QR_VALUE).await;
     for body in [
         json!({}),
@@ -235,12 +237,12 @@ async fn a_pair_code_request_that_cannot_work_is_refused_without_calling_whatsap
         json!({"phoneNumber": "6280000000000000"}),
         json!({"phoneNumber": 628_000_000_000_u64}),
     ] {
-        let (status, _) = rig.post("/api/alpha/auth/request-code", &body).await;
+        let (status, _) = rig.post("/api/v1/alpha/auth/request-code", &body).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     }
     let (status, _) = rig
         .post(
-            "/api/ghost/auth/request-code",
+            "/api/v1/ghost/auth/request-code",
             &json!({"phoneNumber": PHONE}),
         )
         .await;
@@ -256,7 +258,7 @@ async fn a_pair_code_request_that_cannot_work_is_refused_without_calling_whatsap
 #[tokio::test]
 async fn an_unknown_session_has_no_qr() {
     let rig = rig(false).await;
-    let (status, body): (StatusCode, Value) = rig.get("/api/ghost/auth/qr").await;
+    let (status, body): (StatusCode, Value) = rig.get("/api/v1/ghost/auth/qr").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["statusCode"], 422);
 }

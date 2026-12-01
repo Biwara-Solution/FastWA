@@ -5,11 +5,12 @@ use std::time::Duration;
 use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
 use fastwa_core::events::outbox_events;
 use fastwa_core::port::{
-    Clock, Outbox, OutboxEvent, ProtocolEvent, Redacted, SessionRecord, SessionStore,
+    Clock, Outbox, OutboxEvent, OutboxQueue, ProtocolEvent, Redacted, SessionRecord, SessionStore,
 };
 use fastwa_core::sessions::Jitter;
 use fastwa_core::webhooks::{RETRY_WINDOW, sign};
 use fastwa_server::config::WebhookAllow;
+use fastwa_server::webhook_stats::Failure;
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_store::{MasterKey, NewInboundFile, SessionNetwork, Store};
 use fastwa_tests::fakes::FakeClock;
@@ -101,9 +102,13 @@ async fn rig() -> Rig {
 
 async fn rig_allowing(allow: &str) -> Rig {
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
-    store.unseal(MasterKey::from_bytes([5; 32])).await.unwrap();
     let clock = Arc::new(FakeClock::new(START));
+    let store = Arc::new(
+        Store::open(&dir.path().join("fastwa.db"))
+            .unwrap()
+            .with_clock(clock.clone()),
+    );
+    store.unseal(MasterKey::from_bytes([5; 32])).await.unwrap();
     let sender = Arc::new(
         WebhookSender::new(
             store.clone(),
@@ -435,7 +440,7 @@ async fn a_rotated_webhook_key_signs_with_both_keys_until_the_overlap_ends() {
     assert_eq!(seen[0].headers["x-webhook-hmac"], sign(NEW_KEY, body));
     assert_eq!(seen[0].headers["x-webhook-hmac-previous"], sign(KEY, body));
 
-    tokio::time::sleep(Duration::from_millis(3100)).await;
+    rig.clock.advance(Duration::from_millis(3100));
     queue(&rig, vec![event("alpha", 1, "evt_2")]).await;
     let seen = requests_reach(&rig, 2).await;
     assert_eq!(
@@ -480,6 +485,10 @@ async fn keep_file(rig: &Rig) {
 }
 
 fn message_with_file(key: &str) -> OutboxEvent {
+    message_with_file_at(key, "/api/v1/files/")
+}
+
+fn message_with_file_at(key: &str, files_path: &str) -> OutboxEvent {
     let mut message = event("alpha", 1, key);
     message.body = Redacted::new(
         json!({
@@ -488,7 +497,7 @@ fn message_with_file(key: &str) -> OutboxEvent {
             "event": "message",
             "session": "alpha",
             "payload": {"hasMedia": true, "media": {
-                "url": format!("http://localhost:3000/api/files/{FILE_TOKEN}"),
+                "url": format!("http://localhost:3000{files_path}{FILE_TOKEN}"),
                 "mimetype": "image/jpeg",
                 "filename": null,
             }},
@@ -521,6 +530,20 @@ async fn a_delivered_message_shortens_its_file_to_the_lifetime_after_delivery() 
 }
 
 #[tokio::test]
+async fn a_queued_message_with_the_old_file_path_still_shortens_its_file() {
+    let rig = rig().await;
+    register(&rig, "alpha", &["message"]).await;
+    keep_file(&rig).await;
+
+    queue(&rig, vec![message_with_file_at("evt_1", "/api/files/")]).await;
+    requests_reach(&rig, 1).await;
+    outbox_drains(&rig).await;
+
+    assert!(file_lives_at(&rig, 599_000).await);
+    assert!(!file_lives_at(&rig, 601_000).await);
+}
+
+#[tokio::test]
 async fn a_failed_delivery_leaves_the_file_its_full_life() {
     let rig = rig().await;
     register(&rig, "alpha", &["message"]).await;
@@ -532,4 +555,134 @@ async fn a_failed_delivery_leaves_the_file_its_full_life() {
     nothing_more_than(&rig, 1).await;
 
     assert!(file_lives_at(&rig, 601_000).await);
+}
+
+#[tokio::test]
+async fn each_failure_kind_moves_its_counter() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    rig.server.answer_next(&[500, 429, 410]);
+    queue(
+        &rig,
+        vec![
+            event("alpha", 1, "evt_a"),
+            event("alpha", 2, "evt_b"),
+            event("alpha", 3, "evt_c"),
+        ],
+    )
+    .await;
+    requests_reach(&rig, 3).await;
+    dead_letters_reach(&rig, 1).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let stats = rig.sender.stats();
+    assert_eq!(stats.failure_count(Failure::Status5xx), 1);
+    assert_eq!(stats.failure_count(Failure::Status429), 1);
+    assert_eq!(stats.failure_count(Failure::Status4xx), 1);
+    let attempts = stats.attempts();
+    assert_eq!(attempts[1], ("retry", 2));
+    assert_eq!(attempts[2], ("dead_letter", 1));
+}
+
+#[tokio::test]
+async fn a_stale_presence_event_is_dropped_and_never_holds_a_message() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    let mut presence = event("alpha", 1, "evt_presence");
+    presence.event = "presence.update".to_owned();
+    presence.chat = None;
+    rig.store
+        .commit(
+            &name("alpha"),
+            Vec::new(),
+            vec![presence],
+            rig.clock.now_millis() - 60_000,
+        )
+        .await
+        .unwrap();
+    queue(&rig, vec![event("alpha", 1, "evt_message")]).await;
+
+    let seen = requests_reach(&rig, 1).await;
+    nothing_more_than(&rig, 1).await;
+
+    assert_eq!(ids(&seen), ["evt_message"]);
+    assert_eq!(rig.sender.stats().presence_dropped_count(), 1);
+}
+
+#[tokio::test]
+async fn a_retry_that_cannot_be_saved_still_waits_out_its_backoff() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    Connection::open(rig.dir.path().join("fastwa.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_retry BEFORE UPDATE OF due_at_ms ON outbox \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    rig.server.answer_next(&[500]);
+    queue(&rig, vec![event("alpha", 1, "evt_a")]).await;
+    requests_reach(&rig, 1).await;
+
+    nothing_more_than(&rig, 1).await;
+
+    assert!(rig.sender.stats().store_errors() >= 1);
+}
+
+#[tokio::test]
+async fn a_rotated_key_signs_the_next_event_even_when_the_target_is_warm() {
+    const NEW_KEY: &str = "the-replacement-webhook-secret";
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    queue(&rig, vec![event("alpha", 1, "evt_1")]).await;
+    let first = requests_reach(&rig, 1).await;
+    assert_eq!(
+        first[0].headers["x-webhook-hmac"],
+        sign(KEY, first[0].body.as_bytes())
+    );
+
+    rig.store
+        .rotate_webhook_key(&name("alpha"), &Redacted::new(NEW_KEY.to_owned()), 0)
+        .await
+        .unwrap();
+    queue(&rig, vec![event("alpha", 1, "evt_2")]).await;
+    let seen = requests_reach(&rig, 2).await;
+
+    assert_eq!(
+        seen[1].headers["x-webhook-hmac"],
+        sign(NEW_KEY, seen[1].body.as_bytes())
+    );
+}
+
+#[tokio::test]
+async fn a_webhook_added_after_a_delivery_receives_the_next_event() {
+    let rig = rig().await;
+    register(&rig, "alpha", &["presence.update"]).await;
+    queue(&rig, vec![event("alpha", 1, "evt_1")]).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(rig.server.requests().len(), 0);
+
+    register(&rig, "alpha", &["message"]).await;
+    queue(&rig, vec![event("alpha", 2, "evt_2")]).await;
+
+    requests_reach(&rig, 1).await;
+}
+
+#[tokio::test]
+async fn a_delivery_that_cannot_be_saved_is_not_posted_again_at_once() {
+    let rig = rig().await;
+    register(&rig, "alpha", &[]).await;
+    Connection::open(rig.dir.path().join("fastwa.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_delivered BEFORE UPDATE OF delivered_at_ms ON outbox \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    queue(&rig, vec![event("alpha", 1, "evt_a")]).await;
+    requests_reach(&rig, 1).await;
+
+    nothing_more_than(&rig, 1).await;
+
+    assert!(rig.sender.stats().store_errors() >= 1);
 }

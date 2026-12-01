@@ -7,7 +7,7 @@ How the worker protects keys, requests and logs.
 - The worker listens on a private network only. Every route but `/ping`, `/healthz` and `/readyz` needs `X-Api-Key`.
 - The admin key is `FASTWA_API_KEY`. It is stored as an Argon2id hash under the id `admin`, replaced at every start. The plain key is never written to the database. A request is checked against an HMAC-SHA256 of the key held in memory, with a constant-time compare, so no request runs Argon2id.
 - Keys made through the store carry a `fwk_` prefix, a public id and a 256-bit random secret. Only an HMAC-SHA256 of the secret, under a random 32-byte store secret kept in the `meta` table, is stored. The check is one HMAC and a constant-time compare, so a request with a made-up key costs no memory.
-- The admin key can be low-entropy, so the stored hash stays Argon2id. It runs once at each start and once for each worker key rotation, at most 2 at a time, and never for a request. The digest the requests use is kept in memory only. Running Argon2id for each check left a 19 MiB block in the allocator arena of each blocking thread, which showed as RSS growth in the soak.
+- The admin key is at least 32 characters, and the worker refuses a shorter one at start, but it is still chosen by a person, so the stored hash stays Argon2id. It runs once at each start and once for each worker key rotation, at most 2 at a time, and never for a request. The digest the requests use is kept in memory only. Running Argon2id for each check left a 19 MiB block in the allocator arena of each blocking thread, which showed as RSS growth in the soak.
 - A peer address that fails 10 key checks in 60 seconds gets `429` until the window ends, before any hash runs. The limit reads the TCP peer, so it does not see past a proxy.
 - The worker remembers a SHA-256 digest of a verified key for 30 seconds, never the key text, and forgets it at once when the key is revoked or rotated. A check that started before a revoke or rotation never stores its result, so a slow check cannot bring the old key back into the memory. Nothing about a key is logged.
 - A scoped key carries scopes, a session list, a recipient list and an optional daily send cap. The check lives in `crates/fastwa-server/src/scopes.rs`: a route without a row in its table answers only to the admin key, so a new route is closed to scoped keys until someone opens it. An empty session list reaches no session and an empty recipient list reaches no chat. `tests/security/isolation.rs` builds its requests from the router and proves a key for one session is refused on every route of another. See [api/keys.md](api/keys.md#scoped-keys).
@@ -20,9 +20,9 @@ How the worker protects keys, requests and logs.
 A worker that starts without `FASTWA_MASTER_KEY` is sealed. It has no data key, so it cannot read or write any secret.
 
 - `/ping` and `/healthz` answer `200`. `/readyz` answers `503`.
-- `POST /api/v2/unseal` with the admin key delivers the master key. Every other route with a valid key answers `503`. A request with no valid key still answers `401`.
+- `POST /api/v1/unseal` with the admin key delivers the master key. Every other route with a valid key answers `503`. A request with no valid key still answers `401`.
 - A wrong master key answers `403` and leaves the worker sealed.
-- A store that holds sealed rows but no wrapped data key is corrupt. `POST /api/v2/unseal` answers `500` and mints no new key, so a damaged `meta` table cannot silently replace the key that the rows were sealed under. A store with no sealed rows mints its data key on the first unseal.
+- A store that holds sealed rows but no wrapped data key is corrupt. `POST /api/v1/unseal` answers `500` and mints no new key, so a damaged `meta` table cannot silently replace the key that the rows were sealed under. A store with no sealed rows mints its data key on the first unseal.
 
 ## Chat ids at rest
 
@@ -51,10 +51,10 @@ The first thing `fastwa` does, before it reads its configuration, is set `RLIMIT
 
 Secrets are held in types that wipe their memory when dropped:
 
-- `Redacted` zeroizes its text on drop. The admin key, the master key text, the session proxy and webhook key, and every key issued by `/api/v2/keys` travel in it.
+- `Redacted` zeroizes its text on drop. The admin key, the master key text, the session proxy and webhook key, and every key issued by `/api/v1/keys` travel in it.
 - The data key and the master key are `Zeroizing` arrays, and a decrypted secret is a `Zeroizing` buffer.
-- The request body of a JSON route is wiped after it is parsed, when the buffer is not shared with another owner. This covers the master key sent to `POST /api/v2/unseal`.
-- The environment variable that carried `FASTWA_MASTER_KEY` or `FASTWA_API_KEY` stays in the process environment. Once the process is non-dumpable, `/proc/<pid>/environ` belongs to root and no other user can read it. In production leave `FASTWA_MASTER_KEY` unset and deliver the key with `POST /api/v2/unseal`.
+- The request body of a JSON route is wiped after it is parsed, when the buffer is not shared with another owner. This covers the master key sent to `POST /api/v1/unseal`.
+- The environment variable that carried `FASTWA_MASTER_KEY` or `FASTWA_API_KEY` stays in the process environment. Once the process is non-dumpable, `/proc/<pid>/environ` belongs to root and no other user can read it. In production leave `FASTWA_MASTER_KEY` unset and deliver the key with `POST /api/v1/unseal`.
 
 Memory that a dependency owns is outside this: hyper's read buffers, the TLS library and whatsapp-rust's own state are not wiped. The non-dumpable flag and the container flags below are what protect them.
 

@@ -73,6 +73,16 @@ impl ProxyEndpoint {
         })
     }
 
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
     fn address(&self) -> String {
         format!("{}:{}", self.host, self.port)
     }

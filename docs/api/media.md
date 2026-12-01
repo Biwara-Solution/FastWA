@@ -6,9 +6,9 @@ Every send needs a session in status `WORKING`. A session that does not exist or
 
 `chatId` of a send may be a group id such as `120363000000000001@g.us`; the media goes to the group.
 
-A send takes an optional `Idempotency-Key` header with the same rules as `POST /api/sendText`; see [sending.md](sending.md).
+A send takes an optional `Idempotency-Key` header with the same rules as `POST /api/v1/sendText`; see [sending.md](sending.md).
 
-A key made through `/api/v2/keys` may send media only through its listed sessions and to its listed recipients, and each media send counts against its `dailySendCap`; a send outside them answers `403`, one over the cap `429`. The same key reads `GET /api/files/{token}` with the `messages:read` scope, only for files that arrived on its sessions and in a chat of its recipients. See [keys.md](keys.md#scoped-keys).
+A key made through `/api/v1/keys` may send media only through its listed sessions and to its listed recipients, and each media send counts against its `dailySendCap`; a send outside them answers `403`, one over the cap `429`. The same key reads `GET /api/v1/files/{token}` with the `messages:read` scope, only for files that arrived on its sessions and in a chat of its recipients. See [keys.md](keys.md#scoped-keys).
 
 ## Limits
 
@@ -21,17 +21,19 @@ A key made through `/api/v2/keys` may send media only through its listed session
 | Upload time | 5 minutes | fixed |
 | Part headers | 8 KB per part | fixed |
 
+A job counts toward the 68 from the moment its `json` part is read, and takes one of the 4 running places only after the file has arrived and is checked, so slow uploads never hold a running place. The session's share of 8 is taken before the job is counted.
+
 The file is written to the spool encrypted, in 64 KB chunks, under a key made for that one request and kept in memory. The spool file is deleted when the request ends, whether the send worked or not.
 
-## GET /api/files/{token}
+## GET /api/v1/files/{token}
 
 Reads a file that arrived in a message. The `media.url` of a `message` webhook points here; see [webhooks.md](webhooks.md).
 
-Request: `GET /api/files/6f1c0ab7d9e24c6e8b3a41f7c2d09e86`, with an optional `session` query parameter, for example `?session=alpha`.
+Request: `GET /api/v1/files/6f1c0ab7d9e24c6e8b3a41f7c2d09e86`, with an optional `session` query parameter, for example `?session=alpha`.
 
 Response `200` is the file, decrypted as it is read, with `Content-Type` set to the type WhatsApp gave it, `Content-Length`, `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. The type comes from the sender and is not checked against the bytes; treat the file as untrusted.
 
-The worker writes the message to its queue and acknowledges it to WhatsApp first, then downloads the file and checks it as it streams. The webhook for the message is sent only after the download has ended, whether it worked or not, so a slow download delays that chat's webhooks and never the acknowledgement. A worker that stops during a download releases the event at the next start with `media` null. The checks are: WhatsApp's HMAC over the encrypted bytes, then the SHA-256 of the decrypted bytes against the one in the message. A file that fails either check is deleted at once and gets no URL. A good file is kept encrypted in the spool until the webhook that carries its `url` is delivered, plus `WHATSAPP_FILES_LIFETIME` seconds (600 by default), and then deleted. The file never outlives 24 hours plus the lifetime from the moment it arrived: the 24 hours are the webhook retry window, so an event that is still being retried, or one that is dead-lettered, keeps a working `url` until then. A dead letter replayed after that finds its file gone. When a session subscribes to both `message` and `message.any`, the first delivery starts the clock, so the lifetime must be long enough for the second.
+The worker writes the message to its queue and acknowledges it to WhatsApp first, then downloads the file and checks it as it streams. The webhook for the message is sent only after the download has ended, whether it worked or not, so a slow download delays that chat's webhooks and never the acknowledgement. A worker that stops during a download releases the event at the next start with `media` null. The checks are: WhatsApp's HMAC over the encrypted bytes, then the SHA-256 of the decrypted bytes against the one in the message. A file that fails either check is deleted at once and gets no URL. A good file is kept encrypted in the spool until the webhook that carries its `url` is delivered, plus `FASTWA_FILES_LIFETIME` seconds (600 by default), and then deleted. The file never outlives 24 hours plus the lifetime from the moment it arrived: the 24 hours are the webhook retry window, so an event that is still being retried, or one that is dead-lettered, keeps a working `url` until then. A dead letter replayed after that finds its file gone. When a session subscribes to both `message` and `message.any`, the first delivery starts the clock, so the lifetime must be long enough for the second.
 
 The worker stores each file's entry in its SQLite store: a keyed hash of the token, the session, a keyed hash of the chat, the spool file number, the file's key sealed under the data key, the type, the length and the expiry. The token itself is never stored. A restart keeps the spool files that a live entry names, deletes every other file in the spool, and counts the kept files against the spool quota at once, and serves them again once the store is unsealed. Files wait on disk for up to 24 hours, so size `FASTWA_SPOOL_QUOTA_BYTES` for a day of inbound media; a file that does not fit gets no URL.
 
@@ -39,7 +41,7 @@ The worker stores each file's entry in its SQLite store: a keyed hash of the tok
 | --- | --- |
 | `404` | The token does not exist or is malformed, the file's time is up, or `session` names a session other than the one that received the file. A key limited to some sessions or recipients gets `404` for a file that arrived on another session or in another chat. |
 
-## POST /api/v2/send/media
+## POST /api/v1/send/media
 
 Sends one file, streamed.
 
@@ -91,7 +93,7 @@ An `image` is sent with a JPEG thumbnail of at most 100 by 100 pixels, made in t
 
 A `video` that is not MP4, or that has `convert` set, is converted before it is sent: H.264 video, AAC audio, even width and height, and the index at the front of the file. The conversion runs in a sandbox, on a tmpfs, one at a time, and gives up after 120 seconds; see [../security.md](../security.md#media). The sent file is always `video/mp4`.
 
-Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
+Response `201` is the same as `POST /api/v1/sendText`, with `hasMedia` true:
 
 ```json
 {
@@ -112,13 +114,13 @@ Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
 | `409` | The key is `pending` or `unknown`. |
 | `413` | `size` is above the limit, `Content-Length` is far above the limit, the `json` part is larger than 64 KB, or the file part is longer than `size`. |
 | `422` | The `json` part does not fit the shape, the file is shorter than `size`, the digest does not match, the file is empty, its type is not allowed for the kind, a video cannot be converted (ffmpeg could not read it, or ran past its time or size limit), an image is above 40 megapixels, or the session is not `WORKING`. |
-| `429` | 4 jobs are running and 64 are waiting, or the key reached its daily send cap. `Retry-After` gives seconds. |
+| `429` | 4 jobs are running and 64 are waiting, the session already holds 8 jobs, the key sent more than its share to this session, a video conversion is already running, or the key reached its daily send cap. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the send, or the connection failed. |
-| `503` | The spool is full, or the worker is above its memory or disk limit. |
+| `503` | The spool is full, the worker is above its memory or disk limit, or a video conversion needs more memory than the container has free (320 MiB; see [Container size](../configuration.md#container-size)). |
 
-## POST /api/sendImage, /api/sendVideo, /api/sendVoice and /api/sendFile
+## POST /api/v1/sendImage, /api/v1/sendVideo, /api/v1/sendVoice and /api/v1/sendFile
 
-Send one file from a base64 string. The body is held in memory whole, up to about 1.4 times the file limit, so prefer `POST /api/v2/send/media` for anything large. The bytes are decoded into the same spool and checked the same way.
+Send one file from a base64 string. The body is held in memory whole, up to about 1.4 times the file limit, so prefer `POST /api/v1/send/media` for anything large. The bytes are decoded into the same spool and checked the same way.
 
 Request:
 
@@ -136,13 +138,13 @@ Request:
 | --- | --- |
 | `file.data` | Required. Standard base64 of the file. |
 | `file.mimetype` | Used as for `mimetype` above. |
-| `file.filename` | Used by `/api/sendFile` only. |
-| `caption` | Optional. Ignored by `/api/sendVoice`. |
-| `convert` | Optional. Read by `/api/sendVideo`, which converts the video as described under `POST /api/v2/send/media`. |
+| `file.filename` | Used by `/api/v1/sendFile` only. |
+| `caption` | Optional. Ignored by `/api/v1/sendVoice`. |
+| `convert` | Optional. Read by `/api/v1/sendVideo`, which converts the video as described under `POST /api/v1/send/media`. |
 
 The fields `reply_to`, `mentions` and `asNote` are accepted and ignored. `file.url` is refused: the worker never fetches an address it is given.
 
-Response `201` is the same as `POST /api/v2/send/media`.
+Response `201` is the same as `POST /api/v1/send/media`.
 
 | Status | When |
 | --- | --- |
@@ -151,6 +153,6 @@ Response `201` is the same as `POST /api/v2/send/media`.
 | `409` | The key is `pending` or `unknown`. |
 | `413` | The decoded file is above the limit. |
 | `422` | A field is missing or not valid, `file.data` is not base64, `file.url` is given, the file is empty, its type is not allowed for the route, a video cannot be converted, an image is above 40 megapixels, or the session is not `WORKING`. |
-| `429` | 4 jobs are running and 64 are waiting, or the key reached its daily send cap. `Retry-After` gives seconds. |
+| `429` | 4 jobs are running and 64 are waiting, the session already holds 8 jobs, the key sent more than its share to this session, a video conversion is already running, or the key reached its daily send cap. `Retry-After` gives seconds. |
 | `502` | WhatsApp refused the send, or the connection failed. A failure while staging or uploading the file is recorded `failed` with code `0`, because nothing reached the recipient. |
-| `503` | The spool is full, or the worker is above its memory or disk limit. |
+| `503` | The spool is full, the worker is above its memory or disk limit, or a video conversion needs more memory than the container has free (320 MiB; see [Container size](../configuration.md#container-size)). |

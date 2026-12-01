@@ -33,7 +33,7 @@ binary, shipped as a Docker image on GHCR.
 
 The hard part of any messaging API is the send that times out. Did the message go out or not? If you
 retry, you may message a customer twice. If you don't, you may drop it. In FastWA every send can carry
-an `Idempotency-Key`. The same key never sends twice, and `GET /api/v2/sends/{key}` tells you what
+an `Idempotency-Key`. The same key never sends twice, and `GET /api/v1/sends/{key}` tells you what
 happened to a send that timed out, so you can retry without guessing.
 
 [Biwara Solution](https://biwarasolution.com) built FastWA for our own messaging and runs it in
@@ -48,7 +48,7 @@ soak numbers are in [docs/operations.md](docs/operations.md).
 
 Your session keys, the outbox and the idempotency records are encrypted on disk under a key wrapped
 by `FASTWA_MASTER_KEY`. If you leave that variable unset, the worker starts sealed and waits for you to
-hand it the key with `POST /api/v2/unseal`, so the key never shows up in `docker inspect`. FastWA does
+hand it the key with `POST /api/v1/unseal`, so the key never shows up in `docker inspect`. FastWA does
 not keep message text. The history route returns ids and times with empty bodies.
 
 The container runs read-only, as a non-root user, with every Linux capability dropped. You can give
@@ -75,7 +75,7 @@ export FASTWA_MASTER_KEY=$(openssl rand -hex 32)
 docker run -d --name fastwa -p 3000:3000 -v fastwa-data:/data \
   --tmpfs /scratch:size=128m,uid=10001,mode=0700 \
   -e FASTWA_API_KEY -e FASTWA_MASTER_KEY \
-  ghcr.io/biwara-solution/fastwa:1.1.0
+  ghcr.io/biwara-solution/fastwa:2.0.0
 ```
 
 Check that it is up, create a session and fetch its QR code:
@@ -83,26 +83,26 @@ Check that it is up, create a session and fetch its QR code:
 ```bash
 curl http://localhost:3000/ping
 
-curl -X POST http://localhost:3000/api/sessions \
+curl -X POST http://localhost:3000/api/v1/sessions \
   -H "X-Api-Key: $FASTWA_API_KEY" -H 'Content-Type: application/json' \
   -d '{"name": "alpha", "start": true}'
 
-curl http://localhost:3000/api/alpha/auth/qr -H "X-Api-Key: $FASTWA_API_KEY" -o qr.png
+curl http://localhost:3000/api/v1/alpha/auth/qr -H "X-Api-Key: $FASTWA_API_KEY" -o qr.png
 ```
 
-Scan `qr.png` in WhatsApp under Linked devices. When `GET /api/sessions/alpha` shows
+Scan `qr.png` in WhatsApp under Linked devices. When `GET /api/v1/sessions/alpha` shows
 `"status": "WORKING"`, send a message:
 
 ```bash
-curl -X POST http://localhost:3000/api/sendText \
+curl -X POST http://localhost:3000/api/v1/sendText \
   -H "X-Api-Key: $FASTWA_API_KEY" -H 'Content-Type: application/json' \
   -d '{"session": "alpha", "chatId": "628000000000@c.us", "text": "Hello"}'
 ```
 
 `/scratch` has to be a tmpfs. The video converter writes plaintext there and refuses to run anywhere
 else. Passing `FASTWA_MASTER_KEY` in the environment is fine for a first try. In production, leave it
-unset and send the key with `POST /api/v2/unseal` after the worker starts. See
-[docs/api/keys.md](docs/api/keys.md#post-apiv2unseal).
+unset and send the key with `POST /api/v1/unseal` after the worker starts. See
+[docs/api/keys.md](docs/api/keys.md#post-apiv1unseal).
 
 A session's webhook goes in its `config`. Its host must be in `FASTWA_WEBHOOK_ALLOW`, or the session
 is refused with `422`.
@@ -122,7 +122,7 @@ explains each one in full.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `FASTWA_API_KEY` | required | Admin API key. |
-| `FASTWA_WORKER_ID` | empty | Reported as `worker.id` by `GET /api/server/version`. |
+| `FASTWA_WORKER_ID` | empty | Reported as `worker.id` by `GET /api/v1/server/version`. |
 | `FASTWA_BIND` | `0.0.0.0:3000` | API address. |
 | `FASTWA_METRICS_BIND` | `0.0.0.0:9090` | `/metrics` address. It has no key. |
 | `FASTWA_DATA_DIR` | `/data` | Holds `fastwa.db` and the media spool. |
@@ -145,9 +145,8 @@ The MCP server has its own variables, listed in [docs/mcp.md](docs/mcp.md).
 
 ## API
 
-Every route except `/ping`, `/healthz` and `/readyz` needs an `X-Api-Key` header. The routes and
-payloads follow WAHA's, so a client written for WAHA works with few changes. The routes FastWA does not
-provide answer `501`, and [docs/api/unsupported.md](docs/api/unsupported.md) lists them.
+Every route except `/ping`, `/healthz` and `/readyz` needs an `X-Api-Key` header. The API routes
+live under `/api/v1`. Any other path answers `404`.
 
 | Page | What is in it |
 | --- | --- |
@@ -170,8 +169,8 @@ provide answer `501`, and [docs/api/unsupported.md](docs/api/unsupported.md) lis
 | [Keys](docs/api/keys.md) | authentication, scoped keys, rotation, unseal, backup |
 | [Audit log](docs/api/audit.md) | the operator actions the worker records, and how to read them |
 
-Beyond the shared routes, a few `v2` routes cover what WAHA has no answer for: streamed media upload,
-scoped API keys, backups, moving a session to another worker, and load reporting.
+The API also covers streamed media upload, scoped API keys, backups, moving a session to another
+worker, and load reporting.
 
 ## Documentation
 
@@ -184,18 +183,22 @@ scoped API keys, backups, moving a session to another worker, and load reporting
 | [Drills](docs/drills.md) | the crash, restart and soak drills |
 | [MCP server](docs/mcp.md) | the `fastwa-mcp` binary for operators and agents |
 | [Changelog](CHANGELOG.md) | every change, breaking ones first |
+| [Decisions](docs/decisions.md) | choices made after the first build, and why |
+| [Audits](docs/history/audits/2026-11-29-1620-superreview/00-INDEX.md) | the technical-debt sweep of 2026-11-29 and its ledger |
 
 ## Develop
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic
-cargo test --workspace
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -W clippy::pedantic
+cargo test --workspace --locked
 cargo deny check
+cargo fmt --manifest-path fuzz/Cargo.toml --check
+cargo check --manifest-path fuzz/Cargo.toml --locked
 ```
 
-CI runs the same four checks on every pull request. Run the tests on Linux, because they start a
-server and use landlock and seccomp. Tests live in `tests/`, one folder per feature, and none of them
+CI runs the same checks on every pull request. Run the tests on Linux, because they start a
+server and use landlock and seccomp. On any other host, `sh gate/run.sh` runs them in a container. Tests live in `tests/`, one folder per feature, and none of them
 needs a WhatsApp account. The drills in `tests/drills` are ignored by default.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. Report vulnerabilities as

@@ -7,6 +7,8 @@ use crate::events::hex;
 use crate::port::UnixMillis;
 
 pub const MAX_IN_FLIGHT: usize = 32;
+pub const PRESENCE_EVENT: &str = "presence.update";
+pub const PRESENCE_MAX_AGE: Duration = Duration::from_secs(30);
 pub const RETRY_STEPS: [Duration; 4] = [
     Duration::from_secs(1),
     Duration::from_secs(5),

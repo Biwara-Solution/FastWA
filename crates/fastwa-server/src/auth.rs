@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
+use fastwa_core::sync::locked;
 use fastwa_store::ApiKeyInfo;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -15,7 +16,7 @@ use crate::error::ApiError;
 use crate::scopes::authorize;
 use crate::state::AppState;
 
-pub const UNSEAL_PATH: &str = "/api/v2/unseal";
+pub const UNSEAL_PATH: &str = "/api/v1/unseal";
 pub const PUBLIC_PATHS: [&str; 3] = ["/ping", "/healthz", "/readyz"];
 const KEY_HEADER: &str = "x-api-key";
 const VERIFIED_KEY_TTL: Duration = Duration::from_secs(30);
@@ -23,6 +24,8 @@ const VERIFIED_KEY_CAPACITY: usize = 1024;
 const PEER_FAILURE_LIMIT: u32 = 10;
 const PEER_FAILURE_WINDOW: Duration = Duration::from_secs(60);
 const PEER_CAPACITY: usize = 4096;
+const DEFAULT_SEND_RATE: u32 = 5;
+const DEFAULT_SEND_BURST: u32 = 20;
 
 type Digest256 = [u8; 32];
 
@@ -43,10 +46,8 @@ pub struct AuthState {
     buckets: Mutex<HashMap<String, Bucket>>,
     rate_per_second: f64,
     burst: f64,
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    send_rate: f64,
+    send_burst: f64,
 }
 
 fn digest(token: &str) -> Digest256 {
@@ -63,7 +64,16 @@ impl AuthState {
             buckets: Mutex::new(HashMap::new()),
             rate_per_second: f64::from(rate_per_second),
             burst: f64::from(burst),
+            send_rate: f64::from(DEFAULT_SEND_RATE),
+            send_burst: f64::from(DEFAULT_SEND_BURST),
         }
+    }
+
+    #[must_use]
+    pub fn with_send_limit(mut self, rate_per_second: u32, burst: u32) -> Self {
+        self.send_rate = f64::from(rate_per_second);
+        self.send_burst = f64::from(burst);
+        self
     }
 
     pub fn verified(&self, token: &str) -> Option<ApiKeyInfo> {
@@ -104,7 +114,8 @@ impl AuthState {
         self.generation.fetch_add(1, Ordering::SeqCst);
         verified.retain(|_, (info, _)| info.id != key_id);
         drop(verified);
-        locked(&self.buckets).remove(key_id);
+        let prefix = format!("{key_id}\0");
+        locked(&self.buckets).retain(|name, _| name != key_id && !name.starts_with(&prefix));
     }
 
     fn peer_wait(&self, peer: IpAddr) -> Option<Duration> {
@@ -114,10 +125,17 @@ impl AuthState {
         (entry.count >= PEER_FAILURE_LIMIT).then_some(remaining)
     }
 
-    fn record_failure(&self, peer: IpAddr) {
+    pub fn tracked_peers(&self) -> usize {
+        locked(&self.failures).len()
+    }
+
+    pub fn record_failure(&self, peer: IpAddr) {
         let mut failures = locked(&self.failures);
         if failures.len() >= PEER_CAPACITY {
             failures.retain(|_, entry| entry.since.elapsed() < PEER_FAILURE_WINDOW);
+            if failures.len() >= PEER_CAPACITY && !failures.contains_key(&peer) {
+                return;
+            }
         }
         let entry = failures.entry(peer).or_insert(Failures {
             count: 0,
@@ -133,20 +151,32 @@ impl AuthState {
     }
 
     fn take_token(&self, key_id: &str) -> Result<(), Duration> {
+        self.draw(key_id, self.rate_per_second, self.burst)
+    }
+
+    pub fn take_send_token(&self, key_id: &str, session: &str) -> Result<(), Duration> {
+        self.draw(
+            &format!("{key_id}\0send\0{session}"),
+            self.send_rate,
+            self.send_burst,
+        )
+    }
+
+    fn draw(&self, name: &str, rate_per_second: f64, burst: f64) -> Result<(), Duration> {
         let now = Instant::now();
         let mut buckets = locked(&self.buckets);
-        let bucket = buckets.entry(key_id.to_owned()).or_insert(Bucket {
-            tokens: self.burst,
+        let bucket = buckets.entry(name.to_owned()).or_insert(Bucket {
+            tokens: burst,
             refilled: now,
         });
-        let earned = now.duration_since(bucket.refilled).as_secs_f64() * self.rate_per_second;
-        bucket.tokens = (bucket.tokens + earned).min(self.burst);
+        let earned = now.duration_since(bucket.refilled).as_secs_f64() * rate_per_second;
+        bucket.tokens = (bucket.tokens + earned).min(burst);
         bucket.refilled = now;
         if bucket.tokens >= 1.0 {
             bucket.tokens -= 1.0;
             return Ok(());
         }
-        let wait = (1.0 - bucket.tokens) / self.rate_per_second;
+        let wait = (1.0 - bucket.tokens) / rate_per_second;
         Err(Duration::from_secs_f64(wait.ceil().max(1.0)))
     }
 }

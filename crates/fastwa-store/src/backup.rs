@@ -7,7 +7,6 @@ use tokio::task::spawn_blocking;
 
 use crate::crypto::random;
 use crate::db::{SCHEMA_VERSION, classify, schema_version};
-use crate::keys::now_secs;
 use crate::{Error, Store};
 
 const PAGES_PER_STEP: i32 = 4096;
@@ -31,6 +30,12 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     name.into()
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 fn move_aside(target: &Path) -> Result<Option<PathBuf>, Error> {
@@ -70,7 +75,8 @@ impl Store {
         let written = target.clone();
         let outcome = spawn_blocking(move || {
             let reader = Connection::open_with_flags(&source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            copy_database(&reader, &written)
+            reader.execute("VACUUM INTO ?1", [written.to_string_lossy().as_ref()])?;
+            Ok(())
         })
         .await
         .map_err(|_| Error::WriterStopped)?;

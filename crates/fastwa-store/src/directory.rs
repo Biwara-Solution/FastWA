@@ -60,10 +60,10 @@ pub(crate) fn note_chat(
     unread: u32,
 ) -> Result<(), Error> {
     conn.execute(
-        "INSERT INTO chats (session, chat, chat_sealed, last_at, unread) \
+        "INSERT INTO chats (session, chat, chat_sealed, last_at_secs, unread) \
          VALUES (?1, ?2, ?3, ?4, ?5) \
          ON CONFLICT (session, chat) DO UPDATE SET \
-         last_at = max(last_at, excluded.last_at), unread = unread + excluded.unread",
+         last_at_secs = max(last_at_secs, excluded.last_at_secs), unread = unread + excluded.unread",
         params![session, keys.0, keys.1, int(at_secs), unread],
     )?;
     Ok(())
@@ -284,8 +284,8 @@ impl Directory for Store {
                 let name = name.clone();
                 move |conn| {
                     let mut statement = conn.prepare(
-                        "SELECT chat_sealed, last_at, archived, pinned, unread FROM chats \
-                         WHERE session = ?1 ORDER BY pinned DESC, last_at DESC, chat LIMIT ?2 OFFSET ?3",
+                        "SELECT chat_sealed, last_at_secs, archived, pinned, unread FROM chats \
+                         WHERE session = ?1 ORDER BY pinned DESC, last_at_secs DESC, chat LIMIT ?2 OFFSET ?3",
                     )?;
                     let rows = statement
                         .query_map(params![name, limit, offset], |row| {

@@ -33,7 +33,6 @@ RUN case "$TARGETARCH" in \
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update \
-    && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y ca-certificates tini \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin fastwa \
@@ -47,5 +46,5 @@ ENV FASTWA_DATA_DIR=/data
 ENV MALLOC_ARENA_MAX=2
 VOLUME /data
 EXPOSE 3000 9090
-HEALTHCHECK CMD ["fastwa","healthcheck"]
+HEALTHCHECK --start-period=15m --interval=30s CMD ["fastwa","healthcheck"]
 ENTRYPOINT ["/usr/bin/tini", "--", "fastwa"]

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::sending::working_session_within_wait;
+use crate::requests::working_session_within_wait;
 use crate::state::AppState;
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
@@ -48,15 +48,15 @@ pub struct PresenceIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/sessions/{name}/me", get(me))
-        .route("/api/{session}/profile", get(show))
-        .route("/api/{session}/profile/name", put(set_name))
-        .route("/api/{session}/profile/status", put(set_status))
+        .route("/api/v1/sessions/{name}/me", get(me))
+        .route("/api/v1/{session}/profile", get(show))
+        .route("/api/v1/{session}/profile/name", put(set_name))
+        .route("/api/v1/{session}/profile/status", put(set_status))
         .route(
-            "/api/{session}/profile/picture",
+            "/api/v1/{session}/profile/picture",
             put(set_picture).delete(remove_picture),
         )
-        .route("/api/{session}/presence", post(set_presence))
+        .route("/api/v1/{session}/presence", post(set_presence))
 }
 
 fn done() -> (StatusCode, Json<Value>) {

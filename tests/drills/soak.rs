@@ -19,7 +19,7 @@ use fastwa_server::clock::SystemClock;
 use fastwa_server::config::WebhookAllow;
 use fastwa_server::resources::refresh_or_keep;
 use fastwa_server::webhooks::WebhookSender;
-use fastwa_server::{AppState, files, router, sending};
+use fastwa_server::{AppState, files, maintenance, router};
 use fastwa_store::{MasterKey, Store};
 use fastwa_tests::fakes::{FakeProtocol, fixture_me};
 use fastwa_tests::rig::{ADMIN_KEY, config};
@@ -272,7 +272,13 @@ async fn send(
         let body = json!({"session": name.as_str(), "chatId": CHAT, "text": "Terima kasih"});
         let key = format!("soak-{turn}");
         turn += 1;
-        let status = request(&router, &body, &[("Idempotency-Key", key)], "/api/sendText").await;
+        let status = request(
+            &router,
+            &body,
+            &[("Idempotency-Key", key)],
+            "/api/v1/sendText",
+        )
+        .await;
         let tally = if status == StatusCode::CREATED {
             &counters.sent_ok
         } else {
@@ -360,7 +366,10 @@ async fn boot(ledger: &Arc<Ledger>) -> (Live, Arc<FakeProtocol>, String) {
         WebhookAllow::parse("127.0.0.1").unwrap(),
     ));
     tasks.push(tokio::spawn(sender.run()));
-    tasks.push(tokio::spawn(sending::maintain(state.messages.clone())));
+    tasks.push(tokio::spawn(maintenance::sends(
+        state.messages.clone(),
+        state.store.clone(),
+    )));
     tasks.push(tokio::spawn(files::maintain(state.files.clone())));
     tasks.push(tokio::spawn({
         let capacity: Arc<Capacity> = state.capacity.clone();
@@ -389,7 +398,7 @@ async fn open_sessions(
             "config": {"webhooks": [{"url": hook, "events": ["message"]}]},
         });
         assert_eq!(
-            request(app, &body, &[], "/api/sessions").await,
+            request(app, &body, &[], "/api/v1/sessions").await,
             StatusCode::CREATED
         );
         names.push(SessionName::try_from(name).unwrap());

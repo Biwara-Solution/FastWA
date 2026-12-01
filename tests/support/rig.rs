@@ -76,22 +76,32 @@ pub async fn rig_on(
     let data_dir = dir.path().to_string_lossy().into_owned();
     let mut settings = vec![("FASTWA_DATA_DIR", data_dir.as_str())];
     settings.extend_from_slice(overrides);
-    let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
+    let clock = Arc::new(FakeClock::new(0));
+    let store = Arc::new(
+        Store::open(&dir.path().join("fastwa.db"))
+            .unwrap()
+            .with_clock(clock.clone()),
+    );
     if !sealed {
         store.unseal(MasterKey::from_bytes([1; 32])).await.unwrap();
     }
     let protocol = Arc::new(FakeProtocol::new(script));
-    let clock = Arc::new(FakeClock::new(0));
     let fake_usage = Arc::new(FakeStats::default());
-    let mut state = AppState::new(
-        config(&settings),
+    let config = config(&settings);
+    let shared_clock: Arc<dyn fastwa_core::port::Clock> = clock.clone();
+    let wiring = fastwa_server::state::Wiring {
+        capacity: Arc::new(Capacity::new(fake_usage.clone())),
+        ..fastwa_server::state::Wiring::standard(&config, &store, &shared_clock)
+    };
+    let state = AppState::assemble(
+        config,
         store.clone(),
         protocol.clone(),
-        clock.clone(),
+        shared_clock,
+        wiring,
     )
     .await
     .unwrap();
-    state.capacity = Arc::new(Capacity::new(fake_usage.clone()));
     Rig {
         dir,
         store,
@@ -178,7 +188,7 @@ impl Rig {
     pub async fn working_session(&self, name: &str) {
         self.protocol.keep_events_open();
         let (status, body) = self
-            .post("/api/sessions", &json!({"name": name, "start": true}))
+            .post("/api/v1/sessions", &json!({"name": name, "start": true}))
             .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
         self.wait_working(name).await;
@@ -191,7 +201,7 @@ impl Rig {
                 .emit(&session, ProtocolEvent::Connected(Some(fixture_me())))
                 .await;
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            let (_, shown) = self.get(&format!("/api/sessions/{name}")).await;
+            let (_, shown) = self.get(&format!("/api/v1/sessions/{name}")).await;
             if shown["status"] == "WORKING" {
                 return;
             }
@@ -228,6 +238,37 @@ impl Rig {
     }
 }
 
+pub fn route_pairs(router: &Router) -> std::collections::BTreeSet<(String, String)> {
+    const FIELDS: [(&str, &str); 5] = [
+        ("get", "GET"),
+        ("post", "POST"),
+        ("put", "PUT"),
+        ("delete", "DELETE"),
+        ("patch", "PATCH"),
+    ];
+    let shown = format!("{router:?}");
+    let (method_table, path_table) = shown.split_once("node: Node").unwrap();
+    let mut paths: HashMap<&str, &str> = HashMap::new();
+    for chunk in path_table.split("RouteId(").skip(1) {
+        if let Some((id, rest)) = chunk.split_once("): \"") {
+            paths
+                .entry(id)
+                .or_insert_with(|| rest.split('"').next().unwrap());
+        }
+    }
+    let mut found = std::collections::BTreeSet::new();
+    for chunk in method_table.split("RouteId(").skip(1) {
+        let id = chunk.split(')').next().unwrap();
+        let path = paths[id];
+        for (field, method) in FIELDS {
+            if chunk.contains(&format!(" {field}: Route")) {
+                found.insert((method.to_owned(), path.to_owned()));
+            }
+        }
+    }
+    found
+}
+
 pub fn route_paths(router: &Router) -> Vec<String> {
     let shown = format!("{router:?}");
     let mut paths: Vec<String> = shown
@@ -251,11 +292,11 @@ pub async fn working_rig() -> Rig {
     .await;
     rig.protocol.keep_events_open();
     let (status, _) = rig
-        .post("/api/sessions", &json!({"name": "alpha", "start": true}))
+        .post("/api/v1/sessions", &json!({"name": "alpha", "start": true}))
         .await;
     assert_eq!(status, StatusCode::CREATED);
     for _ in 0..200 {
-        let (_, session) = rig.get("/api/sessions/alpha").await;
+        let (_, session) = rig.get("/api/v1/sessions/alpha").await;
         if session["status"] == "WORKING" {
             return rig;
         }

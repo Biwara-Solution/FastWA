@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::error::Error;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -9,10 +9,11 @@ use fastwa_core::domain::{ChatId, MessageId, MessageRef, SessionName};
 use fastwa_core::groups::{ChatAction, GroupInfo, GroupSetting, ParticipantOp, ParticipantResult};
 use fastwa_core::media::SpoolFiles;
 use fastwa_core::port::{
-    FailureReason, GroupMember, GroupRole, Me, MediaDownloader, MediaRef, Outbound, OutboundMedia,
-    PresenceState, Protocol, ProtocolError, ProtocolEvent, Redacted, SessionProxies, SignalState,
-    Spool, SpoolId,
+    AccountProtocol, FailureReason, GroupMember, GroupProtocol, GroupRole, Me, MediaDownloader,
+    MediaRef, Outbound, OutboundMedia, PresenceState, Protocol, ProtocolError, ProtocolEvent,
+    Redacted, SessionProxies, SignalState, Spool, SpoolId,
 };
+use fastwa_core::sync::locked;
 use tokio::sync::mpsc;
 use whatsapp_rust::http::UreqHttpClient;
 use whatsapp_rust::pair_code::PairCodeOptions;
@@ -40,6 +41,17 @@ use crate::transport::{Dialer, SessionTransport, TcpDialer};
 
 const EVENT_QUEUE: usize = 256;
 const UNLINK_WAIT: Duration = Duration::from_secs(10);
+pub const CALL_DEADLINE: Duration = Duration::from_secs(30);
+pub const UPLOAD_DEADLINE: Duration = Duration::from_secs(120);
+
+pub async fn within<T>(
+    limit: Duration,
+    call: impl std::future::Future<Output = Result<T, ProtocolError>>,
+) -> Result<T, ProtocolError> {
+    tokio::time::timeout(limit, call)
+        .await
+        .unwrap_or_else(|_| Err(ProtocolError::Failed("the call took too long".into())))
+}
 const WATCHED: [EventKind; 28] = [
     EventKind::PinUpdate,
     EventKind::MarkChatAsReadUpdate,
@@ -71,10 +83,6 @@ const WATCHED: [EventKind; 28] = [
     EventKind::StreamReplaced,
 ];
 
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 fn classify(error: &(dyn Error + 'static)) -> Option<ProtocolError> {
     if let Some(IqError::ServerError { code, .. }) = error.downcast_ref() {
         return Some(ProtocolError::Refused { code: *code });
@@ -89,7 +97,8 @@ fn classify(error: &(dyn Error + 'static)) -> Option<ProtocolError> {
     not_connected.then_some(ProtocolError::NotConnected)
 }
 
-fn failure(error: &(dyn Error + 'static)) -> ProtocolError {
+#[must_use]
+pub fn failure(error: &(dyn Error + 'static)) -> ProtocolError {
     std::iter::successors(Some(error), |&link| link.source())
         .find_map(classify)
         .unwrap_or_else(|| ProtocolError::Failed("request failed".into()))
@@ -338,15 +347,19 @@ impl Protocol for WhatsappProtocol {
         id: &MessageId,
         text: &str,
     ) -> Result<(), ProtocolError> {
-        self.client(session)?
-            .send_message_with_options(
-                jid(chat),
-                wa::Message::text(text),
-                SendOptions::default().with_message_id(id.as_str()),
-            )
-            .await
-            .map(drop)
-            .map_err(|error| failure(&error))
+        let client = self.client(session)?;
+        within(CALL_DEADLINE, async move {
+            client
+                .send_message_with_options(
+                    jid(chat),
+                    wa::Message::text(text),
+                    SendOptions::default().with_message_id(id.as_str()),
+                )
+                .await
+                .map(drop)
+                .map_err(|error| failure(&error))
+        })
+        .await
     }
 
     async fn send_media(
@@ -370,19 +383,25 @@ impl Protocol for WhatsappProtocol {
         .map_err(|_| ProtocolError::NotSent("could not stage the media".into()))??;
         let source = SpoolSource::new(Arc::clone(&media.spool), staged_file)
             .map_err(|_| ProtocolError::NotSent("could not stage the media".into()))?;
-        let uploaded = client
-            .upload_stream(source, info, media_type)
-            .await
-            .map_err(|_| ProtocolError::NotSent("could not upload the media".into()))?;
-        client
-            .send_message_with_options(
-                jid(chat),
-                message_for(media, uploaded),
-                SendOptions::default().with_message_id(id.as_str()),
-            )
-            .await
-            .map(drop)
-            .map_err(|error| failure(&error))
+        let uploaded = within(UPLOAD_DEADLINE, async {
+            client
+                .upload_stream(source, info, media_type)
+                .await
+                .map_err(|_| ProtocolError::NotSent("could not upload the media".into()))
+        })
+        .await?;
+        within(CALL_DEADLINE, async {
+            client
+                .send_message_with_options(
+                    jid(chat),
+                    message_for(media, uploaded),
+                    SendOptions::default().with_message_id(id.as_str()),
+                )
+                .await
+                .map(drop)
+                .map_err(|error| failure(&error))
+        })
+        .await
     }
 
     async fn send_content(
@@ -393,15 +412,18 @@ impl Protocol for WhatsappProtocol {
         message: &Outbound,
     ) -> Result<(), ProtocolError> {
         let client = self.client(session)?;
-        client
-            .send_message_with_options(
-                jid(chat),
-                message_of(message, client.pn().as_ref()),
-                SendOptions::default().with_message_id(id.as_str()),
-            )
-            .await
-            .map(drop)
-            .map_err(|error| failure(&error))
+        within(CALL_DEADLINE, async move {
+            client
+                .send_message_with_options(
+                    jid(chat),
+                    message_of(message, client.pn().as_ref()),
+                    SendOptions::default().with_message_id(id.as_str()),
+                )
+                .await
+                .map(drop)
+                .map_err(|error| failure(&error))
+        })
+        .await
     }
 
     async fn send_poll(
@@ -422,6 +444,228 @@ impl Protocol for WhatsappProtocol {
             .map_err(|_| ProtocolError::Failed("poll id is not valid".into()))
     }
 
+    async fn new_message_id(&self, session: &SessionName) -> Result<MessageId, ProtocolError> {
+        MessageId::try_from(self.client(session)?.generate_message_id())
+            .map_err(|_| ProtocolError::Failed("the message id is not valid".into()))
+    }
+
+    async fn react(
+        &self,
+        session: &SessionName,
+        target: &MessageRef,
+        emoji: &str,
+    ) -> Result<(), ProtocolError> {
+        self.client(session)?
+            .send_reaction(jid(&target.chat), key_of(target), emoji)
+            .await
+            .map(drop)
+            .map_err(|error| failure(&error))
+    }
+
+    async fn star(
+        &self,
+        session: &SessionName,
+        target: &MessageRef,
+        star: bool,
+    ) -> Result<(), ProtocolError> {
+        let client = self.client(session)?;
+        let actions = client.chat_actions();
+        let (chat, participant) = (jid(&target.chat), participant_of(target));
+        let outcome = if star {
+            actions
+                .star_message(
+                    &chat,
+                    participant.as_ref(),
+                    target.id.as_str(),
+                    target.from_me,
+                )
+                .await
+        } else {
+            actions
+                .unstar_message(
+                    &chat,
+                    participant.as_ref(),
+                    target.id.as_str(),
+                    target.from_me,
+                )
+                .await
+        };
+        outcome.map_err(|error| failure(&error))
+    }
+
+    async fn download_media(
+        &self,
+        session: &SessionName,
+        media: &MediaRef,
+        spool: &Arc<dyn Spool>,
+        file: SpoolId,
+    ) -> Result<(), ProtocolError> {
+        ClientDownloader(self.client(session)?)
+            .download(media, spool, file)
+            .await
+    }
+
+    async fn mark_seen(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        ids: &[MessageId],
+    ) -> Result<(), ProtocolError> {
+        let ids: Vec<&str> = ids.iter().map(MessageId::as_str).collect();
+        let client = self.client(session)?;
+        within(CALL_DEADLINE, async move {
+            client
+                .mark_as_read(&jid(chat), None, &ids)
+                .await
+                .map_err(|error| failure(error.as_ref()))
+        })
+        .await
+    }
+
+    async fn set_typing(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        typing: bool,
+    ) -> Result<(), ProtocolError> {
+        let client = self.client(session)?;
+        let state = client.chatstate();
+        let target = jid(chat);
+        within(CALL_DEADLINE, async {
+            if typing {
+                state.send_composing(&target).await
+            } else {
+                state.send_paused(&target).await
+            }
+            .map_err(|error| failure(&error))
+        })
+        .await
+    }
+
+    async fn edit(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+        text: &str,
+    ) -> Result<(), ProtocolError> {
+        let client = self.client(session)?;
+        within(CALL_DEADLINE, async move {
+            client
+                .edit_message(jid(chat), id.as_str(), wa::Message::text(text))
+                .await
+                .map(drop)
+                .map_err(|error| failure(&error))
+        })
+        .await
+    }
+
+    async fn delete(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+    ) -> Result<(), ProtocolError> {
+        let client = self.client(session)?;
+        within(CALL_DEADLINE, async move {
+            client
+                .revoke_message(jid(chat), id.as_str(), RevokeType::Sender)
+                .await
+                .map_err(|error| failure(&error))
+        })
+        .await
+    }
+
+    async fn number_exists(
+        &self,
+        session: &SessionName,
+        phone: &str,
+    ) -> Result<Option<ChatId>, ProtocolError> {
+        let client = self.client(session)?;
+        let found = client
+            .contacts()
+            .is_on_whatsapp(&[Jid::pn(phone)])
+            .await
+            .map_err(|error| failure(&error))?
+            .into_iter()
+            .find(|result| result.is_registered);
+        Ok(found.and_then(|result| {
+            let number = match result.pn_jid {
+                Some(pn) if result.jid.is_lid() => pn,
+                _ => result.jid,
+            };
+            chat_id(&number)
+        }))
+    }
+
+    async fn profile_picture_url(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+    ) -> Result<Option<String>, ProtocolError> {
+        let client = self.client(session)?;
+        let picture = client
+            .contacts()
+            .get_profile_picture(&jid(chat), false)
+            .await
+            .map_err(|error| failure(&error))?;
+        Ok(picture.map(|picture| picture.url))
+    }
+
+    async fn lookup_lid(
+        &self,
+        session: &SessionName,
+        id: &ChatId,
+    ) -> Result<Option<ChatId>, ProtocolError> {
+        let entry = self
+            .client(session)?
+            .get_lid_pn_entry(&jid(id))
+            .await
+            .map_err(|error| failure(error.as_ref()))?;
+        let counterpart = entry.map(|entry| {
+            if id.as_str().ends_with("@lid") {
+                format!("{}@c.us", entry.phone_number)
+            } else {
+                format!("{}@lid", entry.lid)
+            }
+        });
+        Ok(counterpart.and_then(|text| ChatId::try_from(text).ok()))
+    }
+
+    async fn subscribe_presence(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+    ) -> Result<(), ProtocolError> {
+        self.client(session)?
+            .presence()
+            .subscribe(jid(chat))
+            .await
+            .map_err(|error| failure(&error))
+    }
+
+    async fn request_pair_code(
+        &self,
+        session: &SessionName,
+        phone: &str,
+    ) -> Result<Redacted, ProtocolError> {
+        let code = self
+            .client(session)?
+            .pair_with_code(PairCodeOptions {
+                phone_number: phone.to_owned(),
+                ..PairCodeOptions::default()
+            })
+            .await
+            .map_err(|error| failure(&error))?;
+        let shown = code
+            .split_at_checked(4)
+            .map_or_else(|| code.clone(), |(head, tail)| format!("{head}-{tail}"));
+        Ok(Redacted::new(shown))
+    }
+}
+
+#[async_trait]
+impl GroupProtocol for WhatsappProtocol {
     async fn group_create(
         &self,
         session: &SessionName,
@@ -654,6 +898,54 @@ impl Protocol for WhatsappProtocol {
         Ok(results_of(changed))
     }
 
+    async fn group_picture_set(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        image: Option<&[u8]>,
+    ) -> Result<(), ProtocolError> {
+        let client = self.client(session)?;
+        let groups = client.groups();
+        match image {
+            Some(bytes) => groups
+                .set_profile_picture(jid(group), bytes.to_vec())
+                .await
+                .map(drop),
+            None => groups.remove_profile_picture(jid(group)).await.map(drop),
+        }
+        .map_err(|error| failure(&error))
+    }
+
+    async fn group_tag(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        tag: &str,
+    ) -> Result<(), ProtocolError> {
+        self.client(session)?
+            .groups()
+            .update_member_label(jid(group), tag)
+            .await
+            .map_err(|error| failure(&error))
+    }
+
+    async fn group_participants(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<Vec<GroupMember>, ProtocolError> {
+        let metadata = self
+            .client(session)?
+            .groups()
+            .get_metadata(&jid(group))
+            .await
+            .map_err(|error| failure(&error))?;
+        Ok(metadata.participants.iter().filter_map(member).collect())
+    }
+}
+
+#[async_trait]
+impl AccountProtocol for WhatsappProtocol {
     async fn profile_set_name(
         &self,
         session: &SessionName,
@@ -880,11 +1172,6 @@ impl Protocol for WhatsappProtocol {
             .map_err(|error| failure(&error))
     }
 
-    async fn new_message_id(&self, session: &SessionName) -> Result<MessageId, ProtocolError> {
-        MessageId::try_from(self.client(session)?.generate_message_id())
-            .map_err(|_| ProtocolError::Failed("the message id is not valid".into()))
-    }
-
     async fn status_text(
         &self,
         session: &SessionName,
@@ -926,37 +1213,6 @@ impl Protocol for WhatsappProtocol {
             .map_err(|error| failure(&error))
     }
 
-    async fn group_picture_set(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-        image: Option<&[u8]>,
-    ) -> Result<(), ProtocolError> {
-        let client = self.client(session)?;
-        let groups = client.groups();
-        match image {
-            Some(bytes) => groups
-                .set_profile_picture(jid(group), bytes.to_vec())
-                .await
-                .map(drop),
-            None => groups.remove_profile_picture(jid(group)).await.map(drop),
-        }
-        .map_err(|error| failure(&error))
-    }
-
-    async fn group_tag(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-        tag: &str,
-    ) -> Result<(), ProtocolError> {
-        self.client(session)?
-            .groups()
-            .update_member_label(jid(group), tag)
-            .await
-            .map_err(|error| failure(&error))
-    }
-
     async fn label_save(
         &self,
         session: &SessionName,
@@ -995,218 +1251,5 @@ impl Protocol for WhatsappProtocol {
             labels.remove_chat_label(label, &target).await
         }
         .map_err(|error| failure(&error))
-    }
-
-    async fn react(
-        &self,
-        session: &SessionName,
-        target: &MessageRef,
-        emoji: &str,
-    ) -> Result<(), ProtocolError> {
-        self.client(session)?
-            .send_reaction(jid(&target.chat), key_of(target), emoji)
-            .await
-            .map(drop)
-            .map_err(|error| failure(&error))
-    }
-
-    async fn star(
-        &self,
-        session: &SessionName,
-        target: &MessageRef,
-        star: bool,
-    ) -> Result<(), ProtocolError> {
-        let client = self.client(session)?;
-        let actions = client.chat_actions();
-        let (chat, participant) = (jid(&target.chat), participant_of(target));
-        let outcome = if star {
-            actions
-                .star_message(
-                    &chat,
-                    participant.as_ref(),
-                    target.id.as_str(),
-                    target.from_me,
-                )
-                .await
-        } else {
-            actions
-                .unstar_message(
-                    &chat,
-                    participant.as_ref(),
-                    target.id.as_str(),
-                    target.from_me,
-                )
-                .await
-        };
-        outcome.map_err(|error| failure(&error))
-    }
-
-    async fn download_media(
-        &self,
-        session: &SessionName,
-        media: &MediaRef,
-        spool: &Arc<dyn Spool>,
-        file: SpoolId,
-    ) -> Result<(), ProtocolError> {
-        ClientDownloader(self.client(session)?)
-            .download(media, spool, file)
-            .await
-    }
-
-    async fn mark_seen(
-        &self,
-        session: &SessionName,
-        chat: &ChatId,
-        ids: &[MessageId],
-    ) -> Result<(), ProtocolError> {
-        let ids: Vec<&str> = ids.iter().map(MessageId::as_str).collect();
-        self.client(session)?
-            .mark_as_read(&jid(chat), None, &ids)
-            .await
-            .map_err(|error| failure(error.as_ref()))
-    }
-
-    async fn set_typing(
-        &self,
-        session: &SessionName,
-        chat: &ChatId,
-        typing: bool,
-    ) -> Result<(), ProtocolError> {
-        let client = self.client(session)?;
-        let state = client.chatstate();
-        let target = jid(chat);
-        if typing {
-            state.send_composing(&target).await
-        } else {
-            state.send_paused(&target).await
-        }
-        .map_err(|error| failure(&error))
-    }
-
-    async fn edit(
-        &self,
-        session: &SessionName,
-        chat: &ChatId,
-        id: &MessageId,
-        text: &str,
-    ) -> Result<(), ProtocolError> {
-        self.client(session)?
-            .edit_message(jid(chat), id.as_str(), wa::Message::text(text))
-            .await
-            .map(drop)
-            .map_err(|error| failure(&error))
-    }
-
-    async fn delete(
-        &self,
-        session: &SessionName,
-        chat: &ChatId,
-        id: &MessageId,
-    ) -> Result<(), ProtocolError> {
-        self.client(session)?
-            .revoke_message(jid(chat), id.as_str(), RevokeType::Sender)
-            .await
-            .map_err(|error| failure(&error))
-    }
-
-    async fn number_exists(
-        &self,
-        session: &SessionName,
-        phone: &str,
-    ) -> Result<Option<ChatId>, ProtocolError> {
-        let client = self.client(session)?;
-        let found = client
-            .contacts()
-            .is_on_whatsapp(&[Jid::pn(phone)])
-            .await
-            .map_err(|error| failure(&error))?
-            .into_iter()
-            .find(|result| result.is_registered);
-        Ok(found.and_then(|result| {
-            let number = match result.pn_jid {
-                Some(pn) if result.jid.is_lid() => pn,
-                _ => result.jid,
-            };
-            chat_id(&number)
-        }))
-    }
-
-    async fn profile_picture_url(
-        &self,
-        session: &SessionName,
-        chat: &ChatId,
-    ) -> Result<Option<String>, ProtocolError> {
-        let client = self.client(session)?;
-        let picture = client
-            .contacts()
-            .get_profile_picture(&jid(chat), false)
-            .await
-            .map_err(|error| failure(&error))?;
-        Ok(picture.map(|picture| picture.url))
-    }
-
-    async fn lookup_lid(
-        &self,
-        session: &SessionName,
-        id: &ChatId,
-    ) -> Result<Option<ChatId>, ProtocolError> {
-        let entry = self
-            .client(session)?
-            .get_lid_pn_entry(&jid(id))
-            .await
-            .map_err(|error| failure(error.as_ref()))?;
-        let counterpart = entry.map(|entry| {
-            if id.as_str().ends_with("@lid") {
-                format!("{}@c.us", entry.phone_number)
-            } else {
-                format!("{}@lid", entry.lid)
-            }
-        });
-        Ok(counterpart.and_then(|text| ChatId::try_from(text).ok()))
-    }
-
-    async fn group_participants(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-    ) -> Result<Vec<GroupMember>, ProtocolError> {
-        let metadata = self
-            .client(session)?
-            .groups()
-            .get_metadata(&jid(group))
-            .await
-            .map_err(|error| failure(&error))?;
-        Ok(metadata.participants.iter().filter_map(member).collect())
-    }
-
-    async fn subscribe_presence(
-        &self,
-        session: &SessionName,
-        chat: &ChatId,
-    ) -> Result<(), ProtocolError> {
-        self.client(session)?
-            .presence()
-            .subscribe(jid(chat))
-            .await
-            .map_err(|error| failure(&error))
-    }
-
-    async fn request_pair_code(
-        &self,
-        session: &SessionName,
-        phone: &str,
-    ) -> Result<Redacted, ProtocolError> {
-        let code = self
-            .client(session)?
-            .pair_with_code(PairCodeOptions {
-                phone_number: phone.to_owned(),
-                ..PairCodeOptions::default()
-            })
-            .await
-            .map_err(|error| failure(&error))?;
-        let shown = code
-            .split_at_checked(4)
-            .map_or_else(|| code.clone(), |(head, tail)| format!("{head}-{tail}"));
-        Ok(Redacted::new(shown))
     }
 }

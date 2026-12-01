@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
-use std::io::{Cursor, Read};
+use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -11,11 +11,11 @@ use fastwa_core::domain::{ChatId, MessageId, MessageRef, SessionName, SessionSta
 use fastwa_core::groups::{ChatAction, GroupInfo, GroupSetting, ParticipantOp, ParticipantResult};
 use fastwa_core::media::MediaKind;
 use fastwa_core::port::{
-    Clock, Content, ConvertError, Converter, FailureReason, GroupMember, GroupRole, Idempotency,
-    Me, MediaRef, Outbound, OutboundMedia, Outbox, OutboxEntry, OutboxEvent, PresenceState,
-    Protocol, ProtocolError, ProtocolEvent, Redacted, Reservation, ResourceStats, ResourceUsage,
-    SendKey, SendRecord, SendState, SessionRecord, SessionStore, Spool, SpoolError, SpoolId,
-    StateOp, StatsError, StoreError, UnixMillis,
+    AccountProtocol, Clock, Content, FailureReason, GroupMember, GroupProtocol, GroupRole, Me,
+    MediaRef, Outbound, OutboundMedia, Outbox, OutboxEntry, OutboxEvent, OutboxQueue,
+    PresenceState, Protocol, ProtocolError, ProtocolEvent, RecentMessage, Redacted, ResourceStats,
+    ResourceUsage, SessionRecord, SessionStore, Spool, SpoolError, SpoolId, StateOp, StatsError,
+    StoreError, UnixMillis,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -233,6 +233,7 @@ pub struct FakeProtocol {
     lids: Mutex<HashMap<String, ChatId>>,
     groups: Mutex<HashMap<String, Vec<GroupMember>>>,
     refuse_code: Mutex<Option<u16>>,
+    disconnected: AtomicBool,
     pair_code: Mutex<String>,
     keep_open: AtomicBool,
     logout_fails: AtomicBool,
@@ -241,6 +242,7 @@ pub struct FakeProtocol {
     open_events: Mutex<HashMap<SessionName, mpsc::Sender<ProtocolEvent>>>,
     start_gate: watch::Sender<bool>,
     stop_gate: watch::Sender<bool>,
+    stop_delay: Mutex<Duration>,
     starts_in_flight: AtomicUsize,
     peak_starts_in_flight: AtomicUsize,
 }
@@ -258,6 +260,7 @@ impl FakeProtocol {
             lids: Mutex::new(HashMap::new()),
             groups: Mutex::new(HashMap::new()),
             refuse_code: Mutex::new(None),
+            disconnected: AtomicBool::new(false),
             pair_code: Mutex::new("ABCD-EFGH".to_owned()),
             keep_open: AtomicBool::new(false),
             logout_fails: AtomicBool::new(false),
@@ -266,6 +269,7 @@ impl FakeProtocol {
             open_events: Mutex::new(HashMap::new()),
             start_gate: watch::channel(true).0,
             stop_gate: watch::channel(true).0,
+            stop_delay: Mutex::new(Duration::ZERO),
             starts_in_flight: AtomicUsize::new(0),
             peak_starts_in_flight: AtomicUsize::new(0),
         }
@@ -314,6 +318,10 @@ impl FakeProtocol {
         self.start_gate.send_replace(true);
     }
 
+    pub fn slow_stops(&self, delay: Duration) {
+        *locked(&self.stop_delay) = delay;
+    }
+
     pub fn hold_stops(&self) {
         self.stop_gate.send_replace(false);
     }
@@ -358,6 +366,10 @@ impl FakeProtocol {
         locked(&self.lids).insert(id.as_str().to_owned(), counterpart);
     }
 
+    pub fn disconnect_every_call(&self) {
+        self.disconnected.store(true, Ordering::SeqCst);
+    }
+
     pub fn know_group(&self, group: &ChatId, members: Vec<GroupMember>) {
         locked(&self.groups).insert(group.as_str().to_owned(), members);
     }
@@ -383,6 +395,9 @@ impl FakeProtocol {
     fn record(&self, call: Call) -> Result<(), ProtocolError> {
         if !self.discard_calls.load(Ordering::SeqCst) {
             locked(&self.calls).push(call);
+        }
+        if self.disconnected.load(Ordering::SeqCst) {
+            return Err(ProtocolError::NotConnected);
         }
         match *locked(&self.refuse_code) {
             Some(code) => Err(ProtocolError::Refused { code }),
@@ -438,6 +453,10 @@ impl Protocol for FakeProtocol {
     async fn stop(&self, session: &SessionName) -> Result<(), ProtocolError> {
         self.record(Call::Stop(session.clone()))?;
         let _ = self.stop_gate.subscribe().wait_for(|open| *open).await;
+        let delay = *locked(&self.stop_delay);
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         Ok(())
     }
 
@@ -497,332 +516,9 @@ impl Protocol for FakeProtocol {
         Ok(MessageId::try_from("3EB0POLLFAKE000001").unwrap())
     }
 
-    async fn group_create(
-        &self,
-        session: &SessionName,
-        name: &str,
-        participants: &[ChatId],
-    ) -> Result<GroupInfo, ProtocolError> {
-        self.group_call(session, format!("create {name} {}", participants.len()))?;
-        Ok(fixture_group())
-    }
-
-    async fn group_list(&self, session: &SessionName) -> Result<Vec<GroupInfo>, ProtocolError> {
-        self.group_call(session, "list".to_owned())?;
-        Ok(vec![fixture_group()])
-    }
-
-    async fn group_get(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-    ) -> Result<GroupInfo, ProtocolError> {
-        self.group_call(session, format!("get {group}"))?;
-        Ok(fixture_group())
-    }
-
-    async fn group_leave(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-    ) -> Result<(), ProtocolError> {
-        self.group_call(session, format!("leave {group}"))
-    }
-
-    async fn group_set_subject(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-        subject: &str,
-    ) -> Result<(), ProtocolError> {
-        self.group_call(session, format!("subject {group} {subject}"))
-    }
-
-    async fn group_set_description(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-        description: &str,
-    ) -> Result<(), ProtocolError> {
-        self.group_call(session, format!("description {group} {description}"))
-    }
-
-    async fn group_invite_code(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-        reset: bool,
-    ) -> Result<Redacted, ProtocolError> {
-        self.group_call(session, format!("invite {group} reset={reset}"))?;
-        Ok(Redacted::new(
-            "https://chat.whatsapp.com/FAKECODE".to_owned(),
-        ))
-    }
-
-    async fn group_join(&self, session: &SessionName, code: &str) -> Result<ChatId, ProtocolError> {
-        self.group_call(session, format!("join {code}"))?;
-        Ok(ChatId::try_from(GROUP_ID).unwrap())
-    }
-
-    async fn group_join_info(
-        &self,
-        session: &SessionName,
-        code: &str,
-    ) -> Result<GroupInfo, ProtocolError> {
-        self.group_call(session, format!("join-info {code}"))?;
-        Ok(fixture_group())
-    }
-
-    async fn group_change_members(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-        op: ParticipantOp,
-        ids: &[ChatId],
-    ) -> Result<Vec<ParticipantResult>, ProtocolError> {
-        self.group_call(session, format!("{op:?} {group} {}", ids.len()))?;
-        Ok(ids
-            .iter()
-            .map(|id| ParticipantResult {
-                id: id.clone(),
-                error: None,
-            })
-            .collect())
-    }
-
-    async fn group_set(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-        setting: GroupSetting,
-        value: bool,
-    ) -> Result<(), ProtocolError> {
-        self.group_call(session, format!("set {setting:?} {group} {value}"))
-    }
-
-    async fn group_join_requests(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-    ) -> Result<Vec<ChatId>, ProtocolError> {
-        self.group_call(session, format!("requests {group}"))?;
-        Ok(vec![ChatId::try_from("628000000003@c.us").unwrap()])
-    }
-
-    async fn group_decide_requests(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-        approve: bool,
-        ids: &[ChatId],
-    ) -> Result<Vec<ParticipantResult>, ProtocolError> {
-        self.group_call(session, format!("decide {group} {approve} {}", ids.len()))?;
-        Ok(ids
-            .iter()
-            .map(|id| ParticipantResult {
-                id: id.clone(),
-                error: None,
-            })
-            .collect())
-    }
-
-    async fn profile_set_name(
-        &self,
-        session: &SessionName,
-        name: &str,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("name {name}"))
-    }
-
-    async fn profile_set_about(
-        &self,
-        session: &SessionName,
-        about: &str,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("about {about}"))
-    }
-
-    async fn profile_set_picture(
-        &self,
-        session: &SessionName,
-        image: Option<&[u8]>,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("picture {}", image.map_or(0, <[u8]>::len)))
-    }
-
-    async fn set_presence(
-        &self,
-        session: &SessionName,
-        chat: Option<&ChatId>,
-        state: PresenceState,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(
-            session,
-            format!("presence {state:?} {}", chat.map_or("-", ChatId::as_str)),
-        )
-    }
-
-    async fn chat_action(
-        &self,
-        session: &SessionName,
-        chat: &ChatId,
-        action: ChatAction,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("chat {action:?} {chat}"))
-    }
-
-    async fn contact_block(
-        &self,
-        session: &SessionName,
-        contact: &ChatId,
-        block: bool,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("block {contact} {block}"))
-    }
-
-    async fn contact_about(
-        &self,
-        session: &SessionName,
-        contact: &ChatId,
-    ) -> Result<Option<Redacted>, ProtocolError> {
-        self.account_call(session, format!("about-of {contact}"))?;
-        Ok(Some(Redacted::new("Hey there".to_owned())))
-    }
-
-    async fn contact_save(
-        &self,
-        session: &SessionName,
-        contact: &ChatId,
-        name: &str,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("save {contact} {name}"))
-    }
-
-    async fn channel_list(&self, session: &SessionName) -> Result<Vec<ChannelInfo>, ProtocolError> {
-        self.account_call(session, "channels".to_owned())?;
-        Ok(vec![fixture_channel()])
-    }
-
-    async fn channel_get(
-        &self,
-        session: &SessionName,
-        channel: &ChatId,
-    ) -> Result<ChannelInfo, ProtocolError> {
-        self.account_call(session, format!("channel {channel}"))?;
-        Ok(fixture_channel())
-    }
-
-    async fn channel_create(
-        &self,
-        session: &SessionName,
-        name: &str,
-        description: Option<&str>,
-    ) -> Result<ChannelInfo, ProtocolError> {
-        self.account_call(
-            session,
-            format!("channel-create {name} {}", description.unwrap_or("-")),
-        )?;
-        Ok(fixture_channel())
-    }
-
-    async fn channel_follow(
-        &self,
-        session: &SessionName,
-        channel: &ChatId,
-        follow: bool,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("follow {channel} {follow}"))
-    }
-
-    async fn channel_mute(
-        &self,
-        session: &SessionName,
-        channel: &ChatId,
-        mute: bool,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("mute {channel} {mute}"))
-    }
-
-    async fn call_reject(
-        &self,
-        session: &SessionName,
-        from: &ChatId,
-        call_id: &str,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("reject-call {from} {call_id}"))
-    }
-
     async fn new_message_id(&self, session: &SessionName) -> Result<MessageId, ProtocolError> {
         self.account_call(session, "new-id".to_owned())?;
         Ok(MessageId::try_from("3EB0NEWID000000001").unwrap())
-    }
-
-    async fn status_text(
-        &self,
-        session: &SessionName,
-        text: &str,
-        background_argb: u32,
-        recipients: &[ChatId],
-    ) -> Result<MessageId, ProtocolError> {
-        self.account_call(
-            session,
-            format!("status {text} {background_argb:08x} {}", recipients.len()),
-        )?;
-        Ok(MessageId::try_from("3EB0STATUS00000001").unwrap())
-    }
-
-    async fn status_delete(
-        &self,
-        session: &SessionName,
-        id: &MessageId,
-        recipients: &[ChatId],
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("status-delete {id} {}", recipients.len()))
-    }
-
-    async fn group_picture_set(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-        image: Option<&[u8]>,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(
-            session,
-            format!("group-picture {group} {}", image.map_or(0, <[u8]>::len)),
-        )
-    }
-
-    async fn group_tag(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-        tag: &str,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("group-tag {group} {tag}"))
-    }
-
-    async fn label_save(
-        &self,
-        session: &SessionName,
-        id: &str,
-        name: &str,
-        color: i32,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("label {id} {name} {color}"))
-    }
-
-    async fn label_delete(&self, session: &SessionName, id: &str) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("label-delete {id}"))
-    }
-
-    async fn label_chat(
-        &self,
-        session: &SessionName,
-        label: &str,
-        chat: &ChatId,
-        on: bool,
-    ) -> Result<(), ProtocolError> {
-        self.account_call(session, format!("label-chat {label} {chat} {on}"))
     }
 
     async fn react(
@@ -993,21 +689,6 @@ impl Protocol for FakeProtocol {
         Ok(locked(&self.lids).get(id.as_str()).cloned())
     }
 
-    async fn group_participants(
-        &self,
-        session: &SessionName,
-        group: &ChatId,
-    ) -> Result<Vec<GroupMember>, ProtocolError> {
-        self.record(Call::GroupParticipants {
-            session: session.clone(),
-            group: group.clone(),
-        })?;
-        Ok(locked(&self.groups)
-            .get(group.as_str())
-            .cloned()
-            .unwrap_or_default())
-    }
-
     async fn subscribe_presence(
         &self,
         session: &SessionName,
@@ -1032,6 +713,350 @@ impl Protocol for FakeProtocol {
     }
 }
 
+#[async_trait]
+impl GroupProtocol for FakeProtocol {
+    async fn group_create(
+        &self,
+        session: &SessionName,
+        name: &str,
+        participants: &[ChatId],
+    ) -> Result<GroupInfo, ProtocolError> {
+        self.group_call(session, format!("create {name} {}", participants.len()))?;
+        Ok(fixture_group())
+    }
+
+    async fn group_list(&self, session: &SessionName) -> Result<Vec<GroupInfo>, ProtocolError> {
+        self.group_call(session, "list".to_owned())?;
+        Ok(vec![fixture_group()])
+    }
+
+    async fn group_get(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<GroupInfo, ProtocolError> {
+        self.group_call(session, format!("get {group}"))?;
+        Ok(fixture_group())
+    }
+
+    async fn group_leave(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<(), ProtocolError> {
+        self.group_call(session, format!("leave {group}"))
+    }
+
+    async fn group_set_subject(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        subject: &str,
+    ) -> Result<(), ProtocolError> {
+        self.group_call(session, format!("subject {group} {subject}"))
+    }
+
+    async fn group_set_description(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        description: &str,
+    ) -> Result<(), ProtocolError> {
+        self.group_call(session, format!("description {group} {description}"))
+    }
+
+    async fn group_invite_code(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        reset: bool,
+    ) -> Result<Redacted, ProtocolError> {
+        self.group_call(session, format!("invite {group} reset={reset}"))?;
+        Ok(Redacted::new(
+            "https://chat.whatsapp.com/FAKECODE".to_owned(),
+        ))
+    }
+
+    async fn group_join(&self, session: &SessionName, code: &str) -> Result<ChatId, ProtocolError> {
+        self.group_call(session, format!("join {code}"))?;
+        Ok(ChatId::try_from(GROUP_ID).unwrap())
+    }
+
+    async fn group_join_info(
+        &self,
+        session: &SessionName,
+        code: &str,
+    ) -> Result<GroupInfo, ProtocolError> {
+        self.group_call(session, format!("join-info {code}"))?;
+        Ok(fixture_group())
+    }
+
+    async fn group_change_members(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        op: ParticipantOp,
+        ids: &[ChatId],
+    ) -> Result<Vec<ParticipantResult>, ProtocolError> {
+        self.group_call(session, format!("{op:?} {group} {}", ids.len()))?;
+        Ok(ids
+            .iter()
+            .map(|id| ParticipantResult {
+                id: id.clone(),
+                error: None,
+            })
+            .collect())
+    }
+
+    async fn group_set(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        setting: GroupSetting,
+        value: bool,
+    ) -> Result<(), ProtocolError> {
+        self.group_call(session, format!("set {setting:?} {group} {value}"))
+    }
+
+    async fn group_join_requests(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<Vec<ChatId>, ProtocolError> {
+        self.group_call(session, format!("requests {group}"))?;
+        Ok(vec![ChatId::try_from("628000000003@c.us").unwrap()])
+    }
+
+    async fn group_decide_requests(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        approve: bool,
+        ids: &[ChatId],
+    ) -> Result<Vec<ParticipantResult>, ProtocolError> {
+        self.group_call(session, format!("decide {group} {approve} {}", ids.len()))?;
+        Ok(ids
+            .iter()
+            .map(|id| ParticipantResult {
+                id: id.clone(),
+                error: None,
+            })
+            .collect())
+    }
+
+    async fn group_picture_set(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        image: Option<&[u8]>,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(
+            session,
+            format!("group-picture {group} {}", image.map_or(0, <[u8]>::len)),
+        )
+    }
+
+    async fn group_tag(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+        tag: &str,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("group-tag {group} {tag}"))
+    }
+
+    async fn group_participants(
+        &self,
+        session: &SessionName,
+        group: &ChatId,
+    ) -> Result<Vec<GroupMember>, ProtocolError> {
+        self.record(Call::GroupParticipants {
+            session: session.clone(),
+            group: group.clone(),
+        })?;
+        Ok(locked(&self.groups)
+            .get(group.as_str())
+            .cloned()
+            .unwrap_or_default())
+    }
+}
+
+#[async_trait]
+impl AccountProtocol for FakeProtocol {
+    async fn profile_set_name(
+        &self,
+        session: &SessionName,
+        name: &str,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("name {name}"))
+    }
+
+    async fn profile_set_about(
+        &self,
+        session: &SessionName,
+        about: &str,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("about {about}"))
+    }
+
+    async fn profile_set_picture(
+        &self,
+        session: &SessionName,
+        image: Option<&[u8]>,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("picture {}", image.map_or(0, <[u8]>::len)))
+    }
+
+    async fn set_presence(
+        &self,
+        session: &SessionName,
+        chat: Option<&ChatId>,
+        state: PresenceState,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(
+            session,
+            format!("presence {state:?} {}", chat.map_or("-", ChatId::as_str)),
+        )
+    }
+
+    async fn chat_action(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        action: ChatAction,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("chat {action:?} {chat}"))
+    }
+
+    async fn contact_block(
+        &self,
+        session: &SessionName,
+        contact: &ChatId,
+        block: bool,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("block {contact} {block}"))
+    }
+
+    async fn contact_about(
+        &self,
+        session: &SessionName,
+        contact: &ChatId,
+    ) -> Result<Option<Redacted>, ProtocolError> {
+        self.account_call(session, format!("about-of {contact}"))?;
+        Ok(Some(Redacted::new("Hey there".to_owned())))
+    }
+
+    async fn contact_save(
+        &self,
+        session: &SessionName,
+        contact: &ChatId,
+        name: &str,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("save {contact} {name}"))
+    }
+
+    async fn channel_list(&self, session: &SessionName) -> Result<Vec<ChannelInfo>, ProtocolError> {
+        self.account_call(session, "channels".to_owned())?;
+        Ok(vec![fixture_channel()])
+    }
+
+    async fn channel_get(
+        &self,
+        session: &SessionName,
+        channel: &ChatId,
+    ) -> Result<ChannelInfo, ProtocolError> {
+        self.account_call(session, format!("channel {channel}"))?;
+        Ok(fixture_channel())
+    }
+
+    async fn channel_create(
+        &self,
+        session: &SessionName,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<ChannelInfo, ProtocolError> {
+        self.account_call(
+            session,
+            format!("channel-create {name} {}", description.unwrap_or("-")),
+        )?;
+        Ok(fixture_channel())
+    }
+
+    async fn channel_follow(
+        &self,
+        session: &SessionName,
+        channel: &ChatId,
+        follow: bool,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("follow {channel} {follow}"))
+    }
+
+    async fn channel_mute(
+        &self,
+        session: &SessionName,
+        channel: &ChatId,
+        mute: bool,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("mute {channel} {mute}"))
+    }
+
+    async fn call_reject(
+        &self,
+        session: &SessionName,
+        from: &ChatId,
+        call_id: &str,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("reject-call {from} {call_id}"))
+    }
+
+    async fn status_text(
+        &self,
+        session: &SessionName,
+        text: &str,
+        background_argb: u32,
+        recipients: &[ChatId],
+    ) -> Result<MessageId, ProtocolError> {
+        self.account_call(
+            session,
+            format!("status {text} {background_argb:08x} {}", recipients.len()),
+        )?;
+        Ok(MessageId::try_from("3EB0STATUS00000001").unwrap())
+    }
+
+    async fn status_delete(
+        &self,
+        session: &SessionName,
+        id: &MessageId,
+        recipients: &[ChatId],
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("status-delete {id} {}", recipients.len()))
+    }
+
+    async fn label_save(
+        &self,
+        session: &SessionName,
+        id: &str,
+        name: &str,
+        color: i32,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("label {id} {name} {color}"))
+    }
+
+    async fn label_delete(&self, session: &SessionName, id: &str) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("label-delete {id}"))
+    }
+
+    async fn label_chat(
+        &self,
+        session: &SessionName,
+        label: &str,
+        chat: &ChatId,
+        on: bool,
+    ) -> Result<(), ProtocolError> {
+        self.account_call(session, format!("label-chat {label} {chat} {on}"))
+    }
+}
+
 type Identity = (Option<Me>, Option<FailureReason>);
 
 #[derive(Default)]
@@ -1040,9 +1065,40 @@ pub struct FakeSessionStore {
     identities: Mutex<BTreeMap<String, Identity>>,
     status_history: Mutex<Vec<SessionStatus>>,
     failing_writes: AtomicUsize,
+    outbox: Option<Arc<FakeOutbox>>,
+    held_name: Mutex<Option<String>>,
+    released: tokio::sync::Notify,
 }
 
 impl FakeSessionStore {
+    pub fn hold_state_of(&self, name: &str) {
+        *locked(&self.held_name) = Some(name.to_owned());
+    }
+
+    pub fn release_state(&self) {
+        *locked(&self.held_name) = None;
+        self.released.notify_waiters();
+    }
+
+    async fn wait_while_held(&self, name: &SessionName) {
+        loop {
+            let mut released = std::pin::pin!(self.released.notified());
+            released.as_mut().enable();
+            if locked(&self.held_name).as_deref() != Some(name.as_str()) {
+                return;
+            }
+            released.await;
+        }
+    }
+
+    #[must_use]
+    pub fn with_outbox(outbox: Arc<FakeOutbox>) -> Self {
+        Self {
+            outbox: Some(outbox),
+            ..Self::default()
+        }
+    }
+
     pub fn fail_next_writes(&self, count: usize) {
         self.failing_writes.store(count, Ordering::SeqCst);
     }
@@ -1102,6 +1158,27 @@ impl SessionStore for FakeSessionStore {
         }
     }
 
+    async fn set_state(
+        &self,
+        name: &SessionName,
+        status: SessionStatus,
+        me: Option<&Me>,
+        reason: Option<FailureReason>,
+        events: Vec<OutboxEvent>,
+        now: UnixMillis,
+    ) -> Result<(), StoreError> {
+        self.wait_while_held(name).await;
+        self.set_status(name, status).await?;
+        self.set_me(name, me).await?;
+        self.set_reason(name, reason).await?;
+        if let Some(outbox) = &self.outbox
+            && !events.is_empty()
+        {
+            outbox.commit(name, Vec::new(), events, now).await?;
+        }
+        Ok(())
+    }
+
     async fn set_me(&self, name: &SessionName, me: Option<&Me>) -> Result<(), StoreError> {
         locked(&self.identities)
             .entry(name.as_str().to_owned())
@@ -1145,10 +1222,16 @@ pub struct FakeOutbox {
     dead: Mutex<Vec<OutboxEntry>>,
     released: Mutex<Vec<String>>,
     failing_releases: AtomicUsize,
+    failing_commits: AtomicUsize,
     next_id: AtomicU64,
+    held_keys: Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl FakeOutbox {
+    pub fn fail_next_commits(&self, count: usize) {
+        self.failing_commits.store(count, Ordering::SeqCst);
+    }
+
     pub fn fail_next_releases(&self, count: usize) {
         self.failing_releases.store(count, Ordering::SeqCst);
     }
@@ -1178,7 +1261,17 @@ impl Outbox for FakeOutbox {
         events: Vec<OutboxEvent>,
         now: UnixMillis,
     ) -> Result<(), StoreError> {
+        if self.failing_commits.load(Ordering::SeqCst) > 0 {
+            self.failing_commits.fetch_sub(1, Ordering::SeqCst);
+            return Err(StoreError::Failed("commit refused".into()));
+        }
         for event in events {
+            let known = locked(&self.entries)
+                .iter()
+                .any(|entry| entry.event.session == event.session && entry.event.key == event.key);
+            if known {
+                continue;
+            }
             let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
             locked(&self.entries).push(OutboxEntry {
                 id,
@@ -1196,21 +1289,32 @@ impl Outbox for FakeOutbox {
         session: &SessionName,
         ops: Vec<StateOp>,
         events: Vec<(OutboxEvent, bool)>,
+        _recent: Vec<(ChatId, RecentMessage)>,
         now: UnixMillis,
     ) -> Result<Vec<String>, StoreError> {
-        let keys = events.iter().map(|(event, _)| event.key.clone()).collect();
-        let events = events.into_iter().map(|(event, _)| event).collect();
-        self.commit(session, ops, events, now).await?;
-        Ok(keys)
+        let mut inserted = Vec::new();
+        for (event, held) in events {
+            let before = locked(&self.entries).len();
+            let (name, key) = (event.session.clone(), event.key.clone());
+            self.commit(session, ops.clone(), vec![event], now).await?;
+            if locked(&self.entries).len() > before {
+                if held {
+                    locked(&self.held_keys).insert(format!("{name}\0{key}"));
+                }
+                inserted.push(key);
+            }
+        }
+        Ok(inserted)
     }
 
     async fn release(
         &self,
-        _session: &SessionName,
+        session: &SessionName,
         key: &str,
         _body: Redacted,
         _now: UnixMillis,
     ) -> Result<(), StoreError> {
+        locked(&self.held_keys).remove(&format!("{session}\0{key}"));
         if self.failing_releases.load(Ordering::SeqCst) > 0 {
             self.failing_releases.fetch_sub(1, Ordering::SeqCst);
             return Err(StoreError::Failed("release refused".into()));
@@ -1218,18 +1322,48 @@ impl Outbox for FakeOutbox {
         locked(&self.released).push(key.to_owned());
         Ok(())
     }
+}
 
-    async fn due(
+#[async_trait]
+impl OutboxQueue for FakeOutbox {
+    async fn due_excluding(
         &self,
         now: UnixMillis,
         per_session: usize,
+        limit: usize,
+        in_flight: &[u64],
     ) -> Result<Vec<OutboxEntry>, StoreError> {
-        Ok(locked(&self.entries)
-            .iter()
-            .filter(|entry| entry.due_at <= now)
-            .take(per_session)
-            .cloned()
-            .collect())
+        let held = locked(&self.held_keys).clone();
+        let mut chats = std::collections::BTreeSet::new();
+        let mut taken: HashMap<String, usize> = HashMap::new();
+        let mut due = Vec::new();
+        for entry in locked(&self.entries).iter() {
+            let lane = (
+                entry.event.session.as_str().to_owned(),
+                entry
+                    .event
+                    .chat
+                    .as_ref()
+                    .map(|chat| chat.as_str().to_owned()),
+            );
+            if !chats.insert(lane) {
+                continue;
+            }
+            let hidden = held.contains(&format!("{}\0{}", entry.event.session, entry.event.key));
+            let count = taken
+                .entry(entry.event.session.as_str().to_owned())
+                .or_default();
+            if !hidden
+                && entry.due_at <= now
+                && *count < per_session
+                && !in_flight.contains(&entry.id)
+                && due.len() < limit
+            {
+                *count += 1;
+                due.push(entry.clone());
+            }
+        }
+        Ok(due)
     }
 
     async fn compact(
@@ -1262,174 +1396,6 @@ impl Outbox for FakeOutbox {
             locked(&self.dead).push(entries.remove(position));
         }
         Ok(())
-    }
-}
-
-fn fake_key(key: &SendKey) -> (String, String, String) {
-    (key.key_id.clone(), key.session.to_string(), key.key.clone())
-}
-
-#[derive(Default)]
-pub struct FakeIdempotency {
-    records: Mutex<BTreeMap<(String, String, String), SendRecord>>,
-}
-
-#[async_trait]
-impl Idempotency for FakeIdempotency {
-    async fn begin(
-        &self,
-        key: &SendKey,
-        message_id: &MessageId,
-        request: Option<&Redacted>,
-        now: UnixMillis,
-    ) -> Result<Reservation, StoreError> {
-        let mut records = locked(&self.records);
-        if let Some(existing) = records.get(&fake_key(key)) {
-            return Ok(Reservation::Existing(existing.clone()));
-        }
-        records.insert(
-            fake_key(key),
-            SendRecord {
-                session: key.session.clone(),
-                message_id: message_id.clone(),
-                state: SendState::Pending,
-                created_at: now,
-                request: request.cloned(),
-            },
-        );
-        Ok(Reservation::Fresh)
-    }
-
-    async fn finish(&self, key: &SendKey, state: SendState) -> Result<(), StoreError> {
-        match locked(&self.records).get_mut(&fake_key(key)) {
-            Some(record) => {
-                record.state = state;
-                Ok(())
-            }
-            None => Err(StoreError::Failed("no such key".into())),
-        }
-    }
-
-    async fn get(&self, key_id: &str, key: &str) -> Result<Option<SendRecord>, StoreError> {
-        Ok(locked(&self.records)
-            .iter()
-            .find(|((id, _, name), _)| id == key_id && name == key)
-            .map(|(_, record)| record.clone()))
-    }
-
-    async fn pending(&self) -> Result<Vec<(SendKey, SendRecord)>, StoreError> {
-        Ok(locked(&self.records)
-            .iter()
-            .filter(|(_, record)| record.state == SendState::Pending)
-            .map(|((key_id, _, key), record)| {
-                (
-                    SendKey {
-                        key_id: key_id.clone(),
-                        session: record.session.clone(),
-                        key: key.clone(),
-                    },
-                    record.clone(),
-                )
-            })
-            .collect())
-    }
-
-    async fn sweep(&self, created_before: UnixMillis) -> Result<u64, StoreError> {
-        let mut records = locked(&self.records);
-        let before = records.len();
-        records.retain(|_, record| record.created_at >= created_before);
-        Ok((before - records.len()) as u64)
-    }
-}
-
-#[derive(Default)]
-pub struct FakeSpool {
-    files: Mutex<HashMap<u64, Vec<u8>>>,
-    next_id: AtomicU64,
-}
-
-impl Spool for FakeSpool {
-    fn create(&self) -> Result<SpoolId, SpoolError> {
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
-        locked(&self.files).insert(id, Vec::new());
-        Ok(SpoolId(id))
-    }
-
-    fn append(&self, id: SpoolId, bytes: &[u8]) -> Result<(), SpoolError> {
-        locked(&self.files)
-            .get_mut(&id.0)
-            .map(|file| file.extend_from_slice(bytes))
-            .ok_or(SpoolError::NotFound)
-    }
-
-    fn reset(&self, id: SpoolId) -> Result<(), SpoolError> {
-        locked(&self.files)
-            .get_mut(&id.0)
-            .map(Vec::clear)
-            .ok_or(SpoolError::NotFound)
-    }
-
-    fn finish(&self, id: SpoolId) -> Result<u64, SpoolError> {
-        self.length(id)
-    }
-
-    fn length(&self, id: SpoolId) -> Result<u64, SpoolError> {
-        locked(&self.files)
-            .get(&id.0)
-            .map(|file| file.len() as u64)
-            .ok_or(SpoolError::NotFound)
-    }
-
-    fn reader_from(&self, id: SpoolId, offset: u64) -> Result<Box<dyn Read + Send>, SpoolError> {
-        let files = locked(&self.files);
-        let file = files.get(&id.0).ok_or(SpoolError::NotFound)?;
-        let start = usize::try_from(offset).map_or(file.len(), |start| start.min(file.len()));
-        Ok(Box::new(Cursor::new(file[start..].to_vec())))
-    }
-
-    fn remove(&self, id: SpoolId) {
-        locked(&self.files).remove(&id.0);
-    }
-}
-
-impl FakeSpool {
-    #[must_use]
-    pub fn contents(&self, id: SpoolId) -> Option<Vec<u8>> {
-        locked(&self.files).get(&id.0).cloned()
-    }
-
-    #[must_use]
-    pub fn files(&self) -> usize {
-        locked(&self.files).len()
-    }
-}
-
-pub struct FakeConverter {
-    spool: Arc<FakeSpool>,
-}
-
-impl FakeConverter {
-    #[must_use]
-    pub fn new(spool: Arc<FakeSpool>) -> Self {
-        Self { spool }
-    }
-}
-
-#[async_trait]
-impl Converter for FakeConverter {
-    async fn to_mp4(&self, input: SpoolId) -> Result<SpoolId, ConvertError> {
-        let bytes = self
-            .spool
-            .contents(input)
-            .ok_or(ConvertError::Unsupported)?;
-        let output = self
-            .spool
-            .create()
-            .map_err(|error| ConvertError::Failed(error.to_string()))?;
-        self.spool
-            .append(output, &bytes)
-            .map_err(|error| ConvertError::Failed(error.to_string()))?;
-        Ok(output)
     }
 }
 

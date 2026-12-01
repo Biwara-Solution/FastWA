@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -22,13 +23,14 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use crate::error::ApiError;
 use crate::json::ApiJson;
 use crate::multipart::{Parts, boundary_of};
+use crate::requests::{idempotency_key, sent_view, working_session};
 use crate::scopes::authorize_media_send;
-use crate::sending::{idempotency_key, sent_view, working_session};
 use crate::state::AppState;
 use crate::thumbnail::{ThumbnailError, jpeg_thumbnail};
 
 pub const RUNNING_JOBS: usize = 4;
 pub const QUEUED_JOBS: usize = 64;
+pub const SESSION_SHARE: usize = 8;
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 const JSON_PART_BYTES: usize = 64 * 1024;
 const DIGEST_PART_BYTES: usize = 128;
@@ -47,14 +49,35 @@ impl Drop for Counted<'_> {
 }
 
 pub struct Admitted<'a> {
-    _slot: SemaphorePermit<'a>,
     _counted: Counted<'a>,
+}
+
+pub struct SessionShare<'a> {
+    jobs: &'a MediaJobs,
+    session: SessionName,
+}
+
+impl Drop for SessionShare<'_> {
+    fn drop(&mut self) {
+        let mut shares = self
+            .jobs
+            .shares
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(held) = shares.get_mut(&self.session) {
+            *held -= 1;
+            if *held == 0 {
+                shares.remove(&self.session);
+            }
+        }
+    }
 }
 
 pub struct MediaJobs {
     slots: Semaphore,
     in_system: AtomicUsize,
     limit: usize,
+    shares: Mutex<HashMap<SessionName, usize>>,
 }
 
 impl Default for MediaJobs {
@@ -70,7 +93,21 @@ impl MediaJobs {
             slots: Semaphore::new(running),
             in_system: AtomicUsize::new(0),
             limit: running + queued,
+            shares: Mutex::default(),
         }
+    }
+
+    pub fn claim(&self, session: &SessionName) -> Result<SessionShare<'_>, ApiError> {
+        let mut shares = self.shares.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = shares.entry(session.clone()).or_default();
+        if *held >= SESSION_SHARE {
+            return Err(ApiError::RateLimited(RETRY_AFTER));
+        }
+        *held += 1;
+        Ok(SessionShare {
+            jobs: self,
+            session: session.clone(),
+        })
     }
 
     #[must_use]
@@ -78,17 +115,18 @@ impl MediaJobs {
         self.in_system.load(Ordering::SeqCst)
     }
 
-    pub async fn admit(&self) -> Result<Admitted<'_>, ApiError> {
+    pub fn admit(&self) -> Result<Admitted<'_>, ApiError> {
         if self.in_system.fetch_add(1, Ordering::SeqCst) >= self.limit {
             self.in_system.fetch_sub(1, Ordering::SeqCst);
             return Err(ApiError::RateLimited(RETRY_AFTER));
         }
-        let counted = Counted(&self.in_system);
-        let slot = self.slots.acquire().await.map_err(|_| ApiError::Internal)?;
         Ok(Admitted {
-            _slot: slot,
-            _counted: counted,
+            _counted: Counted(&self.in_system),
         })
+    }
+
+    pub async fn run(&self) -> Result<SemaphorePermit<'_>, ApiError> {
+        self.slots.acquire().await.map_err(|_| ApiError::Internal)
     }
 }
 
@@ -97,32 +135,32 @@ pub fn routes(max_media_bytes: u64) -> Router<AppState> {
         usize::try_from(max_media_bytes / 3 * 4 + FRAMING_BYTES).unwrap_or(usize::MAX);
     let legacy = Router::new()
         .route(
-            "/api/sendImage",
+            "/api/v1/sendImage",
             post(|state, caller, headers, body| {
                 send_legacy(state, caller, headers, body, MediaKind::Image)
             }),
         )
         .route(
-            "/api/sendVideo",
+            "/api/v1/sendVideo",
             post(|state, caller, headers, body| {
                 send_legacy(state, caller, headers, body, MediaKind::Video)
             }),
         )
         .route(
-            "/api/sendVoice",
+            "/api/v1/sendVoice",
             post(|state, caller, headers, body| {
                 send_legacy(state, caller, headers, body, MediaKind::Voice)
             }),
         )
         .route(
-            "/api/sendFile",
+            "/api/v1/sendFile",
             post(|state, caller, headers, body| {
                 send_legacy(state, caller, headers, body, MediaKind::File)
             }),
         )
         .layer(DefaultBodyLimit::max(legacy_body));
     Router::new()
-        .route("/api/v2/send/media", post(send_streamed))
+        .route("/api/v1/send/media", post(send_streamed))
         .merge(legacy)
 }
 
@@ -214,10 +252,7 @@ async fn send_streamed(
     if declared_length(&headers).is_some_and(|length| length > max_bytes + FRAMING_BYTES) {
         return Err(ApiError::PayloadTooLarge);
     }
-    if !state.capacity.accepting() {
-        return Err(ApiError::AtCapacity);
-    }
-    let _admitted = state.media_jobs.admit().await?;
+    state.ensure_accepting()?;
     let mut parts = Parts::new(request.into_body(), &boundary);
 
     expect_part(&mut parts, "json").await?;
@@ -226,6 +261,12 @@ async fn send_streamed(
     authorize_media_send(&state, &caller, &meta.session, meta.chat_id.as_str()).await?;
     check_size(meta.size, max_bytes).map_err(|_| ApiError::PayloadTooLarge)?;
     let session = working_session(&state, &meta.session).await?;
+    state
+        .auth
+        .take_send_token(&caller.id, session.as_str())
+        .map_err(ApiError::RateLimited)?;
+    let _share = state.media_jobs.claim(&session)?;
+    let _admitted = state.media_jobs.admit()?;
     let file_name = clean_file_name(meta.file_name)?;
 
     expect_part(&mut parts, "file").await?;
@@ -293,6 +334,7 @@ async fn deliver(
     outgoing: Outgoing,
 ) -> Reply {
     state.spool.finish(file)?;
+    let _running = state.media_jobs.run().await?;
     let prepared = prepare(
         &*state.spool,
         &*state.converter,
@@ -394,11 +436,14 @@ async fn send_legacy(
         }
         (None, None) => return Err(ApiError::Invalid("file.data is required".into())),
     };
-    if !state.capacity.accepting() {
-        return Err(ApiError::AtCapacity);
-    }
-    let _admitted = state.media_jobs.admit().await?;
+    state.ensure_accepting()?;
     let session = working_session(&state, &request.session).await?;
+    state
+        .auth
+        .take_send_token(&caller.id, session.as_str())
+        .map_err(ApiError::RateLimited)?;
+    let _share = state.media_jobs.claim(&session)?;
+    let _admitted = state.media_jobs.admit()?;
     let file_name = clean_file_name(request.file.filename)?;
     let mut files = SpoolFiles::new(state.spool.clone());
     let file = files.create()?;

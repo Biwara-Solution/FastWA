@@ -24,9 +24,9 @@ base64.workspace = true
 rustix.workspace = true
 zeroize.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 ureq.workspace = true
 sha2.workspace = true
-http-body-util.workspace = true
 futures-util.workspace = true
 image.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
@@ -87,12 +87,16 @@ name = "presence"
 path = "presence/main.rs"
 
 [[test]]
+name = "ci"
+path = "ci/main.rs"
+
+[[test]]
 name = "capacity"
 path = "capacity/main.rs"
 
 [[test]]
-name = "compat"
-path = "compat/main.rs"
+name = "contract"
+path = "contract/main.rs"
 
 [[test]]
 name = "drills"

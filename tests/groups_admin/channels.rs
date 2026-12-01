@@ -15,24 +15,28 @@ fn actions(rig: &Rig) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn channels_list_show_and_create_in_wahas_shape() {
+async fn channels_list_show_and_create() {
     let rig = working_rig().await;
-    let (_, listed) = rig.get("/api/alpha/channels").await;
+    let (_, listed) = rig.get("/api/v1/alpha/channels").await;
     assert_eq!(listed[0]["id"], CHANNEL_ID);
     assert_eq!(listed[0]["subscribersCount"], 42);
-    let (status, shown) = rig.get(&format!("/api/alpha/channels/{CHANNEL_ID}")).await;
+    let (status, shown) = rig
+        .get(&format!("/api/v1/alpha/channels/{CHANNEL_ID}"))
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(shown["role"], "OWNER");
     let (created, reply) = rig
         .post(
-            "/api/alpha/channels",
+            "/api/v1/alpha/channels",
             &json!({"name": "Promo", "description": "Weekly deals"}),
         )
         .await;
     assert_eq!(created, StatusCode::CREATED, "{reply}");
-    let (bad, _) = rig.get("/api/alpha/channels/628000000000@c.us").await;
+    let (bad, _) = rig.get("/api/v1/alpha/channels/628000000000@c.us").await;
     assert_eq!(bad, StatusCode::UNPROCESSABLE_ENTITY);
-    let (empty, _) = rig.post("/api/alpha/channels", &json!({"name": ""})).await;
+    let (empty, _) = rig
+        .post("/api/v1/alpha/channels", &json!({"name": ""}))
+        .await;
     assert_eq!(empty, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
@@ -42,7 +46,7 @@ async fn follow_unfollow_mute_unmute_and_reject_call_reach_the_protocol() {
     for tail in ["follow", "unfollow", "mute", "unmute"] {
         let (status, _) = rig
             .post(
-                &format!("/api/alpha/channels/{CHANNEL_ID}/{tail}"),
+                &format!("/api/v1/alpha/channels/{CHANNEL_ID}/{tail}"),
                 &json!({}),
             )
             .await;
@@ -50,7 +54,7 @@ async fn follow_unfollow_mute_unmute_and_reject_call_reach_the_protocol() {
     }
     let (rejected, _) = rig
         .post(
-            "/api/alpha/calls/reject",
+            "/api/v1/alpha/calls/reject",
             &json!({"from": "628000000000@c.us", "id": "CALL1"}),
         )
         .await;

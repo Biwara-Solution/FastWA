@@ -1,0 +1,16 @@
+{
+  "source": "wavely 0a7e1d003 wavely-be/internal/adapter/waha/unseal_test.go",
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/unseal",
+    "body": {
+      "masterKey": "0101010101010101010101010101010101010101010101010101010101010101"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "sealed": false
+    }
+  }
+}

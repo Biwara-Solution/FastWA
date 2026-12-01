@@ -114,3 +114,11 @@ async fn every_route_has_a_documented_request_response_and_errors() {
     }
     assert!(gaps.is_empty(), "{gaps:#?}");
 }
+
+#[test]
+fn the_operations_page_has_the_upgrade_runbook() {
+    let text = fs::read_to_string(Path::new(DOCS_DIR).join("../operations.md")).unwrap();
+    assert!(text.contains("## Upgrade a worker"));
+    assert!(text.contains("Rollback: stop the worker"));
+    assert!(text.contains("## Migrations"));
+}

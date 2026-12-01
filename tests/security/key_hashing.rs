@@ -50,7 +50,7 @@ async fn no_key_check_runs_argon2_so_a_burst_is_never_refused_as_busy() {
 
 async fn status_from(rig: &Rig, peer: [u8; 4], key: &str) -> StatusCode {
     let mut request = Request::builder()
-        .uri("/api/server/version")
+        .uri("/api/v1/server/version")
         .header("X-Api-Key", key)
         .body(Body::empty())
         .unwrap();
@@ -101,4 +101,25 @@ fn a_check_that_began_before_a_revoke_is_not_remembered_after_it() {
 
     auth.remember("fwk_new", &info, auth.generation());
     assert_eq!(auth.verified("fwk_new"), Some(info));
+}
+
+#[test]
+fn the_failed_peer_map_never_grows_past_its_cap() {
+    let auth = AuthState::new(100, 200);
+    for number in 0..5_000_u32 {
+        let peer = std::net::IpAddr::from(std::net::Ipv4Addr::from(number + 1));
+        auth.record_failure(peer);
+    }
+    assert!(auth.tracked_peers() <= 4096, "{}", auth.tracked_peers());
+}
+
+#[test]
+fn one_sessions_send_budget_does_not_drain_another_sessions() {
+    let auth = AuthState::new(100, 200).with_send_limit(1, 3);
+    for _ in 0..3 {
+        assert!(auth.take_send_token("key", "alpha").is_ok());
+    }
+    assert!(auth.take_send_token("key", "alpha").is_err());
+    assert!(auth.take_send_token("key", "beta").is_ok());
+    assert!(auth.take_send_token("other", "alpha").is_ok());
 }

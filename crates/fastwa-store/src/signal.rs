@@ -1,12 +1,62 @@
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
 use async_trait::async_trait;
 use fastwa_core::domain::SessionName;
 use fastwa_core::port::{SignalState, StateOp, StoreError};
 use rusqlite::{Connection, OptionalExtension};
 use zeroize::Zeroizing;
 
+use crate::cache::ByteLru;
 use crate::{Error, Store};
 
 pub(crate) const VALUE_COLUMN: &str = "signal_state.value";
+const CACHED_KINDS: [&str; 8] = [
+    "session",
+    "identity",
+    "sender_key",
+    "signed_prekey",
+    "device_list",
+    "lid",
+    "pn_lid",
+    "sync_key",
+];
+const KEY_END: &str = "\u{10FFFF}";
+
+pub(crate) type SharedCache = Arc<Mutex<ByteLru>>;
+
+pub(crate) fn lock_cache(cache: &SharedCache) -> MutexGuard<'_, ByteLru> {
+    cache.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn update_cache(cache: &SharedCache, session: &str, ops: Vec<StateOp>) {
+    if ops.is_empty() {
+        return;
+    }
+    let mut cache = lock_cache(cache);
+    cache.bump(session);
+    for op in ops {
+        match op {
+            StateOp::Put { kind, key, value } => {
+                let id = row_id(session, kind, &key);
+                if CACHED_KINDS.contains(&kind) {
+                    cache.insert(&id, value);
+                } else {
+                    cache.remove(&id);
+                }
+            }
+            StateOp::Delete { kind, key } => cache.remove(&row_id(session, kind, &key)),
+            StateOp::DeletePrefix { kind, prefix } => {
+                cache.remove_prefix(&row_id(session, kind, &prefix));
+            }
+        }
+    }
+}
+
+pub(crate) fn clear_cache(cache: &SharedCache, session: &str) {
+    let mut cache = lock_cache(cache);
+    cache.bump(session);
+    cache.remove_prefix(&format!("{session}\0"));
+}
 
 pub(crate) enum SealedOp {
     Put {
@@ -42,8 +92,8 @@ pub(crate) fn write_ops(conn: &Connection, session: &str, ops: &[SealedOp]) -> R
             )?,
             SealedOp::DeletePrefix { kind, prefix } => conn.execute(
                 "DELETE FROM signal_state WHERE session = ?1 AND kind = ?2 \
-                 AND substr(key, 1, length(?3)) = ?3",
-                (session, kind, prefix),
+                 AND key >= ?3 AND key < ?3 || ?4",
+                (session, kind, prefix, KEY_END),
             )?,
         };
     }
@@ -114,10 +164,10 @@ impl Store {
             .read(move |reader| {
                 let mut statement = reader.prepare(
                     "SELECT key, value FROM signal_state WHERE session = ?1 AND kind = ?2 \
-                     AND substr(key, 1, length(?3)) = ?3 ORDER BY key",
+                     AND key >= ?3 AND key < ?3 || ?4 ORDER BY key",
                 )?;
                 let rows = statement
-                    .query_map((owned_session, owned_kind, owned_prefix), |row| {
+                    .query_map((owned_session, owned_kind, owned_prefix, KEY_END), |row| {
                         Ok((row.get(0)?, row.get(1)?))
                     })?
                     .collect::<rusqlite::Result<_>>()?;
@@ -133,19 +183,13 @@ impl Store {
             .collect()
     }
 
-    pub(crate) fn cache_after_write(&self, session: &str, ops: Vec<StateOp>) {
-        let mut cache = self.signal_cache();
-        for op in ops {
-            match op {
-                StateOp::Put { kind, key, value } => {
-                    cache.insert(&row_id(session, kind, &key), value);
-                }
-                StateOp::Delete { kind, key } => cache.remove(&row_id(session, kind, &key)),
-                StateOp::DeletePrefix { kind, prefix } => {
-                    cache.remove_prefix(&row_id(session, kind, &prefix));
-                }
-            }
-        }
+    pub(crate) fn cache_updater(
+        &self,
+        session: &str,
+        ops: Vec<StateOp>,
+    ) -> impl FnOnce() + Send + 'static {
+        let (cache, session) = (Arc::clone(&self.signal_cache), session.to_owned());
+        move || update_cache(&cache, &session, ops)
     }
 }
 
@@ -158,18 +202,20 @@ impl SignalState for Store {
         key: &str,
     ) -> Result<Option<Vec<u8>>, StoreError> {
         let id = row_id(session.as_str(), kind, key);
-        if let Some(hit) = self.signal_cache().get(&id) {
-            return Ok(Some(hit));
-        }
-        let generation = self.signal_generation();
+        let generation = {
+            let mut cache = self.signal_cache();
+            if let Some(hit) = cache.get(&id) {
+                return Ok(Some(hit));
+            }
+            cache.generation(session.as_str())
+        };
         let found = self
             .read_state(session.as_str(), kind, key)
             .await?
             .map(|plain| plain.to_vec());
-        if let Some(value) = &found
-            && generation == self.signal_generation()
-        {
-            self.signal_cache().insert(&id, value.clone());
+        if let Some(value) = &found {
+            self.signal_cache()
+                .insert_if_current(generation, &id, value.clone());
         }
         Ok(found)
     }
@@ -186,23 +232,26 @@ impl SignalState for Store {
     async fn apply(&self, session: &SessionName, ops: Vec<StateOp>) -> Result<(), StoreError> {
         let sealed = self.seal_ops(session.as_str(), &ops)?;
         let name = session.as_str().to_owned();
-        self.write(move |conn| write_ops(conn, &name, &sealed))
+        let after = self.cache_updater(session.as_str(), ops);
+        self.writer
+            .write_then(move |conn| write_ops(conn, &name, &sealed), after)
             .await?;
-        self.bump_signal_generation();
-        self.cache_after_write(session.as_str(), ops);
         Ok(())
     }
 
     async fn clear(&self, session: &SessionName) -> Result<(), StoreError> {
         let name = session.as_str().to_owned();
-        self.write(move |conn| {
-            conn.execute("DELETE FROM signal_state WHERE session = ?1", [name])?;
-            Ok(())
-        })
-        .await?;
-        self.bump_signal_generation();
-        self.signal_cache()
-            .remove_prefix(&format!("{}\0", session.as_str()));
+        let cache = Arc::clone(&self.signal_cache);
+        let cleared = name.clone();
+        self.writer
+            .write_then(
+                move |conn| {
+                    conn.execute("DELETE FROM signal_state WHERE session = ?1", [name])?;
+                    Ok(())
+                },
+                move || clear_cache(&cache, &cleared),
+            )
+            .await?;
         Ok(())
     }
 }

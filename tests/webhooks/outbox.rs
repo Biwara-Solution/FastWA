@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::Command;
 
 use fastwa_core::domain::{ChatId, SessionName};
-use fastwa_core::port::{Outbox, OutboxEvent, Redacted, SignalState, StateOp};
+use fastwa_core::port::{Outbox, OutboxEvent, OutboxQueue, Redacted, SignalState, StateOp};
 use fastwa_store::{MasterKey, Store};
 use rusqlite::Connection;
 
@@ -47,6 +47,10 @@ fn delete(key: &str) -> StateOp {
 async fn open(path: &Path) -> Store {
     let store = Store::open(path).unwrap();
     store.unseal(MasterKey::from_bytes([3; 32])).await.unwrap();
+    let sessions: Vec<String> = (0..20).map(|number| format!("session{number}")).collect();
+    let mut names: Vec<&str> = sessions.iter().map(String::as_str).collect();
+    names.extend(["alpha", "beta"]);
+    fastwa_tests::seed::sessions(&store, &names).await;
     store
 }
 
@@ -274,4 +278,101 @@ async fn compaction_drops_delivered_rows_before_pending_ones() {
     assert_eq!(keys_due(&store, 10).await, ["evt_c3", "evt_c4"]);
     assert_eq!(store.compact(0, 0).await.unwrap(), 1);
     assert_eq!(keys_due(&store, 10).await, ["evt_c3", "evt_c4"]);
+}
+
+#[tokio::test]
+async fn a_poll_returns_no_more_rows_than_the_free_permits_and_skips_rows_in_flight() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("fastwa.db")).await;
+    for session_number in 0..20 {
+        let name = SessionName::try_from(format!("session{session_number}")).unwrap();
+        let events: Vec<OutboxEvent> = (0..10)
+            .map(|chat| {
+                let mut one = event(chat + 1, &format!("evt_{session_number}_{chat}"));
+                one.session = name.clone();
+                one
+            })
+            .collect();
+        store
+            .commit(&name, Vec::new(), events, 1_000)
+            .await
+            .unwrap();
+    }
+
+    let first = store.due_for(u64::MAX, 32, 32, &[]).await.unwrap();
+    let in_flight: Vec<u64> = first.iter().map(|entry| entry.id).collect();
+    let second = store.due_for(u64::MAX, 32, 32, &in_flight).await.unwrap();
+    let few = store.due_for(u64::MAX, 32, 3, &[]).await.unwrap();
+
+    assert_eq!(first.len(), 32);
+    assert_eq!(second.len(), 32);
+    assert!(second.iter().all(|entry| !in_flight.contains(&entry.id)));
+    assert_eq!(few.len(), 3);
+    let sessions: std::collections::BTreeSet<_> = few
+        .iter()
+        .map(|entry| entry.event.session.as_str().to_owned())
+        .collect();
+    assert_eq!(sessions.len(), 3);
+}
+
+async fn script<T: Outbox + OutboxQueue>(outbox: &T) -> Vec<Vec<String>> {
+    let keys = |entries: Vec<fastwa_core::port::OutboxEntry>| -> Vec<String> {
+        entries.into_iter().map(|entry| entry.event.key).collect()
+    };
+    let mut seen = Vec::new();
+    let held = (event(1, "evt_held"), true);
+    let behind = (event(1, "evt_behind"), false);
+    let other = (event(2, "evt_other"), false);
+    let first = outbox
+        .commit_held(
+            &session(),
+            Vec::new(),
+            vec![held.clone(), behind, other],
+            Vec::new(),
+            1_000,
+        )
+        .await
+        .unwrap();
+    seen.push(first);
+    seen.push(
+        outbox
+            .commit_held(&session(), Vec::new(), vec![held], Vec::new(), 1_000)
+            .await
+            .unwrap(),
+    );
+    seen.push(keys(outbox.due(u64::MAX, 10).await.unwrap()));
+    outbox
+        .release(
+            &session(),
+            "evt_held",
+            Redacted::new("{}".to_owned()),
+            2_000,
+        )
+        .await
+        .unwrap();
+    seen.push(keys(outbox.due(u64::MAX, 10).await.unwrap()));
+    seen
+}
+
+#[tokio::test]
+async fn the_fake_outbox_answers_a_script_as_the_real_one_does() {
+    use fastwa_core::port::SessionStore as _;
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("fastwa.db")).await;
+    store
+        .put(&fastwa_core::port::SessionRecord {
+            name: session(),
+            status: fastwa_core::domain::SessionStatus::Working,
+            config: "{}".to_owned(),
+        })
+        .await
+        .unwrap();
+    let fake = fastwa_tests::fakes::FakeOutbox::default();
+
+    let real_answers = script(&store).await;
+    let fake_answers = script(&fake).await;
+
+    assert_eq!(real_answers, fake_answers);
+    assert_eq!(real_answers[1], Vec::<String>::new());
+    assert_eq!(real_answers[2], ["evt_other"]);
 }

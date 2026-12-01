@@ -33,6 +33,7 @@ fn echoed(headers: &HeaderMap) -> &str {
 
 #[tokio::test]
 async fn every_answer_carries_a_request_id_and_its_log_lines_carry_it_too() {
+    fastwa_tests::logs::see_every_callsite();
     let capture = Capture::default();
     let sink = capture.clone();
     let _logging =
@@ -58,7 +59,7 @@ async fn every_answer_carries_a_request_id_and_its_log_lines_carry_it_too() {
     let refused = rig
         .send_with(
             Method::GET,
-            "/api/sessions",
+            "/api/v1/sessions",
             None,
             &[("X-Request-Id", "abc-1")],
             Vec::new(),
@@ -70,7 +71,7 @@ async fn every_answer_carries_a_request_id_and_its_log_lines_carry_it_too() {
     let sent = rig
         .send_with(
             Method::POST,
-            "/api/sendText",
+            "/api/v1/sendText",
             Some(ADMIN_KEY),
             &[("X-Request-Id", "trace-42")],
             br#"{"session":"nope","chatId":"x","text":"secret words"}"#.to_vec(),
@@ -79,6 +80,6 @@ async fn every_answer_carries_a_request_id_and_its_log_lines_carry_it_too() {
     assert_ne!(sent.status, StatusCode::OK);
     let output = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
     assert!(output.contains(r#""request_id":"trace-42""#), "{output}");
-    assert!(output.contains("/api/sendText"), "{output}");
+    assert!(output.contains("/api/v1/sendText"), "{output}");
     assert!(!output.contains("secret words"), "{output}");
 }

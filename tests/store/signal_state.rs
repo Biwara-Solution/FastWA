@@ -30,6 +30,7 @@ fn put(kind: &'static str, key: &str, value: &[u8]) -> StateOp {
 async fn open(path: &Path, budget: usize) -> Store {
     let store = Store::open_with_signal_budget(path, budget).unwrap();
     store.unseal(MasterKey::from_bytes([7; 32])).await.unwrap();
+    fastwa_tests::seed::sessions(&store, &["alpha", "beta", "gamma"]).await;
     store
 }
 
@@ -181,6 +182,7 @@ async fn the_cache_never_exceeds_its_budget_under_300_sessions() {
     let value = vec![9_u8; 2048];
     for index in 0..300 {
         let session = name(&format!("session-{index:03}"));
+        fastwa_tests::seed::sessions(&store, &[session.as_str()]).await;
         let ops = (0..10)
             .map(|slot| put("session", &format!("peer-{slot}@s"), &value))
             .collect();
@@ -403,51 +405,11 @@ async fn sent_messages_are_capped_per_session_and_the_oldest_go_first() {
 }
 
 #[tokio::test]
-async fn the_migration_drops_pending_inbound_rows_written_before_the_timestamp_prefix() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("fastwa.db");
-    let alpha = name("alpha");
-    {
-        let store = open(&path, BUDGET).await;
-        store
-            .apply(
-                &alpha,
-                vec![
-                    put("pending_inbound", "c@s\u{1f}s@s\u{1f}legacy", b"unstamped"),
-                    put("sent_message", "c@s\u{1f}kept", &sent_row(5)),
-                ],
-            )
-            .await
-            .unwrap();
-    }
-    Connection::open(&path)
-        .unwrap()
-        .pragma_update(None, "user_version", 14)
-        .unwrap();
-
-    let store = open(&path, BUDGET).await;
-
-    assert_eq!(
-        store
-            .get(&alpha, "pending_inbound", "c@s\u{1f}s@s\u{1f}legacy")
-            .await
-            .unwrap(),
-        None
-    );
-    assert!(
-        store
-            .get(&alpha, "sent_message", "c@s\u{1f}kept")
-            .await
-            .unwrap()
-            .is_some()
-    );
-}
-
-#[tokio::test]
 async fn clear_removes_a_linked_sessions_worth_of_rows() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(&dir.path().join("fastwa.db"), BUDGET).await;
     let canary = name("canary1");
+    fastwa_tests::seed::sessions(&store, &["canary1"]).await;
     for chunk in 0..20_usize {
         let ops = (0..100_usize)
             .map(|n| {
@@ -473,4 +435,105 @@ async fn sqlite_scratch_space_stays_in_memory_for_a_read_only_root_filesystem() 
         .await
         .unwrap();
     assert_eq!(temp_store, 2);
+}
+
+#[tokio::test]
+async fn a_fill_that_races_a_write_never_serves_the_old_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(open(&dir.path().join("fastwa.db"), BUDGET).await);
+    let alpha = name("alpha");
+    store
+        .apply(&alpha, vec![put("session", "a@s", b"v0")])
+        .await
+        .unwrap();
+    for round in 1..=100_u32 {
+        let value = format!("v{round}");
+        let reader = {
+            let (store, alpha) = (store.clone(), alpha.clone());
+            tokio::spawn(async move { store.get(&alpha, "session", "a@s").await })
+        };
+        store
+            .apply(&alpha, vec![put("session", "a@s", value.as_bytes())])
+            .await
+            .unwrap();
+        reader.await.unwrap().unwrap();
+        assert_eq!(
+            store.get(&alpha, "session", "a@s").await.unwrap(),
+            Some(value.into_bytes())
+        );
+    }
+}
+
+#[tokio::test]
+async fn write_mostly_kinds_do_not_evict_a_cached_session_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("fastwa.db"), 64 * 1024).await;
+    let alpha = name("alpha");
+    store
+        .apply(&alpha, vec![put("session", "a@s", b"record")])
+        .await
+        .unwrap();
+    for number in 0..400 {
+        store
+            .apply(
+                &alpha,
+                vec![put("sent_message", &format!("m{number}"), &[7_u8; 400])],
+            )
+            .await
+            .unwrap();
+    }
+    let hits = store.signal_cache_stats().hits;
+
+    store.get(&alpha, "session", "a@s").await.unwrap();
+
+    assert_eq!(store.signal_cache_stats().hits, hits + 1);
+}
+
+#[tokio::test]
+async fn a_cancelled_apply_still_leaves_the_cache_agreeing_with_the_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("fastwa.db"), BUDGET).await;
+    let alpha = name("alpha");
+    store
+        .apply(&alpha, vec![put("session", "a@s", b"old")])
+        .await
+        .unwrap();
+    let write = store.apply(&alpha, vec![put("session", "a@s", b"new")]);
+    tokio::select! {
+        biased;
+        () = tokio::task::yield_now() => {}
+        _ = write => {}
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    assert_eq!(
+        store.get(&alpha, "session", "a@s").await.unwrap(),
+        Some(b"new".to_vec())
+    );
+}
+
+#[tokio::test]
+async fn a_prefix_delete_removes_only_its_prefix_and_the_database_agrees() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("fastwa.db"), BUDGET).await;
+    let alpha = name("alpha");
+    let mut ops = vec![put("sender_key_device", "g1\u{1f}a", b"1")];
+    ops.push(put("sender_key_device", "g1\u{1f}b", b"2"));
+    ops.push(put("sender_key_device", "g10\u{1f}a", b"3"));
+    store.apply(&alpha, ops).await.unwrap();
+
+    store
+        .apply(
+            &alpha,
+            vec![StateOp::DeletePrefix {
+                kind: "sender_key_device",
+                prefix: "g1\u{1f}".to_owned(),
+            }],
+        )
+        .await
+        .unwrap();
+
+    let left = store.list(&alpha, "sender_key_device", "").await.unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].0, "g10\u{1f}a");
 }

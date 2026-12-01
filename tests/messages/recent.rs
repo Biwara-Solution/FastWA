@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 const CHAT: &str = "628000000000@c.us";
 const SENT_TEXT: &str = "pesanan keluar untuk toko merah";
 const RECEIVED_TEXT: &str = "pesanan masuk dari pembeli biru";
-const PATH: &str = "/api/alpha/chats/628000000000%40c.us/messages";
+const PATH: &str = "/api/v1/alpha/chats/628000000000%40c.us/messages";
 
 fn alpha() -> SessionName {
     SessionName::try_from("alpha").unwrap()
@@ -53,7 +53,7 @@ fn database_bytes(rig: &Rig) -> Vec<u8> {
 async fn sent_and_received_ids_come_back_newest_first_with_empty_bodies() {
     let rig = working_rig().await;
     rig.post(
-        "/api/sendText",
+        "/api/v1/sendText",
         &json!({"session": "alpha", "chatId": CHAT, "text": SENT_TEXT}),
     )
     .await;
@@ -100,7 +100,7 @@ async fn limit_caps_the_answer_and_other_chats_stay_apart() {
         .await;
     assert_eq!(reply.as_array().unwrap().len(), 2);
     let (_, other) = rig
-        .get("/api/alpha/chats/628000000001%40c.us/messages")
+        .get("/api/v1/alpha/chats/628000000001%40c.us/messages")
         .await;
     assert_eq!(other, Value::Array(Vec::new()));
 }
@@ -110,10 +110,11 @@ async fn an_unknown_session_is_404_and_a_bad_chat_or_limit_is_422() {
     let rig = rig(false).await;
     let (missing, _) = rig.get(PATH).await;
     assert_eq!(missing, StatusCode::NOT_FOUND);
-    rig.post("/api/sessions", &json!({"name": "alpha"})).await;
+    rig.post("/api/v1/sessions", &json!({"name": "alpha"}))
+        .await;
     let (stopped, _) = rig.get(PATH).await;
     assert_eq!(stopped, StatusCode::OK);
-    let (bad_chat, _) = rig.get("/api/alpha/chats/nobody/messages").await;
+    let (bad_chat, _) = rig.get("/api/v1/alpha/chats/nobody/messages").await;
     let (bad_limit, _) = rig.get(&format!("{PATH}?limit=many")).await;
     assert_eq!(bad_chat, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(bad_limit, StatusCode::UNPROCESSABLE_ENTITY);
@@ -124,7 +125,7 @@ async fn no_message_text_is_in_the_database_file_after_a_send_and_a_receive() {
     let rig = working_rig().await;
     let (status, _) = rig
         .post_with_header(
-            "/api/sendText",
+            "/api/v1/sendText",
             ("Idempotency-Key", "order-1:1"),
             &json!({"session": "alpha", "chatId": CHAT, "text": SENT_TEXT}),
         )
@@ -146,7 +147,7 @@ async fn no_message_text_is_in_the_database_file_after_a_send_and_a_receive() {
 async fn send_seen_without_ids_marks_the_received_messages_of_the_chat() {
     let rig = working_rig().await;
     rig.post(
-        "/api/sendText",
+        "/api/v1/sendText",
         &json!({"session": "alpha", "chatId": CHAT, "text": SENT_TEXT}),
     )
     .await;
@@ -159,7 +160,7 @@ async fn send_seen_without_ids_marks_the_received_messages_of_the_chat() {
     }
     let (status, _) = rig
         .post(
-            "/api/sendSeen",
+            "/api/v1/sendSeen",
             &json!({"session": "alpha", "chatId": CHAT}),
         )
         .await;
@@ -186,7 +187,7 @@ async fn deleting_a_session_drops_its_recent_ids() {
         rig.store.recent(&alpha(), &chat(), 10).await.unwrap().len(),
         1
     );
-    rig.call(axum::http::Method::DELETE, "/api/sessions/alpha", None)
+    rig.call(axum::http::Method::DELETE, "/api/v1/sessions/alpha", None)
         .await;
     assert_eq!(
         rig.store.recent(&alpha(), &chat(), 10).await.unwrap().len(),
@@ -199,6 +200,7 @@ async fn the_sweep_forgets_ids_older_than_seven_days() {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
     store.unseal(MasterKey::from_bytes([4; 32])).await.unwrap();
+    fastwa_tests::seed::sessions(&store, &[alpha().as_str()]).await;
     let clock = Arc::new(FakeClock::new(0));
     let messages = Messages::new(
         Arc::new(FakeProtocol::new(Vec::new())),

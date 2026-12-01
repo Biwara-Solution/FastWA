@@ -580,3 +580,178 @@ async fn a_store_that_keeps_failing_stops_the_client_and_ends_the_loop() {
     assert_eq!(stops(&rig.protocol), 1);
     assert_ne!(rig.sessions.state(&session).status, SessionStatus::Working);
 }
+
+#[tokio::test]
+async fn a_connection_that_drops_at_once_keeps_growing_the_backoff() {
+    let rig = rig(
+        vec![
+            ProtocolEvent::Connected(None),
+            ProtocolEvent::Disconnected {
+                reason: FailureReason::ConnectionLost,
+            },
+        ],
+        1.0,
+        8,
+    );
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = run_in_background(&rig, &session);
+    settle().await;
+    assert_eq!(starts(&rig.protocol), 1);
+
+    rig.clock.advance(Duration::from_secs(2));
+    settle().await;
+    assert_eq!(starts(&rig.protocol), 2);
+
+    rig.clock.advance(Duration::from_secs(2));
+    settle().await;
+    assert_eq!(starts(&rig.protocol), 2);
+
+    rig.clock.advance(Duration::from_secs(2));
+    settle().await;
+    assert_eq!(starts(&rig.protocol), 3);
+    runner.abort();
+}
+
+#[tokio::test]
+async fn a_replaced_stream_ends_the_session_failed_and_is_not_retried() {
+    let rig = rig(
+        vec![
+            ProtocolEvent::Connected(None),
+            ProtocolEvent::Disconnected {
+                reason: FailureReason::StreamReplaced,
+            },
+        ],
+        0.0,
+        8,
+    );
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = run_in_background(&rig, &session);
+    settle().await;
+
+    rig.clock.advance(Duration::from_hours(1));
+    settle().await;
+
+    assert_eq!(
+        rig.sessions.state(&session),
+        state(SessionStatus::Failed, Some(FailureReason::StreamReplaced))
+    );
+    assert_eq!(starts(&rig.protocol), 1);
+    assert!(runner.is_finished());
+}
+
+#[tokio::test]
+async fn a_failed_outbox_commit_in_the_loop_is_retried_and_counted() {
+    let protocol = Arc::new(FakeProtocol::new(vec![
+        ProtocolEvent::Connected(None),
+        ProtocolEvent::Ack {
+            id: fastwa_core::domain::MessageId::try_from("3EB0000000000020").unwrap(),
+            chat: fastwa_core::domain::ChatId::try_from("628000000001@c.us").unwrap(),
+            level: fastwa_core::port::AckLevel::Read,
+        },
+    ]));
+    protocol.keep_events_open();
+    let store = Arc::new(FakeSessionStore::default());
+    let outbox = Arc::new(fastwa_tests::fakes::FakeOutbox::default());
+    outbox.fail_next_commits(1);
+    let clock = Arc::new(FakeClock::new(0));
+    let sessions = Arc::new(
+        Sessions::new(
+            protocol.clone(),
+            store.clone(),
+            clock.clone(),
+            Arc::new(FixedJitter(0.0)),
+            8,
+        )
+        .with_outbox(outbox.clone()),
+    );
+    let session = name("alpha");
+    register(&store, &session).await;
+    let runner = {
+        let (sessions, session) = (sessions.clone(), session.clone());
+        tokio::spawn(async move { sessions.run(&session).await })
+    };
+    settle().await;
+
+    assert_eq!(sessions.queue_failures(), 1);
+    assert_eq!(outbox.pending().len(), 1);
+    runner.abort();
+}
+
+#[tokio::test]
+async fn a_session_stuck_in_the_store_does_not_hold_up_another() {
+    let rig = rig(vec![ProtocolEvent::Connected(None)], 0.0, 8);
+    rig.protocol.keep_events_open();
+    let (alpha, beta) = (name("alpha"), name("beta"));
+    register(&rig.store, &alpha).await;
+    register(&rig.store, &beta).await;
+    rig.store.hold_state_of("alpha");
+    let first = run_in_background(&rig, &alpha);
+    let second = run_in_background(&rig, &beta);
+    settle().await;
+
+    assert_eq!(rig.sessions.state(&beta).status, SessionStatus::Working);
+    assert_eq!(rig.sessions.state(&alpha).status, SessionStatus::Stopped);
+
+    rig.store.release_state();
+    settle().await;
+    assert_eq!(rig.sessions.state(&alpha).status, SessionStatus::Working);
+    first.abort();
+    second.abort();
+}
+
+#[derive(Clone, Default)]
+struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_logout_writes_one_line_with_the_session_and_the_reason() {
+    fastwa_tests::logs::see_every_callsite();
+    let captured = Captured::default();
+    let sink = captured.clone();
+    let subscriber =
+        fastwa_server::logging::subscriber(tracing::level_filters::LevelFilter::INFO, move || {
+            sink.clone()
+        });
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let rig = rig(
+        vec![
+            ProtocolEvent::Connected(None),
+            ProtocolEvent::LoggedOut {
+                reason: FailureReason::Banned,
+            },
+        ],
+        0.0,
+        8,
+    );
+    let session = name("alpha");
+    register(&rig.store, &session).await;
+    let runner = run_in_background(&rig, &session);
+    for _ in 0..400 {
+        let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        if text.contains("session failed") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    runner.abort();
+
+    let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let line = text
+        .lines()
+        .find(|line| line.contains("session failed"))
+        .expect("a line for the failure");
+    assert!(line.contains("\"session\":\"alpha\""), "{line}");
+    assert!(line.contains("\"reason\":\"banned\""), "{line}");
+}

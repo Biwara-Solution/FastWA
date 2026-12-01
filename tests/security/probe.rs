@@ -1,5 +1,6 @@
 use axum::http::Method;
 use fastwa_core::domain::SessionName;
+use fastwa_core::port::SessionStore;
 use fastwa_server::auth::PUBLIC_PATHS;
 use fastwa_store::NewKey;
 use fastwa_tests::rig::{Reply, Rig, rig_with, route_paths};
@@ -60,6 +61,12 @@ pub async fn key_for(
     recipients: &[&str],
     daily_send_cap: Option<u32>,
 ) -> String {
+    for name in sessions {
+        let session = SessionName::try_from(*name).unwrap();
+        if rig.store.get(&session).await.unwrap().is_none() {
+            fastwa_tests::seed::sessions(&rig.store, &[name]).await;
+        }
+    }
     let (_, token) = rig
         .store
         .create_api_key(NewKey {

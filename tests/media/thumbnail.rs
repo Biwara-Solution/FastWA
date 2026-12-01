@@ -146,7 +146,7 @@ async fn an_image_is_sent_with_its_thumbnail() {
 
     let (status, reply) = rig
         .post(
-            "/api/sendImage",
+            "/api/v1/sendImage",
             &request(&picture(400, 300, ImageFormat::Png)),
         )
         .await;
@@ -161,7 +161,10 @@ async fn an_oversize_image_is_422_and_nothing_is_sent() {
     let rig = working_rig().await;
 
     let (status, reply) = rig
-        .post("/api/sendImage", &request(&header_only_png(60_000, 60_000)))
+        .post(
+            "/api/v1/sendImage",
+            &request(&header_only_png(60_000, 60_000)),
+        )
         .await;
 
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
@@ -176,7 +179,7 @@ async fn an_unreadable_image_is_sent_without_a_thumbnail() {
     let mut junk = vec![0xFF, 0xD8, 0xFF, 0xE0];
     junk.resize(500, 0x41);
 
-    let (status, reply) = rig.post("/api/sendImage", &request(&junk)).await;
+    let (status, reply) = rig.post("/api/v1/sendImage", &request(&junk)).await;
 
     assert_eq!(status, StatusCode::CREATED, "{reply}");
     assert_eq!(rig.protocol.media()[0].thumbnail, None);
@@ -187,7 +190,7 @@ async fn a_video_or_document_gets_no_thumbnail() {
     let rig = working_rig().await;
     let png = picture(50, 50, ImageFormat::Png);
 
-    let (status, _) = rig.post("/api/sendFile", &request(&png)).await;
+    let (status, _) = rig.post("/api/v1/sendFile", &request(&png)).await;
 
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(rig.protocol.media()[0].thumbnail, None);

@@ -262,7 +262,11 @@ impl Converter for FfmpegConverter {
                 return Err(ConvertError::LimitExceeded);
             }
             Ok(Ok(status)) if status.success() => {}
-            Ok(_) => return Err(ConvertError::Unsupported),
+            Ok(Ok(status)) => {
+                tracing::warn!(%status, "ffmpeg ended without a converted file");
+                return Err(ConvertError::Unsupported);
+            }
+            Ok(Err(error)) => return Err(failed(error)),
         }
         let (spool, produced) = (Arc::clone(&self.spool), work.0.join(OUTPUT_NAME));
         tokio::task::spawn_blocking(move || copy_in(&*spool, &produced))
