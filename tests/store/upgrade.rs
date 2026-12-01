@@ -6,7 +6,7 @@ use fastwa_store::{SCHEMA_VERSION, Store};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
-const SHIPPED: usize = 15;
+const SHIPPED: usize = 16;
 const PINNED: [&str; SHIPPED] = [
     "cfacc2b60cadce9b81a108faf92b6d4f6d3cc82996028c29e402de3f69193621",
     "56610ceef03ef92091d8c4bedfea1b69b5cb3bee2dd5899c4732590a13cbc902",
@@ -23,6 +23,7 @@ const PINNED: [&str; SHIPPED] = [
     "f6236f555d53f4c47f08869369606da8f3e46ae144e6714ba4d4d2e72d164353",
     "93a5555864e15d875b10482e1261f6492d3ff232a1fafef4cb9283f8600c723b",
     "0dfa9f4ed47c5a6f10d1f68f6e77325289ebf92bb805f751285203c597af92b1",
+    "93337574010697844384a5c5d9911a22865045a63855dc7c83bd0a52834e13de",
 ];
 
 fn migration_files() -> Vec<PathBuf> {
@@ -67,7 +68,7 @@ fn database_at(version: usize, path: &Path) -> Connection {
     conn
 }
 
-const SEED_AT_15: &str = "
+const SEED_AT_SHIPPED: &str = "
 INSERT INTO sessions (name, config, status, proxy, webhook_url, webhook_hmac_key, me, reason)
 VALUES ('alpha', '{}', 'WORKING', x'01', 'https://hooks.test/a', x'02', x'03', NULL),
        ('beta', '{}', 'STOPPED', NULL, NULL, NULL, NULL, x'04');
@@ -128,7 +129,7 @@ fn a_populated_store_at_the_previous_release_upgrades_and_keeps_every_row() {
     let path = dir.path().join("fastwa.db");
     let before = {
         let conn = database_at(SHIPPED, &path);
-        conn.execute_batch(SEED_AT_15).unwrap();
+        conn.execute_batch(SEED_AT_SHIPPED).unwrap();
         facts(&conn)
     };
     assert!(before.iter().all(|rows| !rows.is_empty()));

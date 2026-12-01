@@ -10,7 +10,7 @@ What an operator does with a running worker: backups, metrics and alerts, incide
 | The data volume is nearly full | [Disk full](#disk-full) |
 | The volume is lost or the store is corrupt | [Restore from a backup](#restore-from-a-backup) |
 
-Each runbook starts from an alert or a metric in [Metrics and alerts](#metrics-and-alerts). Commands use `$WORKER` for the worker's address and `$ADMIN_KEY` for the value of `WAHA_API_KEY`.
+Each runbook starts from an alert or a metric in [Metrics and alerts](#metrics-and-alerts). Commands use `$WORKER` for the worker's address and `$ADMIN_KEY` for the value of `FASTWA_API_KEY`.
 
 ## Backups
 
@@ -22,11 +22,11 @@ The snapshot is staged as `fastwa.db.snapshot-<hex>` next to the database, strea
 
 ## Restore from a backup
 
-This runbook is unproven for sending: spike S6 (a restored session that sends a message a phone shows) has not run live, and [spikes.md](spikes.md) warns that a restore rolls the Signal send counters back, so an hour-old snapshot can make a restored session reuse message keys its peers have consumed. Receiving after a restore probably works; sending is the part to watch.
+This runbook is unproven for sending: no restored session has yet sent a message a phone shows (the restore drill in [drills.md](drills.md) checks it), and a restore rolls the Signal send counters back, so an hour-old snapshot can make a restored session reuse message keys its peers have consumed. Receiving after a restore probably works; sending is the part to watch.
 
 ```
 docker run --rm -v <volume>:/data -v <snapshot dir>:/in:ro \
-  -e WAHA_API_KEY=<admin key> ghcr.io/biwara-solution/fastwa:<tag> restore /in/<snapshot>
+  -e FASTWA_API_KEY=<admin key> ghcr.io/biwara-solution/fastwa:<tag> restore /in/<snapshot>
 ```
 
 `fastwa restore <file>` reads the same environment as the worker, because it takes the data directory from `FASTWA_DATA_DIR`. It does three things in order:
@@ -48,7 +48,7 @@ After every restore, before Wavely sends real traffic, send one probe message fr
 | `fastwa_sessions{status}` | Sessions by status, with every status present. |
 | `fastwa_sessions_failed{reason}` | Sessions now `FAILED`, by reason. |
 | `fastwa_session_failures_total{reason}` | Times a session moved to `FAILED` since the process started, by reason. |
-| `fastwa_sends_total{kind,outcome}` | Sends settled, by kind and outcome. |
+| `fastwa_sends_total{kind,outcome}` | Sends settled, by kind (`text`, `media`, or `content` for a location, a contact card, a link preview or a reply) and outcome. |
 | `fastwa_send_duration_seconds` | Histogram of the time a send took. |
 | `fastwa_scrape_errors_total{series}` | Times a series could not be read and the page showed the last good value: `dead_letters`, `last_backup`, `resources` or `sessions`. |
 | `fastwa_sealed` | 1 while the store waits for the master key. |
@@ -102,7 +102,7 @@ A worker that starts without `FASTWA_MASTER_KEY` is sealed and waits for `POST /
 Signs: `FastwaSealed` fires after 2 minutes, `fastwa_sealed` is 1, and `GET /readyz` answers `503` with `{"status": "sealed"}`. Every keyed route answers `503`. `/ping`, `/healthz` and `/metrics` still answer.
 
 1. Confirm the state with `curl -s $WORKER/readyz`.
-2. Find out why the key did not arrive. In Wavely the probe loop sends it, so check that the loop runs and can read the worker's sealed key. A worker that only the loop's network can reach gets no key from anywhere else.
+2. Find out why the key did not arrive. Check that whatever sends `POST /api/v2/unseal` runs and can reach the worker.
 3. Send the key by hand. Read it from standard input so it stays out of the process list and the shell history:
 
    ```
@@ -119,13 +119,13 @@ If no key that opens the store can be found, its sessions cannot be recovered. T
 
 WhatsApp unlinks a device when its owner removes it on the phone, and it restricts or bans accounts on its own terms. A worker moves such a session to `FAILED` and stops reconnecting. Many at once point at a shared cause, not at one account.
 
-Signs: `FastwaSessionsNotWorking` fires, `fastwa_sessions{status="FAILED"}` jumps, and Wavely receives a `session.status` event with status `FAILED` for each session. Each event and each session object carries a `reason`; the values are in [sessions.md](api/sessions.md). `logged_out`, `banned`, `account_locked` and `stream_replaced` mean the session stopped reconnecting (start a `stream_replaced` one again once the other login is gone); the others retry on their own.
+Signs: `FastwaSessionsNotWorking` fires, `fastwa_sessions{status="FAILED"}` jumps, and the webhook receives a `session.status` event with status `FAILED` for each session. Each event and each session object carries a `reason`; the values are in [sessions.md](api/sessions.md). `logged_out`, `banned`, `account_locked` and `stream_replaced` mean the session stopped reconnecting (start a `stream_replaced` one again once the other login is gone); the others retry on their own.
 
 1. List them with `curl -s "$WORKER/api/sessions?all=true" -H "X-Api-Key: $ADMIN_KEY"` and group them by `reason`. Sessions with status `STOPPED` were stopped on purpose and are not part of the incident.
 2. Rule out the worker. If the `FAILED` sessions share a proxy, the proxy is the cause: a session with a proxy never connects directly and retries through the proxy only. Fix the proxy, then call `POST /api/sessions/{name}/restart` for a few sessions at a time.
 3. Do not restart a banned account in a loop. Every start is another login from the same client and can lengthen a temporary restriction. Wait for the time the phone shows, then restart once.
 4. A session whose device was unlinked cannot reconnect. Call `POST /api/sessions/{name}/logout`, which clears its keys and leaves the session `STOPPED` (its loop ended with the logout). Then call `POST /api/sessions/{name}/start`, and pair it again with `GET /api/{session}/auth/qr` or `POST /api/{session}/auth/request-code`; the QR route answers `422` until the session waits in `SCAN_QR_CODE`.
-5. After each new pairing Wavely takes a backup. Check that `fastwa_last_backup_timestamp_seconds` moved.
+5. Take a backup after each new pairing. Check that `fastwa_last_backup_timestamp_seconds` moved.
 6. If every session of the worker failed within minutes and no phone shows an unlink or a ban, suspect a client version that WhatsApp retired. Leave the worker running, do not restart sessions in bulk, and ship a build whose library version fixes it.
 
 ## Outbox growing
@@ -173,7 +173,7 @@ Signs: `FastwaDiskHigh` fires above 85%. `GET /api/v2/server/load` shows `disk.u
 4. A large store usually means a large outbox: go to [Outbox growing](#outbox-growing) and get the receiver answering. SQLite reuses the space of deleted rows but the file does not shrink, so a drained outbox stops the growth and does not free the volume.
 5. A large `spool` means media jobs were cut short. The folder is emptied at every start, so a restart at a quiet hour frees it. It is capped at `FASTWA_SPOOL_QUOTA_BYTES`, 2 GiB by default.
 6. To get the room back, grow the volume, or restore the store onto a larger one. Take a snapshot with `GET /api/v2/backup` first. It answers `500` when there is no room to stage the file, so free a little space before asking. Then stop the worker and follow [Restore from a backup](#restore-from-a-backup) on the new volume with the same master key.
-7. Check that `/readyz` answers `200` and `accepting` is true before Wavely places sessions on the worker again.
+7. Check that `/readyz` answers `200` and `accepting` is true before placing sessions on the worker again.
 
 ## Upgrade a worker
 
@@ -192,27 +192,27 @@ Set the orchestrator's automatic rollback off for FastWA workers, or read the re
 
 | Migration | What it does | Cost at start |
 | --- | --- | --- |
-| `0016` | Four hot-path indexes. | Seconds on a small store; minutes with 7 days of recent ids and sends. |
-| `0017` | Deletes rows whose session no longer exists, in every table with a `session` column. This is the clean-up of what `DELETE /api/sessions/{name}` used to leave behind: Signal keys, dead letters, send rows, recent ids and file entries of removed numbers. It cannot be undone, which is the point. | One pass per table. |
-| `0018` | Rebuilds `sessions`, `api_keys` (and `api_key_sessions`, `key_sends`) and `dead_letters` with status checks, foreign keys, `created_at_ms` and `updated_at_ms`, and millisecond names. A key's session list moves from a JSON column into `api_key_sessions`, so a deleted session leaves every key at once. | Small tables; seconds. |
-| `0019`, `0020` | Rebuilds `signal_state` (foreign key) and `sends` (primary key led by the session, state and code checks). | Linear in rows; `sends` holds up to 7 days. |
-| `0021` | Rebuilds `outbox`: `held` and a nullable `chat` replace two sentinel values, times are `_ms`, and the last failure is kept. Sequence numbers are kept, so a replayed dead letter never collides. | Linear in rows; up to the 1 GB cap. |
-| `0022` | Creates `recent_messages_v2` beside `recent_messages`. Every new row is written to both. Once the new table has held 7 days of rows, the hourly sweep drops the old one and renames the new one in a single write, with no restart and no index build (the new table keeps its index names); a store whose old table is empty at start does it at once. | Seconds. |
-| `0023` | Rebuilds `inbound_files` with a foreign key. | Small. |
+| `0017` | Four hot-path indexes. | Seconds on a small store; minutes with 7 days of recent ids and sends. |
+| `0018` | Deletes rows whose session no longer exists, in every table with a `session` column. This is the clean-up of what `DELETE /api/sessions/{name}` used to leave behind: Signal keys, dead letters, send rows, recent ids, file entries, chats, contacts and labels of removed numbers. It cannot be undone, which is the point. | One pass per table. |
+| `0019` | Rebuilds `sessions`, `api_keys` (and `api_key_sessions`, `key_sends`) and `dead_letters` with status checks, foreign keys, `created_at_ms` and `updated_at_ms`, and millisecond names. A key's session list moves from a JSON column into `api_key_sessions`, so a deleted session leaves every key at once. | Small tables; seconds. |
+| `0020`, `0021` | Rebuilds `signal_state` (foreign key) and `sends` (primary key led by the session, state and code checks). | Linear in rows; `sends` holds up to 7 days. |
+| `0022` | Rebuilds `outbox`: `held` and a nullable `chat` replace two sentinel values, times are `_ms`, and the last failure is kept. Sequence numbers are kept, so a replayed dead letter never collides. | Linear in rows; up to the 1 GB cap. |
+| `0023` | Creates `recent_messages_v2` beside `recent_messages`. Every new row is written to both. Once the new table has held 7 days of rows, the hourly sweep drops the old one and renames the new one in a single write, with no restart and no index build (the new table keeps its index names); a store whose old table is empty at start does it at once. | Seconds. |
+| `0024` | Rebuilds `inbound_files` with a foreign key. | Small. |
 
-At the first start after migration `0016`, a store created before `auto_vacuum` was `INCREMENTAL` runs one `VACUUM`. It needs free disk equal to the database and holds the listener closed for as long as it takes; plan it with the restart. After it, compaction returns freed pages to the volume and the backup route writes the snapshot with `VACUUM INTO`, so a snapshot holds the live pages and no free ones.
+At the first start after migration `0017`, a store created before `auto_vacuum` was `INCREMENTAL` runs one `VACUUM`. It needs free disk equal to the database and holds the listener closed for as long as it takes; plan it with the restart. After it, compaction returns freed pages to the volume and the backup route writes the snapshot with `VACUUM INTO`, so a snapshot holds the live pages and no free ones.
 
 ## Upgrades that drop rows
 
-Migrations run when the worker opens the store. Several of them delete rows: `0010`, `0011`, `0014` and `0015` because the new code cannot read the old format, and `0017` because it removes the rows of sessions that no longer exist. No production worker held rows in that format when they were written. Take a snapshot first, as for any upgrade.
+Migrations run when the worker opens the store. Several of them delete rows: `0010`, `0011`, `0014` and `0015` because the new code cannot read the old format, and `0018` because it removes the rows of sessions that no longer exist. No production worker held rows in that format when they were written. Take a snapshot first, as for any upgrade.
 
 - `0014_sends_by_key.sql` empties the send ledger. Its rows had no API key or session, so a replay under the new rules could not match them. A send that was `pending` is not settled at start, and a key that was `sent` can be used again.
-- `0016_hot_path_indexes.sql` deletes nothing. It builds four indexes in one transaction at start, and the writer is not available while it runs. Rehearse it on a restored snapshot: on a store that holds 7 days of recent ids and sends, it takes minutes, so deploy it in the restart window the upgrade already needs.
+- `0017_hot_path_indexes.sql` deletes nothing. It builds four indexes in one transaction at start, and the writer is not available while it runs. Rehearse it on a restored snapshot: on a store that holds 7 days of recent ids and sends, it takes minutes, so deploy it in the restart window the upgrade already needs.
 - `0015_pending_inbound_stamp.sql` deletes the `pending_inbound` Signal rows. Rows written before the timestamp prefix have no prefix, so the code read the first 8 bytes of the message as a time and cut them from the payload. A message that was decrypted but not yet committed when the worker stopped is not replayed from that row.
 
 ## Soak
 
-The soak in `tests/drills/soak.rs` ([drills](drills.md#soak)) runs 300 sessions in one worker process against the fake `Protocol`. It measures what FastWA itself holds per session. The whatsapp-rust per-client caches are not in these numbers, because the fake replaces the library. They come from the production workers `wavely_fastwa1` and `wavely_fastwa2`; the standalone canary was retired on 2026-11-28.
+The soak in `tests/drills/soak.rs` ([drills](drills.md#soak)) runs 300 sessions in one worker process against the fake `Protocol`. It measures what FastWA itself holds per session. The whatsapp-rust per-client caches are not in these numbers, because the fake replaces the library. Read them from `fastwa_rss_bytes` on a worker that serves real numbers.
 
 Setup of the runs below: the gate container's Linux on Docker Desktop, `docker run --memory 1g --cpus 2`, a release build without LTO, 20 inbound messages and 5 API sends per second across the 300 sessions, webhooks to a receiver in the test.
 

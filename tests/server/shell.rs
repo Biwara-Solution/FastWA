@@ -39,7 +39,7 @@ async fn ping_and_healthz_answer_and_readyz_follows_the_seal() {
 }
 
 #[tokio::test]
-async fn version_names_the_engine_and_clears_the_wavely_floor() {
+async fn version_names_the_engine_and_clears_the_client_version_floor() {
     let (status, body) = rig(false).await.get("/api/server/version").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["engine"], "FASTWA");
@@ -124,8 +124,8 @@ fn lookup(pairs: &[(&'static str, &'static str)]) -> Result<Config, ConfigError>
 }
 
 #[test]
-fn config_reads_waha_names_and_applies_defaults() {
-    let defaults = lookup(&[("WAHA_API_KEY", ADMIN_KEY)]).unwrap();
+fn config_reads_fastwa_names_and_applies_defaults() {
+    let defaults = lookup(&[("FASTWA_API_KEY", ADMIN_KEY)]).unwrap();
     assert_eq!(defaults.bind.port(), 3000);
     assert_eq!(defaults.max_body_bytes, 1_048_576);
     assert_eq!(defaults.concurrent_starts, 8);
@@ -134,19 +134,24 @@ fn config_reads_waha_names_and_applies_defaults() {
     assert_eq!(defaults.admin_key.expose(), ADMIN_KEY);
     assert_eq!(defaults.worker_id, None);
 
-    let aliased = lookup(&[("WHATSAPP_API_KEY", ALIASED_KEY), ("WAHA_WORKER_ID", "w1")]).unwrap();
-    assert_eq!(aliased.admin_key.expose(), ALIASED_KEY);
-    assert_eq!(aliased.worker_id.as_deref(), Some("w1"));
+    let named = lookup(&[("FASTWA_API_KEY", OTHER_KEY), ("FASTWA_WORKER_ID", "w1")]).unwrap();
+    assert_eq!(named.admin_key.expose(), OTHER_KEY);
+    assert_eq!(named.worker_id.as_deref(), Some("w1"));
 }
 
 #[test]
 fn config_refuses_a_missing_key_and_unreadable_values() {
-    assert_eq!(
-        lookup(&[]).unwrap_err(),
-        ConfigError::Missing {
-            name: "WAHA_API_KEY"
-        }
-    );
+    for legacy in [
+        &[][..],
+        &[("WAHA_API_KEY", ADMIN_KEY), ("WHATSAPP_API_KEY", ADMIN_KEY)],
+    ] {
+        assert_eq!(
+            lookup(legacy).unwrap_err(),
+            ConfigError::Missing {
+                name: "FASTWA_API_KEY"
+            }
+        );
+    }
     for bad in [
         ("FASTWA_BIND", "not an address"),
         ("FASTWA_MAX_BODY_BYTES", "0"),
@@ -159,14 +164,14 @@ fn config_refuses_a_missing_key_and_unreadable_values() {
     ] {
         assert!(
             matches!(
-                lookup(&[("WAHA_API_KEY", ADMIN_KEY), bad]),
+                lookup(&[("FASTWA_API_KEY", ADMIN_KEY), bad]),
                 Err(ConfigError::Invalid { .. })
             ),
             "{bad:?}"
         );
     }
     lookup(&[
-        ("WAHA_API_KEY", ADMIN_KEY),
+        ("FASTWA_API_KEY", ADMIN_KEY),
         ("FASTWA_MASTER_KEY", MASTER_KEY_HEX),
     ])
     .unwrap();
@@ -270,24 +275,24 @@ async fn shutdown_cuts_a_stuck_connection_after_the_drain_window() {
 
 #[test]
 fn the_signal_cache_setting_has_no_default_and_refuses_zero() {
-    let defaults = lookup(&[("WAHA_API_KEY", ADMIN_KEY)]).unwrap();
+    let defaults = lookup(&[("FASTWA_API_KEY", ADMIN_KEY)]).unwrap();
     assert_eq!(defaults.signal_cache_bytes, None);
     let set = lookup(&[
-        ("WAHA_API_KEY", ADMIN_KEY),
+        ("FASTWA_API_KEY", ADMIN_KEY),
         ("FASTWA_SIGNAL_CACHE_BYTES", "1048576"),
     ])
     .unwrap();
     assert_eq!(set.signal_cache_bytes, Some(1_048_576));
     assert!(
         lookup(&[
-            ("WAHA_API_KEY", ADMIN_KEY),
+            ("FASTWA_API_KEY", ADMIN_KEY),
             ("FASTWA_SIGNAL_CACHE_BYTES", "0"),
         ])
         .is_err()
     );
 }
 
-const ALIASED_KEY: &str = "0123456789abcdef0123456789abcdef-aliased";
+const OTHER_KEY: &str = "0123456789abcdef0123456789abcdef-other";
 
 #[test]
 fn an_admin_key_shorter_than_32_characters_is_refused_at_start() {
@@ -296,13 +301,13 @@ fn an_admin_key_shorter_than_32_characters_is_refused_at_start() {
     assert_eq!(SHORT.len(), 31);
     assert_eq!(EXACT.len(), 32);
     assert!(matches!(
-        lookup(&[("WAHA_API_KEY", SHORT)]),
+        lookup(&[("FASTWA_API_KEY", SHORT)]),
         Err(fastwa_server::config::ConfigError::Invalid {
-            name: "WAHA_API_KEY",
+            name: "FASTWA_API_KEY",
             ..
         })
     ));
-    assert!(lookup(&[("WAHA_API_KEY", EXACT)]).is_ok());
+    assert!(lookup(&[("FASTWA_API_KEY", EXACT)]).is_ok());
 }
 
 #[test]

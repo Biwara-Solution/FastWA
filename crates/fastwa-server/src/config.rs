@@ -291,16 +291,16 @@ fn admin_key_secret(
 ) -> Result<Zeroizing<String>, ConfigError> {
     let admin_key = secret(
         lookup,
-        &["WAHA_API_KEY", "WHATSAPP_API_KEY"],
-        "WAHA_API_KEY_FILE",
+        &["FASTWA_API_KEY"],
+        "FASTWA_API_KEY_FILE",
         loose_secret_files,
     )?
     .ok_or(ConfigError::Missing {
-        name: "WAHA_API_KEY",
+        name: "FASTWA_API_KEY",
     })?;
     if admin_key.trim().chars().count() < MIN_ADMIN_KEY_LENGTH {
         return Err(ConfigError::Invalid {
-            name: "WAHA_API_KEY",
+            name: "FASTWA_API_KEY",
             reason: "must be at least 32 characters",
         });
     }
@@ -341,10 +341,10 @@ impl Config {
             )?,
             files_lifetime: Duration::from_secs(positive(
                 &lookup,
-                "WHATSAPP_FILES_LIFETIME",
+                "FASTWA_FILES_LIFETIME",
                 &DEFAULT_FILES_LIFETIME_SECONDS.to_string(),
             )?),
-            base_url: non_empty("WAHA_BASE_URL")
+            base_url: non_empty("FASTWA_BASE_URL")
                 .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned())
                 .trim()
                 .trim_end_matches('/')
@@ -395,7 +395,7 @@ impl Config {
                 .saturating_mul(SECONDS_PER_DAY),
             ),
             resend_pending: parsed(&lookup, "FASTWA_RESEND_PENDING", "false")?,
-            worker_id: non_empty("WAHA_WORKER_ID"),
+            worker_id: non_empty("FASTWA_WORKER_ID"),
             log_level: parsed(&lookup, "FASTWA_LOG_LEVEL", "info")?,
             loose_secret_files,
         })

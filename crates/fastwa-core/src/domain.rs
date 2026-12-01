@@ -101,10 +101,51 @@ validated_string!(ChatId, InvalidChatId, is_chat_id);
 
 impl ChatId {
     #[must_use]
+    pub fn is_group(&self) -> bool {
+        self.0.ends_with("@g.us")
+    }
+
+    #[must_use]
     pub fn is_direct(&self) -> bool {
         self.0
             .split_once('@')
             .is_some_and(|(local, server)| local != "status" && DIRECT_SERVERS.contains(&server))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageRef {
+    pub from_me: bool,
+    pub chat: ChatId,
+    pub id: MessageId,
+    pub participant: Option<ChatId>,
+}
+
+impl MessageRef {
+    pub fn parse(serialized: &str) -> Result<Self, DomainError> {
+        let invalid = |_| DomainError::InvalidMessageId;
+        let mut parts = serialized.split('_');
+        let from_me = match parts.next() {
+            Some("true") => true,
+            Some("false") => false,
+            _ => return Err(DomainError::InvalidMessageId),
+        };
+        let chat = ChatId::try_from(parts.next().unwrap_or_default()).map_err(invalid)?;
+        let id = MessageId::try_from(parts.next().unwrap_or_default())?;
+        let participant = parts
+            .next()
+            .map(ChatId::try_from)
+            .transpose()
+            .map_err(invalid)?;
+        if parts.next().is_some() {
+            return Err(DomainError::InvalidMessageId);
+        }
+        Ok(Self {
+            from_me,
+            chat,
+            id,
+            participant,
+        })
     }
 }
 

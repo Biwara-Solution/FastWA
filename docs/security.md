@@ -1,11 +1,11 @@
 # Security
 
-How the worker protects keys, requests and logs. [design.md](design.md#security) holds the full threat table; this page records what the code does.
+How the worker protects keys, requests and logs.
 
 ## Who may call
 
 - The worker listens on a private network only. Every route but `/ping`, `/healthz` and `/readyz` needs `X-Api-Key`.
-- The admin key is `WAHA_API_KEY`. It is stored as an Argon2id hash under the id `admin`, replaced at every start. The plain key is never written to the database. A request is checked against an HMAC-SHA256 of the key held in memory, with a constant-time compare, so no request runs Argon2id.
+- The admin key is `FASTWA_API_KEY`. It is stored as an Argon2id hash under the id `admin`, replaced at every start. The plain key is never written to the database. A request is checked against an HMAC-SHA256 of the key held in memory, with a constant-time compare, so no request runs Argon2id.
 - Keys made through the store carry a `fwk_` prefix, a public id and a 256-bit random secret. Only an HMAC-SHA256 of the secret, under a random 32-byte store secret kept in the `meta` table, is stored. The check is one HMAC and a constant-time compare, so a request with a made-up key costs no memory.
 - The admin key is at least 32 characters, and the worker refuses a shorter one at start, but it is still chosen by a person, so the stored hash stays Argon2id. It runs once at each start and once for each worker key rotation, at most 2 at a time, and never for a request. The digest the requests use is kept in memory only. Running Argon2id for each check left a 19 MiB block in the allocator arena of each blocking thread, which showed as RSS growth in the soak.
 - A peer address that fails 10 key checks in 60 seconds gets `429` until the window ends, before any hash runs. The limit reads the TCP peer, so it does not see past a proxy.
@@ -54,7 +54,7 @@ Secrets are held in types that wipe their memory when dropped:
 - `Redacted` zeroizes its text on drop. The admin key, the master key text, the session proxy and webhook key, and every key issued by `/api/v2/keys` travel in it.
 - The data key and the master key are `Zeroizing` arrays, and a decrypted secret is a `Zeroizing` buffer.
 - The request body of a JSON route is wiped after it is parsed, when the buffer is not shared with another owner. This covers the master key sent to `POST /api/v2/unseal`.
-- The environment variable that carried `FASTWA_MASTER_KEY` or `WAHA_API_KEY` stays in the process environment. Once the process is non-dumpable, `/proc/<pid>/environ` belongs to root and no other user can read it. In production leave `FASTWA_MASTER_KEY` unset and deliver the key with `POST /api/v2/unseal`.
+- The environment variable that carried `FASTWA_MASTER_KEY` or `FASTWA_API_KEY` stays in the process environment. Once the process is non-dumpable, `/proc/<pid>/environ` belongs to root and no other user can read it. In production leave `FASTWA_MASTER_KEY` unset and deliver the key with `POST /api/v2/unseal`.
 
 Memory that a dependency owns is outside this: hyper's read buffers, the TLS library and whatsapp-rust's own state are not wiped. The non-dumpable flag and the container flags below are what protect them.
 

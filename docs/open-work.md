@@ -15,7 +15,7 @@
 - `fastwa-server` scopes: the daily cap is counted per UTC day before the send, so a refused send uses
   one. The overlap of a rotation is counted in whole seconds, so it may end up to one second early.
 - `fastwa-server` rotation: rotating the worker key online lasts until the next start, which restores
-  `WAHA_API_KEY`. Wavely must write the new value into the worker's environment before a restart.
+  `FASTWA_API_KEY`. Wavely must write the new value into the worker's environment before a restart.
 - `fastwa-store` reads: four read-only connections in a pool, and every async read method runs on
   `spawn_blocking`. Four reads stay synchronous because their callers are: `session_network` (used by
   `SessionProxies::proxy`, a synchronous port, and by the webhook sender), `schema_version`,
@@ -223,7 +223,7 @@
   treated as having none.
 - `fastwa-store` backup: the snapshot is staged as a file in the data directory before it streams, so
   a backup needs free disk equal to the database. `fastwa restore` needs the worker's environment
-  (`WAHA_API_KEY` included) because it reads the config.
+  (`FASTWA_API_KEY` included) because it reads the config.
 - `fastwa-store` moves: `SessionBundle` zeroizes its key material when dropped, and so do the transfer
   key, the sealed bundle and its base64 text in the routes. The JSON body that carries `transferKey` to
   the caller and the body of an import are not wiped, since axum owns those buffers. The whole bundle is
@@ -357,6 +357,9 @@ Each entry below was found by the converge sweep and is owed work, not a decisio
 - Deadlines: `is_on_whatsapp`, `get_profile_picture`, presence subscribe, `pair_with_code`, the unlink
   call and the client shutdown have no `within` deadline of FastWA's own, and `stop` and `logout` run them
   under the session's lock. Wrap them once whatsapp-rust 0.7.0's own timeouts are read.
+  The group, profile, contact, channel, status, label, poll, reaction, star and call-reject calls added
+  with the group and directory routes have none either; only `send_content` carries `CALL_DEADLINE`.
+  `sendPoll` takes no send token.
 - Compatibility fixtures for `GET /api/v2/backup`, `POST /api/v2/send/media`, and the session export and
   import routes, in the form Wavely's Go client sends; and a check that every `FASTWA_*` name in the crates
   is in `docs/configuration.md`.

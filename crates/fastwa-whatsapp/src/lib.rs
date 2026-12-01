@@ -3,7 +3,9 @@
 
 mod backend;
 mod chat;
+mod content;
 mod events;
+mod groups;
 mod inbound;
 mod media;
 mod protocol;

@@ -135,6 +135,9 @@ impl Store {
                     if !crate::recent::is_contracted(conn)? {
                         conn.execute("DELETE FROM recent_messages WHERE session = ?1", [&text])?;
                     }
+                    for table in ["chats", "contacts", "labels", "chat_labels"] {
+                        conn.execute(&format!("DELETE FROM {table} WHERE session = ?1"), [&text])?;
+                    }
                     conn.execute("DELETE FROM sessions WHERE name = ?1", [&text])?;
                     conn.execute("DELETE FROM meta WHERE key = ?1", [hold])?;
                     record_note(conn, note.as_ref())?;

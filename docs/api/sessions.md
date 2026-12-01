@@ -1,6 +1,6 @@
 # Sessions
 
-Create, read, change, start, stop and delete WhatsApp sessions. The shapes follow WAHA's session routes, as far as Wavely uses them. Every route needs `X-Api-Key`; see [keys.md](keys.md) for the errors every route can return.
+Create, read, change, start, stop and delete WhatsApp sessions. Every route needs `X-Api-Key`; see [keys.md](keys.md) for the errors every route can return.
 
 A session name is 1 to 54 characters from `a-z`, `A-Z`, `0-9`, `-` and `_`.
 
@@ -201,7 +201,7 @@ Response `200`:
 
 ## Moving a session to another worker
 
-Moves one number between two FastWA workers without a new QR scan. Wavely runs the steps under its placement lock: export on the source, import on the target, start the target, repoint the link, then confirm on the source. The source never goes back online by itself while an export waits, so two workers never hold the same keys online. All four routes need the admin key and write an audit row.
+Moves one number between two FastWA workers without a new QR scan. The caller runs the steps under its own lock: export on the source, import on the target, start the target, repoint the link, then confirm on the source. The source never goes back online by itself while an export waits, so two workers never hold the same keys online. All four routes need the admin key and write an audit row.
 
 The bundle holds the session's config, webhook and proxy secrets and every Signal key. It is sealed with a transfer key that the source worker makes from its random source for each export and returns once, next to the bundle. The caller passes it to the import. The caller does not choose it, so a weak key cannot be set. Keep the bundle and the key apart and discard both after the confirm. The two workers may use different master keys.
 
@@ -277,9 +277,9 @@ Response `200`: `{"name": "alpha"}`.
 | `409` | No export waits for this session, or the bundle was returned and `confirmNotImported` is not `true`. |
 | `422` | `confirmNotImported` is not a boolean, or another field is present. |
 
-## Where FastWA differs from WAHA
+## Rules for every session route
 
-- A duplicate name on create answers `409`. WAHA answers `422`.
-- `name` is required on create. WAHA invents one when it is missing.
-- A session takes one webhook. Wavely sends one.
+- A duplicate name on create answers `409`.
+- `name` is required on create.
+- A session takes one webhook.
 - Responses leave out the HMAC key and the proxy.

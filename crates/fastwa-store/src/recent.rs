@@ -5,17 +5,19 @@ use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::port::{MessageStore, RecentMessage, StoreError};
 use rusqlite::{Connection, OptionalExtension};
 
+use crate::directory::{SealedChat, note_chat};
 use crate::statements::{
     CONTRACT_RECENT, RECENT_BEFORE, RECENT_BEFORE_CURRENT, RECENT_BEFORE_EXPANDING,
 };
 use crate::{Error, Store};
 
 const CHAT_LABEL: &str = "recent_messages.chat";
+const CHATS_KEPT_EXTRA_SECS: i64 = 83 * 24 * 60 * 60;
 const SWEEP_CHUNK: i64 = 5_000;
 const EXPANDED_AT: &str = "recent_expanded_at_ms";
 const EXPANDED_FOR_MILLIS: i64 = 7 * 24 * 60 * 60 * 1000;
 
-pub(crate) type SealedRecent = (Vec<u8>, String, bool, i64);
+pub(crate) type SealedRecent = (Vec<u8>, String, bool, i64, SealedChat);
 
 fn seconds(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
@@ -51,6 +53,7 @@ pub(crate) fn is_contracted(conn: &Connection) -> Result<bool, Error> {
 impl Store {
     pub(crate) fn seal_recent(
         &self,
+        session: &SessionName,
         rows: &[(ChatId, RecentMessage)],
     ) -> Result<Vec<SealedRecent>, Error> {
         rows.iter()
@@ -60,6 +63,7 @@ impl Store {
                     message.id.as_str().to_owned(),
                     message.from_me,
                     seconds(message.at_secs),
+                    self.chat_keys(session, chat)?,
                 ))
             })
             .collect()
@@ -105,6 +109,17 @@ impl Store {
     }
 }
 
+fn note_recent_chat(
+    conn: &Connection,
+    session: &str,
+    keys: &SealedChat,
+    at: i64,
+    from_me: bool,
+) -> Result<(), Error> {
+    let at_secs = u64::try_from(at).unwrap_or_default();
+    note_chat(conn, session, keys, at_secs, u32::from(!from_me))
+}
+
 pub(crate) fn insert_recent(
     conn: &Connection,
     session: &str,
@@ -115,8 +130,9 @@ pub(crate) fn insert_recent(
             "INSERT OR REPLACE INTO recent_messages (session, chat, id, from_me, at_ms) \
              VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
-        for (chat, id, from_me, at) in rows {
+        for (chat, id, from_me, at, keys) in rows {
             current.execute((session, chat, id, from_me, at.saturating_mul(1000)))?;
+            note_recent_chat(conn, session, keys, *at, *from_me)?;
         }
         return Ok(());
     }
@@ -128,9 +144,10 @@ pub(crate) fn insert_recent(
         "INSERT OR REPLACE INTO recent_messages_v2 (session, chat, id, from_me, at_ms) \
          VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
-    for (chat, id, from_me, at) in rows {
+    for (chat, id, from_me, at, keys) in rows {
         legacy.execute((session, chat, id, from_me, at))?;
         expanding.execute((session, chat, id, from_me, at.saturating_mul(1000)))?;
+        note_recent_chat(conn, session, keys, *at, *from_me)?;
     }
     Ok(())
 }
@@ -143,7 +160,7 @@ impl MessageStore for Store {
         chat: &ChatId,
         message: &RecentMessage,
     ) -> Result<(), StoreError> {
-        let rows = self.seal_recent(&[(chat.clone(), message.clone())])?;
+        let rows = self.seal_recent(session, &[(chat.clone(), message.clone())])?;
         let session = session.as_str().to_owned();
         self.write(move |conn| insert_recent(conn, &session, &rows))
             .await?;
@@ -195,6 +212,12 @@ impl MessageStore for Store {
             .saturating_add(u64::try_from(EXPANDED_FOR_MILLIS).unwrap_or_default());
         self.contract_recent_if_due(now_ms).await?;
         let cutoff = seconds(older_than_secs);
+        let chats_cutoff = cutoff.saturating_sub(CHATS_KEPT_EXTRA_SECS);
+        self.write(move |conn| {
+            conn.execute("DELETE FROM chats WHERE last_at < ?1", [chats_cutoff])?;
+            Ok(())
+        })
+        .await?;
         let mut removed = 0;
         let statements: &[(&str, i64)] = if self.recent_contracted() {
             &[(RECENT_BEFORE_CURRENT, cutoff.saturating_mul(1000))]

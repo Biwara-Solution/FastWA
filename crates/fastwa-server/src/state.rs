@@ -179,6 +179,7 @@ impl AppState {
             )
             .with_start_deadline(config.start_deadline)
             .with_outbox(store.clone())
+            .with_directory(store.clone())
             .with_intake(files.clone()),
         );
         let converter = Arc::new(ConversionLane::new(

@@ -4,6 +4,8 @@ Send images, video, voice notes and documents, and read the files that arrive. E
 
 Every send needs a session in status `WORKING`. A session that does not exist or is `STOPPED` answers `404`. A session in any other status answers `422`.
 
+`chatId` of a send may be a group id such as `120363000000000001@g.us`; the media goes to the group.
+
 A send takes an optional `Idempotency-Key` header with the same rules as `POST /api/sendText`; see [sending.md](sending.md).
 
 A key made through `/api/v2/keys` may send media only through its listed sessions and to its listed recipients, and each media send counts against its `dailySendCap`; a send outside them answers `403`, one over the cap `429`. The same key reads `GET /api/files/{token}` with the `messages:read` scope, only for files that arrived on its sessions and in a chat of its recipients. See [keys.md](keys.md#scoped-keys).
@@ -31,7 +33,7 @@ Request: `GET /api/files/6f1c0ab7d9e24c6e8b3a41f7c2d09e86`, with an optional `se
 
 Response `200` is the file, decrypted as it is read, with `Content-Type` set to the type WhatsApp gave it, `Content-Length`, `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. The type comes from the sender and is not checked against the bytes; treat the file as untrusted.
 
-The worker writes the message to its queue and acknowledges it to WhatsApp first, then downloads the file and checks it as it streams. The webhook for the message is sent only after the download has ended, whether it worked or not, so a slow download delays that chat's webhooks and never the acknowledgement. A worker that stops during a download releases the event at the next start with `media` null. The checks are: WhatsApp's HMAC over the encrypted bytes, then the SHA-256 of the decrypted bytes against the one in the message. A file that fails either check is deleted at once and gets no URL. A good file is kept encrypted in the spool until the webhook that carries its `url` is delivered, plus `WHATSAPP_FILES_LIFETIME` seconds (600 by default), and then deleted. The file never outlives 24 hours plus the lifetime from the moment it arrived: the 24 hours are the webhook retry window, so an event that is still being retried, or one that is dead-lettered, keeps a working `url` until then. A dead letter replayed after that finds its file gone. When a session subscribes to both `message` and `message.any`, the first delivery starts the clock, so the lifetime must be long enough for the second.
+The worker writes the message to its queue and acknowledges it to WhatsApp first, then downloads the file and checks it as it streams. The webhook for the message is sent only after the download has ended, whether it worked or not, so a slow download delays that chat's webhooks and never the acknowledgement. A worker that stops during a download releases the event at the next start with `media` null. The checks are: WhatsApp's HMAC over the encrypted bytes, then the SHA-256 of the decrypted bytes against the one in the message. A file that fails either check is deleted at once and gets no URL. A good file is kept encrypted in the spool until the webhook that carries its `url` is delivered, plus `FASTWA_FILES_LIFETIME` seconds (600 by default), and then deleted. The file never outlives 24 hours plus the lifetime from the moment it arrived: the 24 hours are the webhook retry window, so an event that is still being retried, or one that is dead-lettered, keeps a working `url` until then. A dead letter replayed after that finds its file gone. When a session subscribes to both `message` and `message.any`, the first delivery starts the clock, so the lifetime must be long enough for the second.
 
 The worker stores each file's entry in its SQLite store: a keyed hash of the token, the session, a keyed hash of the chat, the spool file number, the file's key sealed under the data key, the type, the length and the expiry. The token itself is never stored. A restart keeps the spool files that a live entry names, deletes every other file in the spool, and counts the kept files against the spool quota at once, and serves them again once the store is unsealed. Files wait on disk for up to 24 hours, so size `FASTWA_SPOOL_QUOTA_BYTES` for a day of inbound media; a file that does not fit gets no URL.
 
@@ -118,7 +120,7 @@ Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
 
 ## POST /api/sendImage, /api/sendVideo, /api/sendVoice and /api/sendFile
 
-Send one file from a base64 string, the way WAHA's routes do. Wavely uses these against workers that lack `media.stream`. The body is held in memory whole, up to about 1.4 times the file limit, so prefer `POST /api/v2/send/media` for anything large. The bytes are decoded into the same spool and checked the same way.
+Send one file from a base64 string. The body is held in memory whole, up to about 1.4 times the file limit, so prefer `POST /api/v2/send/media` for anything large. The bytes are decoded into the same spool and checked the same way.
 
 Request:
 
@@ -140,7 +142,7 @@ Request:
 | `caption` | Optional. Ignored by `/api/sendVoice`. |
 | `convert` | Optional. Read by `/api/sendVideo`, which converts the video as described under `POST /api/v2/send/media`. |
 
-Other WAHA fields (`reply_to`, `mentions`, `asNote`) are accepted and ignored. `file.url` is refused: the worker never fetches an address it is given.
+The fields `reply_to`, `mentions` and `asNote` are accepted and ignored. `file.url` is refused: the worker never fetches an address it is given.
 
 Response `201` is the same as `POST /api/v2/send/media`.
 

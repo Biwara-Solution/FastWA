@@ -37,6 +37,8 @@ pub enum ApiError {
     Invalid(String),
     #[error("not found")]
     NotFound,
+    #[error("this WAHA route is not provided by FastWA; see docs/api/unsupported.md")]
+    NotProvided,
     #[error("{0}")]
     Conflict(String),
     #[error("protocol failed: {0}")]
@@ -62,6 +64,7 @@ impl ApiError {
             Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
             Self::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NotFound => StatusCode::NOT_FOUND,
+            Self::NotProvided => StatusCode::NOT_IMPLEMENTED,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::Protocol(_) => StatusCode::BAD_GATEWAY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,

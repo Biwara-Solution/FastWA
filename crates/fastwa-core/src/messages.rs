@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 
 use crate::domain::{ChatId, DomainError, MessageId, SessionName};
 use crate::port::{
-    Clock, Idempotency, MessageStore, OutboundMedia, Protocol, ProtocolError, ProtocolEvent,
-    RecentMessage, Redacted, Reservation, SendKey, SendRecord, SendState, StoreError, UnixMillis,
+    Clock, Idempotency, MessageStore, Outbound, OutboundMedia, Protocol, ProtocolError,
+    ProtocolEvent, RecentMessage, Redacted, Reservation, SendKey, SendRecord, SendState,
+    StoreError, UnixMillis,
 };
 
 pub const KEY_TTL_MILLIS: UnixMillis = 7 * 24 * 60 * 60 * 1000;
@@ -88,6 +89,7 @@ fn parse_request(request: &Redacted) -> Option<(SessionName, ChatId, &str)> {
 enum Payload<'a> {
     Text(&'a str),
     Media(&'a OutboundMedia),
+    Outbound(&'a Outbound),
 }
 
 impl Payload<'_> {
@@ -95,17 +97,18 @@ impl Payload<'_> {
         match self {
             Payload::Text(_) => 0,
             Payload::Media(_) => 1,
+            Payload::Outbound(_) => 2,
         }
     }
 }
 
-pub const SEND_KINDS: [&str; 2] = ["text", "media"];
+pub const SEND_KINDS: [&str; 3] = ["text", "media", "content"];
 pub const SEND_OUTCOMES: [&str; 4] = ["sent", "refused", "not_connected", "unknown"];
 pub const SEND_BUCKETS: [f64; 8] = [0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0];
 
 #[derive(Default)]
 pub struct SendStats {
-    outcomes: [[AtomicU64; 4]; 2],
+    outcomes: [[AtomicU64; 4]; 3],
     buckets: [AtomicU64; 9],
     micros: AtomicU64,
 }
@@ -212,6 +215,18 @@ impl Messages {
             .await
     }
 
+    pub async fn send_outbound(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        message: &Outbound,
+        key_id: &str,
+        key: Option<&str>,
+    ) -> Result<Sent, MessageError> {
+        self.send(session, chat, &Payload::Outbound(message), key_id, key)
+            .await
+    }
+
     async fn dispatch(
         &self,
         session: &SessionName,
@@ -222,6 +237,9 @@ impl Messages {
         match payload {
             Payload::Text(text) => self.protocol.send_text(session, chat, id, text).await,
             Payload::Media(media) => self.protocol.send_media(session, chat, id, media).await,
+            Payload::Outbound(message) => {
+                self.protocol.send_content(session, chat, id, message).await
+            }
         }
     }
 

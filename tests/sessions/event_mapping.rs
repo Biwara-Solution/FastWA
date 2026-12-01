@@ -164,12 +164,64 @@ fn text_messages_keep_id_chat_direction_and_text() {
     assert_eq!(text.as_ref().map(Redacted::expose), Some("hello"));
 }
 
+fn group_chat_id() -> ChatId {
+    ChatId::try_from("120363000000000001@g.us").unwrap()
+}
+
+fn group_info(sender: Jid, id: &str, from_me: bool, push_name: &str) -> Arc<MessageInfo> {
+    Arc::new(MessageInfo {
+        id: id.to_owned(),
+        source: MessageSource {
+            chat: Jid::group("120363000000000001"),
+            sender,
+            is_from_me: from_me,
+            is_group: true,
+            ..Default::default()
+        },
+        push_name: push_name.to_owned(),
+        timestamp: Utc::now(),
+        ..Default::default()
+    })
+}
+
 #[test]
-fn group_chats_never_leave_the_adapter() {
-    let group = Jid::group("120363000000000001");
+fn a_group_text_keeps_the_group_the_sender_and_the_push_name() {
+    for (sender, participant) in [
+        (Jid::pn("628000000002"), "628000000002@c.us"),
+        (Jid::lid("202323578073217"), "202323578073217@lid"),
+    ] {
+        let events = map_event(&batch(
+            wa::Message::text("approve 1a2b3c4d"),
+            group_info(sender, "3EB0000000000011", false, "Budi"),
+        ));
+        let [
+            ProtocolEvent::GroupMessage {
+                id,
+                chat,
+                participant: sent_by,
+                from_me,
+                text,
+                push_name,
+                ..
+            },
+        ] = events.as_slice()
+        else {
+            panic!("expected one group message, got {events:?}");
+        };
+        assert_eq!(*id, message_id("3EB0000000000011"));
+        assert_eq!(*chat, group_chat_id());
+        assert_eq!(sent_by.as_str(), participant);
+        assert!(!from_me);
+        assert_eq!(text.expose(), "approve 1a2b3c4d");
+        assert_eq!(push_name.expose(), "Budi");
+    }
+}
+
+#[test]
+fn a_group_message_without_text_leaves_nothing() {
     let events = map_event(&batch(
-        wa::Message::text("hello"),
-        info(group, "3EB0000000000011", false),
+        wa::Message::default(),
+        group_info(Jid::pn("628000000002"), "3EB0000000000012", false, ""),
     ));
     assert_eq!(events, Vec::new());
 }

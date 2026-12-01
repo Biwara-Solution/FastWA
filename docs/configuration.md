@@ -2,13 +2,11 @@
 
 FastWA reads its settings from environment variables at start. A value it cannot read stops the process before it listens, and the log line names the variable, never the value.
 
-WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no change. Everything else starts with `FASTWA_`.
-
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `WAHA_API_KEY` | none, required | The worker's admin API key. `WHATSAPP_API_KEY` is read when this is empty. It must be at least 32 characters: a shorter key stops the start, because every backup carries its Argon2id hash and a short key could be guessed offline. It is hashed into the store at every start, so changing it rotates the key. |
-| `WAHA_API_KEY_FILE` | empty | Path of a file that holds the admin API key. When set, FastWA reads the key from the file, drops trailing whitespace and ignores `WAHA_API_KEY` and `WHATSAPP_API_KEY`. See [Secrets from files](#secrets-from-files). |
-| `WAHA_WORKER_ID` | empty | Reported as `worker.id` by `GET /api/server/version`. |
+| `FASTWA_API_KEY` | none, required | The worker's admin API key. It must be at least 32 characters: a shorter key stops the start, because every backup carries its Argon2id hash and a short key could be guessed offline. It is hashed into the store at every start, so changing it rotates the key. |
+| `FASTWA_API_KEY_FILE` | empty | Path of a file that holds the admin API key. When set, FastWA reads the key from the file, drops trailing whitespace and ignores `FASTWA_API_KEY`. See [Secrets from files](#secrets-from-files). |
+| `FASTWA_WORKER_ID` | empty | Reported as `worker.id` by `GET /api/server/version`. |
 | `FASTWA_BIND` | `0.0.0.0:3000` | Address and port to listen on. |
 | `FASTWA_METRICS_BIND` | `0.0.0.0:9090` | Address and port of the `/metrics` listener. It has no key, so keep it on the private network. |
 | `FASTWA_DATA_DIR` | `/data` | Directory that holds `fastwa.db` and the `spool` folder. The only writable path in the container. |
@@ -18,19 +16,19 @@ WAHA's names are kept where Wavely sets them, so Wavely's provisioner needs no c
 | `FASTWA_MAX_BODY_BYTES` | `1048576` | Largest JSON request body. A bigger body gets `413`. |
 | `FASTWA_MAX_MEDIA_BYTES` | `26214400` | Largest media file, 25 MiB. A media send declaring more, or streaming more than it declared, gets `413`. |
 | `FASTWA_SPOOL_QUOTA_BYTES` | `2147483648` | Disk the encrypted media spool may use, 2 GiB. A send that would pass it gets `503`. |
-| `WHATSAPP_FILES_LIFETIME` | `600` | Seconds a received file stays available at `GET /api/files/{token}` after the webhook that carries its URL is delivered, before it is deleted. A file that is never delivered is deleted this long after the 24-hour webhook retry window ends, counted from when the file arrived. See [api/media.md](api/media.md#get-apifilestoken). |
-| `WAHA_BASE_URL` | `http://localhost:3000` | Prefix of the `media.url` in a `message` webhook. Trailing slashes are dropped. |
+| `FASTWA_FILES_LIFETIME` | `600` | Seconds a received file stays available at `GET /api/files/{token}` after the webhook that carries its URL is delivered, before it is deleted. A file that is never delivered is deleted this long after the 24-hour webhook retry window ends, counted from when the file arrived. See [api/media.md](api/media.md#get-apifilestoken). |
+| `FASTWA_BASE_URL` | `http://localhost:3000` | Prefix of the `media.url` in a `message` webhook. Trailing slashes are dropped. |
 | `FASTWA_SIGNAL_CACHE_BYTES` | 8% of the container limit, at least 8 and at most 64 MiB | Bytes the Signal key cache may hold. It is anonymous memory and counts toward the 80% mark. `/metrics` shows `fastwa_signal_cache_bytes`, `fastwa_signal_cache_budget_bytes` and the hit and miss counters. |
 | `FASTWA_FFMPEG_PATH` | `/usr/local/bin/ffmpeg` | The ffmpeg binary that converts videos. The image ships an LGPL build there. |
 | `FASTWA_SCRATCH_DIR` | `/scratch` | Where a conversion writes its plaintext input and output. It must be a tmpfs, for example `--tmpfs /scratch:size=128m,uid=10001,mode=0700`; on any other filesystem a conversion is refused. |
 | `FASTWA_RATE_LIMIT_PER_SECOND` | `100` | Requests per second each API key may sustain. |
 | `FASTWA_RATE_LIMIT_BURST` | `200` | Requests a key may make at once before the limit bites. |
-| `FASTWA_SEND_RATE_PER_SECOND` | `5` | Sends per second one key may make to one session (`sendText`, `sendSeen` and the media sends). One session's burst answers `429` for that session only; the key's own bucket above stays the ceiling for all of them. |
+| `FASTWA_SEND_RATE_PER_SECOND` | `5` | Sends per second one key may make to one session (`sendText`, `sendSeen`, `sendLocation`, `sendContactVcard`, `send/link-custom-preview` and the media sends). One session's burst answers `429` for that session only; the key's own bucket above stays the ceiling for all of them. |
 | `FASTWA_SEND_BURST` | `20` | Sends one key may make to one session at once before the per-session limit bites. |
 | `FASTWA_CONCURRENT_STARTS` | `8` | WhatsApp handshakes allowed at the same time. |
 | `FASTWA_START_DEADLINE_SECONDS` | `60` | Seconds a starting session may go without a QR code or a connection before it is marked `FAILED` with reason `start_failed` and retried with backoff. The count starts when the handshake slot is taken. A session waiting for a scan is not subject to it. |
 | `FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS` | `120` | Seconds an inbound photo, video, voice note or document may take to download and decrypt. When it passes, the event is delivered with `media` `null`; see [api/webhooks.md](api/webhooks.md). |
-| `FASTWA_RESEND_PENDING` | `false` | `true` or `false`. At start, and after the first `POST /api/v2/unseal` of a worker that started sealed, a send still `pending` from before a crash is sent once more under its own message id when `true`, and marked `unknown` when `false`. The resend runs before the sessions have connected: a send that finds its session not connected is marked `unknown`, never unsent. Keep `false` until spike S8 shows WhatsApp shows a resent id once. With `true`, the text of an in-flight send is kept encrypted in the store until the send settles. |
+| `FASTWA_RESEND_PENDING` | `false` | `true` or `false`. At start, and after the first `POST /api/v2/unseal` of a worker that started sealed, a send still `pending` from before a crash is sent once more under its own message id when `true`, and marked `unknown` when `false`. The resend runs before the sessions have connected: a send that finds its session not connected is marked `unknown`, never unsent. Keep `false` unless you have checked that the phone shows a resent id once. With `true`, the text of an in-flight send is kept encrypted in the store until the send settles. |
 | `FASTWA_AUDIT_RETENTION_DAYS` | `90` | Days the worker keeps audit rows. It deletes older ones once an hour. See [api/audit.md](api/audit.md). |
 | `FASTWA_LOG_LEVEL` | `info` | One of `error`, `warn`, `info`, `debug`, `trace`. |
 
@@ -62,7 +60,7 @@ Migrations only go forward, and a build refuses a store newer than itself. Turn 
 
 ## Secrets from files
 
-`WAHA_API_KEY_FILE` and `FASTWA_MASTER_KEY_FILE` let a Docker Swarm or Kubernetes secret reach the worker without a shell entrypoint: point the variable at the mounted file, for example `/run/secrets/fastwa_master_key`. The file is read once at start. Trailing whitespace, such as the newline an editor adds, is dropped.
+`FASTWA_API_KEY_FILE` and `FASTWA_MASTER_KEY_FILE` let a Docker Swarm or Kubernetes secret reach the worker without a shell entrypoint: point the variable at the mounted file, for example `/run/secrets/fastwa_master_key`. The file is read once at start. Trailing whitespace, such as the newline an editor adds, is dropped.
 
 - A `*_FILE` variable that is set wins over the plain variable of the same key. The plain variable is not read at all.
 - A file that is missing, unreadable, empty, not text, not a regular file (a directory, a device or a pipe) or larger than 4096 bytes stops the start. The log line names the `*_FILE` variable and never the path or the content.
@@ -82,10 +80,6 @@ Migrations only go forward, and a build refuses a store newer than itself. Turn 
 - The same rule decides which addresses a session's proxy may dial: loopback, link-local and metadata addresses are refused unless an entry names that exact IP.
 - A name on the list may resolve to a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), because internal service names do. The operator vouches for the name; the resolver does not second-guess it.
 
-## Ignored Wavely variables
-
-Wavely also sets `WAHA_API_KEY_EXCLUDE_PATH`, `WAHA_DASHBOARD_ENABLED`, `WHATSAPP_SWAGGER_ENABLED`, `WAHA_LOG_FORMAT`, `WHATSAPP_DEFAULT_ENGINE` and `TZ`. FastWA has no dashboard or Swagger, always logs JSON and always leaves only `/ping`, `/healthz` and `/readyz` open, so it ignores them. `WAHA_PUBLIC_URL` is ignored; `WAHA_BASE_URL` builds the file links.
-
 ## Logs
 
 Logs are JSON on standard output. A run of eight or more digits, a run of 32 or more hex characters, and digit groups split by single spaces or dashes that hold 10 or more digits in all are replaced with `[redacted]` before the line is written, so a phone number or a key cannot reach the log even by mistake. Message text, captions, keys and tokens are never passed to the logger.
@@ -94,6 +88,6 @@ Every response carries an `X-Request-Id` header. FastWA echoes the id a caller s
 
 ## Shutdown
 
-On `SIGTERM` or Ctrl-C the worker stops accepting connections and gives requests in flight 30 seconds to finish. It then closes every running session, waiting up to 10 seconds. The total fits Wavely's 45-second grace period.
+On `SIGTERM` or Ctrl-C the worker stops accepting connections and gives requests in flight 30 seconds to finish. It then closes every running session, waiting up to 10 seconds. Give the container a stop grace period of at least 45 seconds.
 
 A shutdown keeps each session's stored status, so the next start resumes it. A session that was `WORKING` or `STARTING` starts again on its own. A session that was `SCAN_QR_CODE` is marked `STOPPED` at the next start, because the QR code it showed has expired and nobody may be there to scan a new one; start it again to get a fresh code. A `FAILED` or `STOPPED` session stays as it is. Only `POST /api/sessions/{name}/stop` writes `STOPPED`.

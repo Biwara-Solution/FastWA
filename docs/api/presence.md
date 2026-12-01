@@ -1,8 +1,8 @@
 # Presence
 
-Subscribe to a contact's online and typing state and read the last state FastWA saw. The shapes follow WAHA's presence routes, as far as Wavely uses them. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
+Subscribe to a contact's online and typing state and read the last state FastWA saw. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
 
-Every route needs a `WORKING` session. A session that does not exist or has another status answers `422`, as WAHA does. `{chat}` is a chat id such as `628000000001@c.us`.
+Every route needs a `WORKING` session. A session that does not exist or has another status answers `422`. `{chat}` is a chat id such as `628000000001@c.us`.
 
 FastWA keeps the last state of each subscribed chat in memory. A restart of the session, a drop of its connection or a stop clears every subscription of that session, so a stale state is never served after a reconnect. The next read subscribes again.
 
@@ -23,7 +23,7 @@ Response `201`, empty body.
 
 ## GET /api/{session}/presence/{chat}
 
-Returns the last presence seen for the chat. A chat that is not subscribed yet is subscribed first, as WAHA does, and answers with no presence until an update arrives.
+Returns the last presence seen for the chat. A chat that is not subscribed yet is subscribed first and answers with no presence until an update arrives.
 
 Request: no body.
 

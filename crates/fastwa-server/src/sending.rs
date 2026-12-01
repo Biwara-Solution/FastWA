@@ -3,11 +3,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use fastwa_core::domain::{ChatId, MessageId};
-use fastwa_core::port::SendState;
+use fastwa_core::port::{Content, Outbound, Redacted, SendState};
 use fastwa_store::ApiKeyInfo;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::content::quote_of;
 use crate::error::ApiError;
 use crate::json::ApiJson;
 use crate::requests::{idempotency_key, sent_view, working_session, working_session_within_wait};
@@ -24,6 +25,9 @@ pub struct TextIn {
     session: String,
     chat_id: ChatId,
     text: String,
+    #[serde(rename = "reply_to")]
+    reply_to: Option<String>,
+    mentions: Option<Vec<ChatId>>,
 }
 
 #[derive(Deserialize)]
@@ -60,22 +64,44 @@ async fn send_text(
     if request.text.is_empty() {
         return Err(ApiError::Invalid("text is required".into()));
     }
+    let quote = quote_of(
+        &request.chat_id,
+        request.reply_to.as_deref(),
+        request.mentions.unwrap_or_default(),
+    )?;
     let session = working_session(&state, &request.session).await?;
     state
         .auth
         .take_send_token(&caller.id, session.as_str())
         .map_err(ApiError::RateLimited)?;
     let key = idempotency_key(&headers)?;
-    let sent = state
-        .messages
-        .send_text(
-            &session,
-            &request.chat_id,
-            &request.text,
-            &caller.id,
-            key.as_deref(),
-        )
-        .await?;
+    let sent = if quote.is_empty() {
+        state
+            .messages
+            .send_text(
+                &session,
+                &request.chat_id,
+                &request.text,
+                &caller.id,
+                key.as_deref(),
+            )
+            .await?
+    } else {
+        let message = Outbound {
+            content: Content::Text(Redacted::new(request.text)),
+            quote,
+        };
+        state
+            .messages
+            .send_outbound(
+                &session,
+                &request.chat_id,
+                &message,
+                &caller.id,
+                key.as_deref(),
+            )
+            .await?
+    };
     Ok((
         StatusCode::CREATED,
         Json(sent_view(&request.chat_id, &sent, false)),

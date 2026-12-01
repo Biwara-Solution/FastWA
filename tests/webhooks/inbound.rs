@@ -15,12 +15,12 @@ use fastwa_whatsapp::{DownloadSlots, Inbound, commit_inbound, commit_inbound_wit
 use rusqlite::Connection;
 use serde_json::Value;
 use tokio::sync::Notify;
-use whatsapp_rust::Jid;
 use whatsapp_rust::buffa::MessageField;
 use whatsapp_rust::chrono::Utc;
 use whatsapp_rust::prelude::{InboundMessage, MessageInfo, wa};
 use whatsapp_rust::proto_helpers::MessageBuilderExt;
 use whatsapp_rust::types::message::MessageSource;
+use whatsapp_rust::{Jid, Server};
 
 const PENDING: &str = "pending_inbound";
 const SEPARATOR: char = '\u{1f}';
@@ -108,7 +108,7 @@ fn gate(store: &Arc<Store>, stats: &Arc<FakeStats>) -> Inbound {
 async fn a_batch_commits_direct_events_and_clears_every_pending_row_together() {
     let (dir, store) = open().await;
     let batch = [
-        inbound(Jid::group("120363000000000001"), "3EB0000000000010"),
+        inbound(Jid::new("status", Server::Broadcast), "3EB0000000000010"),
         inbound(Jid::pn("628000000001"), "3EB0000000000011"),
     ];
     let pending: Vec<StateOp> = batch
@@ -137,6 +137,32 @@ async fn a_batch_commits_direct_events_and_clears_every_pending_row_together() {
             .unwrap();
         assert_eq!(kept, None);
     }
+}
+
+#[tokio::test]
+async fn a_group_text_commits_a_message_event_that_names_its_sender() {
+    let (dir, store) = open().await;
+    let mut group_info = (*info_for(Jid::group("120363000000000001"), "3EB0000000000012")).clone();
+    group_info.source.sender = Jid::lid("202323578073217");
+    group_info.source.is_group = true;
+    let batch = [InboundMessage::builder()
+        .message(Arc::new(wa::Message::text("approve 1a2b3c4d")))
+        .info(Arc::new(group_info))
+        .build()];
+    let inbound = gate(&store, &Arc::default());
+
+    commit_inbound(&inbound, &session(), &batch, Some(&fixture_me()))
+        .await
+        .unwrap();
+
+    let heads = store.due(u64::MAX, 10).await.unwrap();
+    assert_eq!(heads.len(), 1);
+    let envelope: Value = serde_json::from_str(heads[0].event.body.expose()).unwrap();
+    assert_eq!(envelope["event"], "message");
+    assert_eq!(envelope["payload"]["from"], "120363000000000001@g.us");
+    assert_eq!(envelope["payload"]["participant"], "202323578073217@lid");
+    assert_eq!(envelope["payload"]["body"], "approve 1a2b3c4d");
+    assert_eq!(queued_rows(&dir), 2);
 }
 
 #[tokio::test]

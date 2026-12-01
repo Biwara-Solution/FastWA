@@ -198,7 +198,7 @@ fn only_video_that_is_not_plain_mp4_or_is_forced_gets_converted() {
 
 fn config(overrides: &[(&str, &str)]) -> fastwa_server::config::Config {
     fastwa_server::config::Config::from_lookup(|name| {
-        if name == "WAHA_API_KEY" {
+        if name == "FASTWA_API_KEY" {
             return Some(fastwa_tests::rig::ADMIN_KEY.to_owned());
         }
         overrides
@@ -219,8 +219,8 @@ fn the_media_limits_come_from_config() {
     let tuned = config(&[
         ("FASTWA_MAX_MEDIA_BYTES", "1000"),
         ("FASTWA_SPOOL_QUOTA_BYTES", "5000"),
-        ("WHATSAPP_FILES_LIFETIME", "30"),
-        ("WAHA_BASE_URL", "http://worker:3000/"),
+        ("FASTWA_FILES_LIFETIME", "30"),
+        ("FASTWA_BASE_URL", "http://worker:3000/"),
     ]);
     assert_eq!(tuned.max_media_bytes, 1000);
     assert_eq!(tuned.spool_quota_bytes, 5000);

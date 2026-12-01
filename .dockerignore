@@ -1,6 +1,5 @@
 target
 .git
-spikes
 docs
 *.db
 .env

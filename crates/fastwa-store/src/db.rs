@@ -6,7 +6,7 @@ const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 
 use crate::{Error, recent};
 
-const MIGRATIONS: [&str; 23] = [
+const MIGRATIONS: [&str; 24] = [
     include_str!("../migrations/0001_meta.sql"),
     include_str!("../migrations/0002_sessions_and_keys.sql"),
     include_str!("../migrations/0003_signal_state.sql"),
@@ -22,14 +22,15 @@ const MIGRATIONS: [&str; 23] = [
     include_str!("../migrations/0013_session_identity.sql"),
     include_str!("../migrations/0014_sends_by_key.sql"),
     include_str!("../migrations/0015_pending_inbound_stamp.sql"),
-    include_str!("../migrations/0016_hot_path_indexes.sql"),
-    include_str!("../migrations/0017_session_orphans.sql"),
-    include_str!("../migrations/0018_small_tables.sql"),
-    include_str!("../migrations/0019_signal_state_key.sql"),
-    include_str!("../migrations/0020_sends_checks.sql"),
-    include_str!("../migrations/0021_outbox_held_and_units.sql"),
-    include_str!("../migrations/0022_recent_messages_expand.sql"),
-    include_str!("../migrations/0023_inbound_files_key.sql"),
+    include_str!("../migrations/0016_directory.sql"),
+    include_str!("../migrations/0017_hot_path_indexes.sql"),
+    include_str!("../migrations/0018_session_orphans.sql"),
+    include_str!("../migrations/0019_small_tables.sql"),
+    include_str!("../migrations/0020_signal_state_key.sql"),
+    include_str!("../migrations/0021_sends_checks.sql"),
+    include_str!("../migrations/0022_outbox_held_and_units.sql"),
+    include_str!("../migrations/0023_recent_messages_expand.sql"),
+    include_str!("../migrations/0024_inbound_files_key.sql"),
 ];
 
 pub const SCHEMA_VERSION: usize = MIGRATIONS.len();

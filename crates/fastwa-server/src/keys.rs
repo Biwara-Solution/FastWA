@@ -14,6 +14,7 @@ use crate::json::ApiJson;
 use crate::scopes::{ALL_RECIPIENTS, SCOPES, is_admin};
 use crate::state::AppState;
 
+const GROUP_ID_MIN_DIGITS: usize = 16;
 const MAX_OVERLAP_SECONDS: u64 = 604_800;
 const REPLACEMENT_LENGTH: std::ops::RangeInclusive<usize> = 32..=256;
 const WEBHOOK_KEY_LENGTH: std::ops::RangeInclusive<usize> = 1..=256;
@@ -73,6 +74,15 @@ fn checked_overlap(request: &RotateIn) -> Result<u64, ApiError> {
     Ok(request.overlap_seconds)
 }
 
+fn is_phone_or_group(entry: &str) -> bool {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    phone_digits(entry).is_ok()
+        || match entry.split_once('-') {
+            Some((creator, created)) => phone_digits(creator).is_ok() && digits(created),
+            None => entry.len() >= GROUP_ID_MIN_DIGITS && digits(entry),
+        }
+}
+
 async fn create(
     State(state): State<AppState>,
     Extension(caller): Extension<ApiKeyInfo>,
@@ -92,10 +102,10 @@ async fn create(
     if request
         .recipients
         .iter()
-        .any(|entry| entry != ALL_RECIPIENTS && phone_digits(entry).is_err())
+        .any(|entry| entry != ALL_RECIPIENTS && !is_phone_or_group(entry))
     {
         return Err(invalid(
-            "recipients are phone numbers of 7 to 15 digits, or * for every chat",
+            "recipients are phone numbers of 7 to 15 digits, group ids without @g.us, or * for every chat",
         ));
     }
     if request.daily_send_cap == Some(0) {
@@ -141,7 +151,7 @@ async fn revoke(
 ) -> Result<StatusCode, ApiError> {
     if id == ADMIN_ID {
         return Err(invalid(
-            "the worker key cannot be revoked; rotate it, or change WAHA_API_KEY and restart",
+            "the worker key cannot be revoked; rotate it, or change FASTWA_API_KEY and restart",
         ));
     }
     let note = AuditNote::new(&caller.id, "key.revoke", &id);

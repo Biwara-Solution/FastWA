@@ -1,6 +1,6 @@
 # Decisions
 
-Decisions taken after the plan, numbered after D1 to D7 in [design.md](design.md). Each one names the
+Decisions taken after the first build. They are numbered from D8 because D1 to D7 lived in the build-era design page, removed on 30 November 2026. Each one names the
 finding of the 2026-11-29 superreview that raised it (the report was settled and removed; the ledger of
 fingerprints is [history/audits/superreview-ledger.md](history/audits/superreview-ledger.md)).
 
@@ -26,7 +26,7 @@ fingerprints is [history/audits/superreview-ledger.md](history/audits/superrevie
 ## D12 The database target in phases (D-01 to D-09, E-02, M-01, G-06)
 
 - **Context:** no table had a foreign key, a CHECK or a unit in a column name, a deleted session left its keys behind, and compaction scanned the outbox every minute.
-- **Chosen:** the target of the report, one migration per phase: indexes and statement fixes (0016), orphan clean-up (0017), the small tables (0018), `signal_state` (0019), `sends` (0020), `outbox` (0021), `recent_messages` by expand and contract (0022, swapped by the hourly sweep after 7 days, or at once when its old table is empty at start) and `inbound_files` (0023). `PRAGMA foreign_keys` is on for every connection; `auto_vacuum` is `INCREMENTAL`. The shipped migrations are pinned by SHA-256.
+- **Chosen:** the target of the report, one migration per phase: indexes and statement fixes (0017), orphan clean-up (0018), the small tables (0019), `signal_state` (0020), `sends` (0021), `outbox` (0022), `recent_messages` by expand and contract (0023, swapped by the hourly sweep after 7 days, or at once when its old table is empty at start) and `inbound_files` (0024). `PRAGMA foreign_keys` is on for every connection; `auto_vacuum` is `INCREMENTAL`. The shipped migrations are pinned by SHA-256.
 - **Consequences:** a delete is one write that cascades; a migration cannot be undone by swapping the image back, so [Upgrade a worker](operations.md#upgrade-a-worker) says to snapshot first. `api_keys.kind` (a column in place of the empty-salt sentinel) was left out: it changes no behaviour and touches the key check.
 
 ## D13 A session's proxy follows the webhook allowlist (T-02)
@@ -39,7 +39,7 @@ fingerprints is [history/audits/superreview-ledger.md](history/audits/superrevie
 
 ## D15 The admin key must be 32 characters (T-04)
 
-- **Chosen:** refuse a shorter `WAHA_API_KEY` at start. Stripping the hash from each snapshot was rejected: the restore path relies on the admin row, and a key that resists an offline guess protects every copy of the file.
+- **Chosen:** refuse a shorter `FASTWA_API_KEY` at start. Stripping the hash from each snapshot was rejected: the restore path relies on the admin row, and a key that resists an offline guess protects every copy of the file.
 
 ## D16 Master-key rotation is a route (K-02)
 

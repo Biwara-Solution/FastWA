@@ -316,7 +316,7 @@ impl Outbox for Store {
         now: UnixMillis,
     ) -> Result<Vec<String>, StoreError> {
         let prepared = self.prepare_held_commit(session, &ops, events, now)?;
-        let recent = self.seal_recent(&recent)?;
+        let recent = self.seal_recent(session, &recent)?;
         let at = prepared.now;
         let after = self.cache_updater(session.as_str(), ops);
         let pending = Arc::clone(&self.outbox_pending);

@@ -183,7 +183,9 @@ fn unreadable(body: &Value, reads: &Value) -> Option<String> {
             Some(value) => kind == "integer" && (value.is_i64() || value.is_u64()),
         };
         if !fits {
-            return Some(format!("{pointer} is {found:?}, wavely reads a {wanted}"));
+            return Some(format!(
+                "{pointer} is {found:?}, the client reads a {wanted}"
+            ));
         }
     }
     None
@@ -251,7 +253,7 @@ async fn every_webhook_fixture_replays_byte_for_byte() {
 }
 
 #[test]
-fn the_signature_is_the_hmac_sha512_hex_wavely_checks() {
+fn the_signature_is_the_hmac_sha512_hex_the_client_checks() {
     let rfc_4231_case_2 = "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea250554\
                            9758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737";
     assert_eq!(

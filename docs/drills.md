@@ -15,7 +15,7 @@ WhatsApp bans numbers for automated outbound traffic and for abnormal reconnect 
 
 - Inbound only. The drills call no send route.
 - The person sends at most 10 messages, all to their own chat ("Message yourself"), at least 30 seconds apart. The crash drill prompts for one message per round and waits out the 30 seconds before the next prompt.
-- Use a spare number paired to a test session, never a number Wavely serves.
+- Use a spare number paired to a test session, never a number in production.
 - Each round reconnects the session once, so the crash drill reconnects 10 times and the restart drill once per session. Do not run either drill twice within an hour on the same number.
 
 ## Setup
@@ -63,7 +63,7 @@ Each of ten rounds:
 After the tenth round the drill collects ids that appeared after the last restart, then waits for every id it saw to reach the receiver. It fails when:
 
 - an id seen before a kill never arrives at the receiver, which is a loss;
-- one inbound message arrives under more than one webhook event id, because the event id is the key Wavely dedupes on and must not change across a crash;
+- one inbound message arrives under more than one webhook event id, because the event id is the key a receiver dedupes on and must not change across a crash;
 - one event is accepted more than eleven times, the most that ten kills can explain.
 
 Delivery is at least once, so a repeat of the same event id passes, within that bound.
@@ -73,21 +73,21 @@ Delivery is at least once, so a repeat of the same event id passes, within that 
 1. Lists the sessions that are `WORKING`. It stops when there are none.
 2. Samples `docker stats --no-stream` every 2 seconds in the background.
 3. Runs `docker restart` and waits for `/readyz`.
-4. Starts every session that is not `WORKING`. A graceful stop keeps the stored status, so sessions that were `WORKING` resume on their own; the drill starts any that did not, the way Wavely's reconcile does.
+4. Starts every session that is not `WORKING`. A graceful stop keeps the stored status, so sessions that were `WORKING` resume on their own; the drill starts any that did not, the way a supervising client would.
 5. Waits for every session to return to `WORKING`, then fails when the peak sample is over the limit.
 
 `docker stats` reports the container's cgroup memory minus page cache, which is the figure the memory budget is measured against.
 
 ## Image drill
 
-`cargo test -p fastwa-tests --test drills image -- --ignored --nocapture` starts the image named by `FASTWA_DRILL_IMAGE` (default `fastwa:dev`) as a throwaway container and removes it at the end. The container gets the flags that [security.md](security.md#container-flags) lists for the stack file: `--ulimit core=0`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--read-only`, user `10001:10001`, `--pids-limit 256`, a 512 MB memory limit with swap off, and tmpfs mounts for `/scratch` and `/data`. It sets `WAHA_API_KEY` to a fixed fixture value and leaves the store sealed.
+`cargo test -p fastwa-tests --test drills image -- --ignored --nocapture` starts the image named by `FASTWA_DRILL_IMAGE` (default `fastwa:dev`) as a throwaway container and removes it at the end. The container gets the flags that [security.md](security.md#container-flags) lists for the stack file: `--ulimit core=0`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--read-only`, user `10001:10001`, `--pids-limit 256`, a 512 MB memory limit with swap off, and tmpfs mounts for `/scratch` and `/data`. It sets `FASTWA_API_KEY` to a fixed fixture value and leaves the store sealed.
 
 It then reads from inside the container with `docker exec`:
 
 1. `/proc/1/limits` and the limits of the `fastwa` process: `Max core file size` must be `0 0`. PID 1 is `tini`, so its line shows the flag Docker applied, which the worker's own `setrlimit` cannot hide.
 2. `/proc/<pid>/environ` of `tini` must be readable by the container user, and that of `fastwa` must not. A process that is not dumpable has its `/proc` files owned by root, so the second read is refused. The first read proves the check can tell the two apart.
 
-Run it on the host that runs Docker. When `deploy/wavely-stack.yml` exists, keep its `ulimits`, `cap_drop` and `security_opt` equal to the flags in `start`.
+Run it on the host that runs Docker. Keep your stack file's `ulimits`, `cap_drop` and `security_opt` equal to the flags in `start`.
 
 First run, 2026-11-28, against the local `fastwa:dev` image: it passed. `Max core file size` read `0 0` for `tini` and for `fastwa`, `/proc/<pid>/environ` of `tini` was readable and that of `fastwa` answered `Permission denied`.
 
@@ -105,7 +105,7 @@ A sampler thread reads `VmRSS` from `/proc/self/status` every `FASTWA_SOAK_SAMPL
 - an inbound event never reached the receiver, or reached it twice. Message ids are `M<sequence>` per session, and the receiver tracks the next expected sequence per session, so its memory does not grow with the run;
 - a send answered anything but 201, or the fake protocol saw a different number of sends than the API acknowledged.
 
-The fake protocol never answers a send with an error, so retry and resend paths are not covered. Because the fake replaces the library, the library's per-client caches are not exercised. Per-session memory of the real library, and traffic from real numbers, come from the canary `fastwa1`, which is already running.
+The fake protocol never answers a send with an error, so retry and resend paths are not covered. Because the fake replaces the library, the library's per-client caches are not exercised. Per-session memory of the real library, and traffic from real numbers, come from a worker that serves real numbers.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -146,4 +146,4 @@ Drill: take a snapshot from a worker that has run the soak for 7 days, or grow a
 
 Monthly, on a canary number: take a snapshot with `GET /api/v2/backup`, send ten messages from the canary, then `fastwa restore` the snapshot onto a scratch volume with the same master key, start that worker, unseal it, and send one probe from the restored session to a phone you hold.
 
-Pass rule: the probe arrives and decrypts, the session is `WORKING` without a new QR, and the next ten sends all arrive. Record the date, the snapshot age and the result in [spikes.md](spikes.md) under S6; the first `PASS` line closes S6 and removes the `unproven` note from [operations.md](operations.md#restore-from-a-backup). A decrypt failure after an old snapshot is the key-reuse risk: record the age and file it in [open-work.md](open-work.md).
+Pass rule: the probe arrives and decrypts, the session is `WORKING` without a new QR, and the next ten sends all arrive. Record the date, the snapshot age and the result here; the first `PASS` line closes the open-work entry for the live restore and removes the `unproven` note from [operations.md](operations.md#restore-from-a-backup). A decrypt failure after an old snapshot is the key-reuse risk: record the age and file it in [open-work.md](open-work.md).

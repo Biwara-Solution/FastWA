@@ -3,61 +3,14 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 
+use super::account::AccountProtocol;
+use super::events::ProtocolEvent;
+use super::groups::GroupProtocol;
+use super::outbound::Outbound;
 use super::secret::Redacted;
 use super::spool::{OutboundMedia, Spool, SpoolId};
-use super::types::{AckLevel, FailureReason, Me, MediaRef, PresenceState};
-use crate::domain::{ChatId, MessageId, SessionName};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProtocolEvent {
-    Qr(Redacted),
-    PairCode(Redacted),
-    Connected(Option<Me>),
-    Disconnected {
-        reason: FailureReason,
-    },
-    LoggedOut {
-        reason: FailureReason,
-    },
-    Message {
-        id: MessageId,
-        chat: ChatId,
-        from_me: bool,
-        timestamp_secs: u64,
-        text: Option<Redacted>,
-        media: Option<MediaRef>,
-    },
-    Ack {
-        id: MessageId,
-        chat: ChatId,
-        level: AckLevel,
-    },
-    Edited {
-        id: MessageId,
-        chat: ChatId,
-        from_me: bool,
-        timestamp_secs: u64,
-        text: Redacted,
-    },
-    Revoked {
-        id: MessageId,
-        chat: ChatId,
-        from_me: bool,
-        timestamp_secs: u64,
-    },
-    Reaction {
-        id: MessageId,
-        chat: ChatId,
-        from_me: bool,
-        target_from_me: bool,
-        timestamp_secs: u64,
-        emoji: String,
-    },
-    Presence {
-        chat: ChatId,
-        state: PresenceState,
-    },
-}
+use super::types::MediaRef;
+use crate::domain::{ChatId, MessageId, MessageRef, SessionName};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProtocolError {
@@ -72,7 +25,7 @@ pub enum ProtocolError {
 }
 
 #[async_trait]
-pub trait Protocol: Send + Sync {
+pub trait Protocol: GroupProtocol + AccountProtocol + Send + Sync {
     async fn start(
         &self,
         session: &SessionName,
@@ -92,6 +45,34 @@ pub trait Protocol: Send + Sync {
         chat: &ChatId,
         id: &MessageId,
         media: &OutboundMedia,
+    ) -> Result<(), ProtocolError>;
+    async fn send_content(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        id: &MessageId,
+        message: &Outbound,
+    ) -> Result<(), ProtocolError>;
+    async fn send_poll(
+        &self,
+        session: &SessionName,
+        chat: &ChatId,
+        name: &str,
+        options: &[String],
+        selectable: u32,
+    ) -> Result<MessageId, ProtocolError>;
+    async fn new_message_id(&self, session: &SessionName) -> Result<MessageId, ProtocolError>;
+    async fn react(
+        &self,
+        session: &SessionName,
+        target: &MessageRef,
+        emoji: &str,
+    ) -> Result<(), ProtocolError>;
+    async fn star(
+        &self,
+        session: &SessionName,
+        target: &MessageRef,
+        star: bool,
     ) -> Result<(), ProtocolError>;
     async fn download_media(
         &self,

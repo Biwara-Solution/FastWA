@@ -1,3 +1,7 @@
+mod account;
+mod events;
+mod groups;
+mod outbound;
 mod outbox;
 mod protocol;
 mod secret;
@@ -7,6 +11,10 @@ mod store;
 mod system;
 mod types;
 
+pub use account::*;
+pub use events::*;
+pub use groups::*;
+pub use outbound::*;
 pub use outbox::*;
 pub use protocol::*;
 pub use secret::*;

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::secret::Redacted;
 use crate::domain::ChatId;
+use crate::groups::GroupSetting;
 use crate::media::MediaKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,43 @@ pub enum PresenceState {
     Typing,
     Recording,
     Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberChange {
+    Join,
+    Leave,
+    Promote,
+    Demote,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupEdit {
+    Subject(Redacted),
+    Description(Redacted),
+    Setting(GroupSetting, bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallKind {
+    Received,
+    Accepted,
+    Rejected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GroupRole {
+    Participant,
+    Admin,
+    Superadmin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GroupMember {
+    pub id: ChatId,
+    pub pn: Option<ChatId>,
+    pub role: GroupRole,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

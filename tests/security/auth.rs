@@ -102,7 +102,7 @@ async fn the_admin_key_comes_from_the_environment_and_never_lands_on_disk() {
 
     let rotated = "a".repeat(64);
     AppState::new(
-        config(&[("WAHA_API_KEY", rotated.as_str())]),
+        config(&[("FASTWA_API_KEY", rotated.as_str())]),
         rig.store.clone(),
         rig.protocol.clone(),
         Arc::new(FakeClock::new(0)),
