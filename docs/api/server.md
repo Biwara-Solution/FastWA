@@ -46,11 +46,11 @@ Response `200`:
 
 | Status | When |
 | --- | --- |
-| `503` | The store is sealed. Body `{"status": "sealed"}`. Call `POST /api/v2/unseal`. |
+| `503` | The store is sealed. Body `{"status": "sealed"}`. Call `POST /api/v1/unseal`. |
 | `503` | The worker got `SIGTERM` and is draining. Body `{"status": "draining"}`. |
-| `503` | Memory use is at 80% of the limit or more, or the disk is at 85% or more. Body `{"status": "full"}`. See [GET /api/v2/server/load](#get-apiv2serverload). |
+| `503` | Memory use is at 80% of the limit or more, or the disk is at 85% or more. Body `{"status": "full"}`. See [GET /api/v1/server/load](#get-apiv1serverload). |
 
-## GET /api/v2/server/load
+## GET /api/v1/server/load
 
 Reports what the worker holds and whether it takes new sessions. A scheduler can read it to place sessions.
 
@@ -74,11 +74,11 @@ Response `200`:
 
 | Field | Meaning |
 | --- | --- |
-| `accepting` | `false` when memory is at 80% of the limit or more, the disk is at 85% or more, or the worker is draining. `POST /api/sessions` answers `503` while it is `false`. Running sessions are not touched. |
+| `accepting` | `false` when memory is at 80% of the limit or more, the disk is at 85% or more, or the worker is draining. `POST /api/v1/sessions` answers `503` while it is `false`. Running sessions are not touched. |
 | `acknowledging` | `false` when the disk is at 95% or more. The worker then stops acknowledging inbound messages, so WhatsApp holds them until space is free. |
 | `draining` | `true` after `SIGTERM`. |
 
-The worker re-reads its usage every 5 seconds and on every call to this route, `/readyz` and `POST /api/sessions`.
+The worker re-reads its usage every 5 seconds and on every call to this route, `/readyz` and `POST /api/v1/sessions`.
 
 Needs `X-Api-Key`. Errors: the ones every keyed route can return, listed in [keys.md](keys.md#errors-on-any-route), and:
 
@@ -86,7 +86,7 @@ Needs `X-Api-Key`. Errors: the ones every keyed route can return, listed in [key
 | --- | --- |
 | `500` | The worker cannot read its memory, disk or process stats. |
 
-## GET /api/server/version
+## GET /api/v1/server/version
 
 Tells a client which engine and version it is talking to.
 

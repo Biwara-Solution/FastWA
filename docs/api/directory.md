@@ -1,6 +1,6 @@
 # Chats, contacts and labels
 
-Read the chat list, the contact list, LID pairs, presences and labels, and manage labels. The shapes follow WAHA. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
+Read the chat list, the contact list, LID pairs, presences and labels, and manage labels. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
 
 The worker keeps a directory per session, filled from what the account sees: messages it receives or sends, and the sync WhatsApp sends to linked devices (archive, pin, read, contact names, push names and labels). It starts empty and fills as the account is used. Chat ids, contact ids, names and label names are encrypted at rest with the data key, and the directory is deleted with the session. Chats keep 90 days from their last message.
 
@@ -8,7 +8,7 @@ Read routes answer for a session in any status that exists and answer `404` for 
 
 The directory holds no message text, so `lastMessage` is always `null` and `picture` is always `null`.
 
-## GET /api/{session}/chats
+## GET /api/v1/{session}/chats
 
 Lists chats, pinned first, then newest first.
 
@@ -35,7 +35,7 @@ Response `200`:
 | `403` | A scoped key does not hold the session. |
 | `404` | The session does not exist. |
 
-## GET /api/{session}/chats/overview and POST /api/{session}/chats/overview
+## GET /api/v1/{session}/chats/overview and POST /api/v1/{session}/chats/overview
 
 The same list, optionally narrowed to some chats.
 
@@ -53,7 +53,7 @@ Response `200` for `GET` and `201` for `POST`: the array described above.
 | `404` | The session does not exist. |
 | `422` | The `POST` body is not valid JSON of this shape. |
 
-## GET /api/contacts/all
+## GET /api/v1/contacts/all
 
 Lists the contacts the account knows.
 
@@ -73,11 +73,11 @@ Response `200`:
 | `404` | The session does not exist. |
 | `422` | `session` is missing. |
 
-## GET /api/contacts and GET /api/{session}/contacts/{chat}
+## GET /api/v1/contacts and GET /api/v1/{session}/contacts/{chat}
 
 Reads one contact.
 
-Request: `GET /api/contacts` takes the query fields `contactId` and `session`. The second route takes both in the path.
+Request: `GET /api/v1/contacts` takes the query fields `contactId` and `session`. The second route takes both in the path.
 
 Response `200`: one contact object, as above.
 
@@ -87,7 +87,7 @@ Response `200`: one contact object, as above.
 | `404` | The session does not exist, or the account knows no such contact. |
 | `422` | `contactId` or `session` is missing or not valid. |
 
-## GET /api/{session}/lids
+## GET /api/v1/{session}/lids
 
 Lists the LIDs paired with a phone number.
 
@@ -100,7 +100,7 @@ Response `200`: `[{"lid": "202323578073217@lid", "pn": "628000000000@c.us"}]`.
 | `403` | A scoped key does not hold the session. |
 | `404` | The session does not exist. |
 
-## GET /api/{session}/lids/count
+## GET /api/v1/{session}/lids/count
 
 Counts the LIDs paired with a phone number.
 
@@ -113,9 +113,9 @@ Response `200`: `{"count": 1}`.
 | `403` | A scoped key does not hold the session. |
 | `404` | The session does not exist. |
 
-## GET /api/{session}/presence
+## GET /api/v1/{session}/presence
 
-Lists the last presence of every chat you subscribed to with `POST /api/{session}/presence/{chat}/subscribe` and that has reported one.
+Lists the last presence of every chat you subscribed to with `POST /api/v1/{session}/presence/{chat}/subscribe` and that has reported one.
 
 Request: no body.
 
@@ -134,7 +134,7 @@ Response `200`: `[{"id": "628000000000@c.us", "presences": [{"participant": "628
 
 `color` is an index from 0 to 19 into WhatsApp's label colors. Labels exist for WhatsApp Business accounts; on a personal account WhatsApp may refuse the change.
 
-## GET /api/{session}/labels
+## GET /api/v1/{session}/labels
 
 Lists the labels.
 
@@ -147,7 +147,7 @@ Response `200`: an array of label objects.
 | `403` | A scoped key does not hold the session. |
 | `404` | The session does not exist. |
 
-## POST /api/{session}/labels
+## POST /api/v1/{session}/labels
 
 Creates a label with the next free id.
 
@@ -165,7 +165,7 @@ Response `201`: the label object.
 | `422` | `name` is missing or empty, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the change, or the connection failed. |
 
-## PUT /api/{session}/labels/{label} and DELETE /api/{session}/labels/{label}
+## PUT /api/v1/{session}/labels/{label} and DELETE /api/v1/{session}/labels/{label}
 
 Renames or recolors a label, or deletes it. Deleting removes the label from every chat.
 
@@ -179,7 +179,7 @@ Response `200`: `PUT` answers the label object and `DELETE` answers `{}`.
 | `422` | `name` is missing or empty, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the change, or the connection failed. |
 
-## GET /api/{session}/labels/chats/{chat}
+## GET /api/v1/{session}/labels/chats/{chat}
 
 Lists the labels on a chat.
 
@@ -193,7 +193,7 @@ Response `200`: an array of label objects.
 | `404` | The session does not exist. |
 | `422` | `chat` is not a chat id. |
 
-## PUT /api/{session}/labels/chats/{chat}
+## PUT /api/v1/{session}/labels/chats/{chat}
 
 Sets the labels on a chat to exactly the list you send.
 
@@ -212,7 +212,7 @@ Response `200`: `{}`.
 | `422` | A label id does not exist, `chat` is not a chat id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the change, or the connection failed. |
 
-## GET /api/{session}/labels/{label}/chats
+## GET /api/v1/{session}/labels/{label}/chats
 
 Lists the chats that carry a label.
 

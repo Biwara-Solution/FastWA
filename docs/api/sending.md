@@ -14,7 +14,7 @@ A message id in a response has the serialized form `true_<chat>_<id>`, for examp
 
 ## Idempotency-Key
 
-`POST /api/sendText` takes an optional `Idempotency-Key` header of 1 to 256 visible ASCII characters. Use one key per logical send, for example `<outbox row id>:<attempt>`.
+`POST /api/v1/sendText` takes an optional `Idempotency-Key` header of 1 to 256 visible ASCII characters. Use one key per logical send, for example `<outbox row id>:<attempt>`.
 
 - The ledger keeps a key per API key and per session. The same `Idempotency-Key` sent with another API key, or for another session, is a different send.
 - The first request with a key writes the key as `pending` with the message id, sends, then records `sent` or `failed`.
@@ -26,7 +26,7 @@ A message id in a response has the serialized form `true_<chat>_<id>`, for examp
 
 A request that was in flight when the worker stopped leaves its key `pending`. At the next start the key becomes `unknown`, or is sent once more under the same id when `FASTWA_RESEND_PENDING` is `true`; see [configuration.md](../configuration.md).
 
-## POST /api/sendText
+## POST /api/v1/sendText
 
 Sends a text message. `chatId` is a contact (`628000000000@c.us`) or a group (`120363000000000001@g.us`). For a group, `to` in the response is the group id.
 
@@ -67,7 +67,7 @@ Response `201`:
 
 A `reply_to` that is neither form, or a mention that is not a chat id, answers `422`. `linkPreview`, `linkPreviewHighQuality` and `id` are accepted and ignored.
 
-## POST /api/sendLocation
+## POST /api/v1/sendLocation
 
 Sends a location pin.
 
@@ -87,7 +87,7 @@ Response `201`: the same body as `sendText`, with the new message id. `Idempoten
 | `422` | A field is missing or not valid, a coordinate is out of range, or the session is not `WORKING`. |
 | `502` | WhatsApp refused the send, or the connection failed. |
 
-## POST /api/sendContactVcard
+## POST /api/v1/sendContactVcard
 
 Sends one or more contact cards.
 
@@ -107,7 +107,7 @@ Response `201`: the same body as `sendText`. One contact is sent as a single car
 | `422` | `contacts` is empty, a contact has neither `vcard` nor `fullName` and `phoneNumber`, a field is not valid, or the session is not `WORKING`. |
 | `502` | WhatsApp refused the send, or the connection failed. |
 
-## POST /api/sendPoll
+## POST /api/v1/sendPoll
 
 Sends a poll.
 
@@ -125,7 +125,7 @@ Response `201`: the same body as `sendText`. A poll send is not recorded in the 
 | `422` | `poll.name` is empty, `poll.options` does not hold 2 to 12 strings, a field is missing, or the session is not `WORKING`. |
 | `502` | WhatsApp refused the send, or the connection failed. |
 
-## POST /api/send/link-custom-preview
+## POST /api/v1/send/link-custom-preview
 
 Sends text with a link preview you give.
 
@@ -145,7 +145,7 @@ Response `201`: the same body as `sendText`. `Idempotency-Key` works as for `sen
 | `422` | `text` is empty, a field is missing or not valid, or the session is not `WORKING`. |
 | `502` | WhatsApp refused the send, or the connection failed. |
 
-## PUT /api/reaction
+## PUT /api/v1/reaction
 
 Adds a reaction to a message, or removes it.
 
@@ -164,7 +164,7 @@ Response `200`: `{}`. A scoped key needs the chat in `messageId` in its `recipie
 | `422` | `messageId` is not a serialized id, a field is missing, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## PUT /api/star
+## PUT /api/v1/star
 
 Stars or unstars a message.
 
@@ -183,7 +183,7 @@ Response `200`: `{}`. The worker reads the chat from `messageId`; a scoped key n
 | `422` | `messageId` is not a serialized id, a field is missing, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## POST /api/sendSeen
+## POST /api/v1/sendSeen
 
 Marks messages as read.
 
@@ -201,7 +201,7 @@ Response `201`: `{}`. Without `messageIds` the messages the session received in 
 | `422` | `session` or `chatId` is missing or not valid, a message id is not valid, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## POST /api/startTyping and POST /api/stopTyping
+## POST /api/v1/startTyping and POST /api/v1/stopTyping
 
 Shows or clears the typing indicator in a chat.
 
@@ -219,7 +219,7 @@ Response `201`: `{}`.
 | `422` | `session` or `chatId` is missing or not valid, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## GET /api/v2/sends/{key}
+## GET /api/v1/sends/{key}
 
 Reads the outcome of a send by its idempotency key. Use it to settle a send whose call timed out.
 

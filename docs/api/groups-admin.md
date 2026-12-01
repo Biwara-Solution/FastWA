@@ -1,6 +1,6 @@
 # Groups
 
-Create and read groups, change them, and manage who is in them. The shapes follow WAHA's group routes. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
+Create and read groups, change them, and manage who is in them. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
 
 Every route needs a session in status `WORKING`, and waits up to 10 seconds for a `STARTING` session. A session that does not exist or is `STOPPED` answers `404`. A group id in the path ends in `@g.us`, and a scoped key needs the group id, without `@g.us`, in its `recipients` (see [keys.md](keys.md)).
 
@@ -8,7 +8,7 @@ A scoped key reads groups with `groups:read` and changes them with `groups:write
 
 Every route answers `422` for a field that is missing or not valid or for a session that is not `WORKING` after the wait. It answers `502` when WhatsApp refuses the request or the connection fails. A refusal that is not a connection error, for example a group the session is not in or an action the session is not an admin for, answers `502`.
 
-Group messages arrive as webhook events; see [webhooks.md](webhooks.md). `GET /api/{session}/groups/{chat}/participants/v2` is described in [groups.md](groups.md).
+Group messages arrive as webhook events; see [webhooks.md](webhooks.md). `GET /api/v1/{session}/groups/{chat}/participants/v2` is described in [groups.md](groups.md).
 
 ## Group object
 
@@ -29,7 +29,7 @@ Group messages arrive as webhook events; see [webhooks.md](webhooks.md). `GET /a
 
 `role` is `participant`, `admin` or `superadmin`. `id` is a LID (`<id>@lid`) when WhatsApp hides the number; `pn` then holds the number when WhatsApp sent it.
 
-## POST /api/{session}/groups
+## POST /api/v1/{session}/groups
 
 Creates a group.
 
@@ -47,7 +47,7 @@ Response `201`: the group object.
 | `422` | `name` is empty, `participants` is empty, or a field is not valid. |
 | `502` | WhatsApp refused the request. |
 
-## GET /api/{session}/groups
+## GET /api/v1/{session}/groups
 
 Lists the groups the session is in.
 
@@ -61,7 +61,7 @@ Response `200`: an object keyed by group id, each value a group object.
 | `422` | The session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request. |
 
-## GET /api/{session}/groups/count
+## GET /api/v1/{session}/groups/count
 
 Counts the groups the session is in.
 
@@ -75,7 +75,7 @@ Response `200`: `{"count": 1}`.
 | `422` | The session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request. |
 
-## POST /api/{session}/groups/refresh
+## POST /api/v1/{session}/groups/refresh
 
 Reads the groups from WhatsApp again.
 
@@ -89,7 +89,7 @@ Response `200`: `{"success": true}`.
 | `422` | The session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request. |
 
-## POST /api/{session}/groups/join
+## POST /api/v1/{session}/groups/join
 
 Joins a group by invite code.
 
@@ -107,7 +107,7 @@ Response `200`: `{"id": "120363000000000001@g.us"}`. A group that needs approval
 | `422` | `code` is missing. |
 | `502` | WhatsApp refused the code. |
 
-## GET /api/{session}/groups/join-info
+## GET /api/v1/{session}/groups/join-info
 
 Reads a group from its invite code without joining.
 
@@ -121,7 +121,7 @@ Response `200`: the group object.
 | `422` | `code` is missing. |
 | `502` | WhatsApp refused the code. |
 
-## GET /api/{session}/groups/{chat}
+## GET /api/v1/{session}/groups/{chat}
 
 Reads one group.
 
@@ -135,7 +135,7 @@ Response `200`: the group object.
 | `422` | `chat` does not end in `@g.us`, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request. |
 
-## POST /api/{session}/groups/{chat}/leave and DELETE /api/{session}/groups/{chat}
+## POST /api/v1/{session}/groups/{chat}/leave and DELETE /api/v1/{session}/groups/{chat}
 
 Leaves the group. WhatsApp has no delete: `DELETE` leaves too, and a group with members stays for them.
 
@@ -149,7 +149,7 @@ Response `200`: `{"success": true}`.
 | `422` | `chat` does not end in `@g.us`, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request. |
 
-## PUT /api/{session}/groups/{chat}/subject
+## PUT /api/v1/{session}/groups/{chat}/subject
 
 Renames the group.
 
@@ -167,7 +167,7 @@ Response `200`: `{"success": true}`.
 | `422` | `subject` is empty or longer than WhatsApp allows, or `chat` is not a group id. |
 | `502` | WhatsApp refused the change, for example when only admins may change the group and the session is not one. |
 
-## PUT /api/{session}/groups/{chat}/description
+## PUT /api/v1/{session}/groups/{chat}/description
 
 Sets the description. An empty `description` clears it.
 
@@ -185,7 +185,7 @@ Response `200`: `{"success": true}`.
 | `422` | `description` is longer than WhatsApp allows, or `chat` is not a group id. |
 | `502` | WhatsApp refused the change. |
 
-## GET /api/{session}/groups/{chat}/invite-code
+## GET /api/v1/{session}/groups/{chat}/invite-code
 
 Reads the invite link.
 
@@ -199,7 +199,7 @@ Response `200`: the link as a JSON string, for example `"https://chat.whatsapp.c
 | `422` | `chat` is not a group id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, for example when the session is not an admin. |
 
-## POST /api/{session}/groups/{chat}/invite-code/revoke
+## POST /api/v1/{session}/groups/{chat}/invite-code/revoke
 
 Makes a new invite link and stops the old one working.
 
@@ -213,7 +213,7 @@ Response `200`: the new link as a JSON string.
 | `422` | `chat` is not a group id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request. |
 
-## GET /api/{session}/groups/{chat}/participants
+## GET /api/v1/{session}/groups/{chat}/participants
 
 Lists the members.
 
@@ -227,7 +227,7 @@ Response `200`: an array of the `participants` objects of the group object.
 | `422` | `chat` is not a group id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request. |
 
-## POST /api/{session}/groups/{chat}/participants/add, /api/{session}/groups/{chat}/participants/remove, /api/{session}/groups/{chat}/admin/promote and /api/{session}/groups/{chat}/admin/demote
+## POST /api/v1/{session}/groups/{chat}/participants/add, /api/v1/{session}/groups/{chat}/participants/remove, /api/v1/{session}/groups/{chat}/admin/promote and /api/v1/{session}/groups/{chat}/admin/demote
 
 Adds or removes members, or makes them admins or members again.
 
@@ -237,7 +237,7 @@ Request: `participants` holds at least one id.
 {"participants": [{"id": "628000000002@c.us"}]}
 ```
 
-Response `200`: one entry per member, in WAHA's join-request result shape. `success` is false and `error` holds WhatsApp's reason for a member the change did not reach.
+Response `200`: one entry per member, with `requesterId`, `success` and `error`. `success` is false and `error` holds WhatsApp's reason for a member the change did not reach.
 
 ```json
 [{"requesterId": "628000000002@c.us", "success": true, "error": null}]
@@ -249,7 +249,7 @@ Response `200`: one entry per member, in WAHA's join-request result shape. `succ
 | `422` | `participants` is empty, an id is not valid, or `chat` is not a group id. |
 | `502` | WhatsApp refused the request, for example when the session is not an admin. |
 
-## GET /api/{session}/groups/{chat}/participants/join-requests
+## GET /api/v1/{session}/groups/{chat}/participants/join-requests
 
 Lists the people waiting for approval.
 
@@ -263,7 +263,7 @@ Response `200`: an array of `{"requesterId": "628000000003@c.us", "requesterPn":
 | `422` | `chat` is not a group id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request. |
 
-## POST /api/{session}/groups/{chat}/participants/join-requests/approve and /api/{session}/groups/{chat}/participants/join-requests/reject
+## POST /api/v1/{session}/groups/{chat}/participants/join-requests/approve and /api/v1/{session}/groups/{chat}/participants/join-requests/reject
 
 Approves or rejects waiting requests.
 
@@ -281,7 +281,7 @@ Response `200`: the same array as for adding members.
 | `422` | `participants` is empty, an id is not valid, or `chat` is not a group id. |
 | `502` | WhatsApp refused the request. |
 
-## GET /api/{session}/groups/{chat}/settings/security/info-admin-only and PUT /api/{session}/groups/{chat}/settings/security/info-admin-only
+## GET /api/v1/{session}/groups/{chat}/settings/security/info-admin-only and PUT /api/v1/{session}/groups/{chat}/settings/security/info-admin-only
 
 Reads or sets whether only admins may change the subject, description and picture.
 
@@ -295,7 +295,7 @@ Response `200`: `GET` answers `{"adminsOnly": true}`. `PUT` answers the new valu
 | `422` | `adminsOnly` is missing, or `chat` is not a group id. |
 | `502` | WhatsApp refused the request. |
 
-## GET /api/{session}/groups/{chat}/settings/security/messages-admin-only and PUT /api/{session}/groups/{chat}/settings/security/messages-admin-only
+## GET /api/v1/{session}/groups/{chat}/settings/security/messages-admin-only and PUT /api/v1/{session}/groups/{chat}/settings/security/messages-admin-only
 
 Reads or sets whether only admins may send messages.
 
@@ -309,7 +309,7 @@ Response `200`: `GET` answers `{"adminsOnly": false}`. `PUT` answers the new val
 | `422` | `adminsOnly` is missing, or `chat` is not a group id. |
 | `502` | WhatsApp refused the request. |
 
-## GET /api/{session}/groups/{chat}/settings/security/member-add-mode and PUT /api/{session}/groups/{chat}/settings/security/member-add-mode
+## GET /api/v1/{session}/groups/{chat}/settings/security/member-add-mode and PUT /api/v1/{session}/groups/{chat}/settings/security/member-add-mode
 
 Reads or sets whether any member may add new members.
 
@@ -323,7 +323,7 @@ Response `200`: `GET` answers `{"membersCanAddNewMember": true}`. `PUT` answers 
 | `422` | `membersCanAddNewMember` is missing, or `chat` is not a group id. |
 | `502` | WhatsApp refused the request. |
 
-## GET /api/{session}/groups/{chat}/settings/security/membership-approval and PUT /api/{session}/groups/{chat}/settings/security/membership-approval
+## GET /api/v1/{session}/groups/{chat}/settings/security/membership-approval and PUT /api/v1/{session}/groups/{chat}/settings/security/membership-approval
 
 Reads or sets whether an admin must approve new members.
 
@@ -337,7 +337,7 @@ Response `200`: `GET` answers `{"newMembersApprovalRequired": false}`. `PUT` ans
 | `422` | `newMembersApprovalRequired` is missing, or `chat` is not a group id. |
 | `502` | WhatsApp refused the request. |
 
-## GET /api/{session}/groups/{chat}/picture
+## GET /api/v1/{session}/groups/{chat}/picture
 
 Reads the URL of the group's picture.
 
@@ -352,7 +352,7 @@ Response `200`: `{"url": "https://..."}`. `url` is `null` when the group has no 
 | `422` | `chat` is not a group id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## PUT /api/{session}/groups/{chat}/picture
+## PUT /api/v1/{session}/groups/{chat}/picture
 
 Sets the group's picture.
 
@@ -371,7 +371,7 @@ Response `200`: `{"success": true}`.
 | `422` | `file.data` is missing, not base64, empty or over 5 MiB, `file.url` is given, `chat` is not a group id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the picture, for example when the session is not an admin. |
 
-## DELETE /api/{session}/groups/{chat}/picture
+## DELETE /api/v1/{session}/groups/{chat}/picture
 
 Removes the group's picture.
 
@@ -386,9 +386,9 @@ Response `200`: `{"success": true}`.
 | `422` | `chat` is not a group id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the change. |
 
-## PUT /api/{session}/groups/{chat}/participants/v2/tags/my
+## PUT /api/v1/{session}/groups/{chat}/participants/v2/tags/my
 
-Sets the account's own member tag in the group. An empty `tag` clears it. WAHA's routes that read tags are not provided; see [unsupported.md](unsupported.md).
+Sets the account's own member tag in the group. An empty `tag` clears it. No route reads the tags of other members.
 
 Request:
 
@@ -405,7 +405,7 @@ Response `200`: `true`.
 | `422` | `tag` is missing, `chat` is not a group id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the change. |
 
-## GET /api/{session}/groups/{chat}/settings/security/member-share-history-mode and PUT /api/{session}/groups/{chat}/settings/security/member-share-history-mode
+## GET /api/v1/{session}/groups/{chat}/settings/security/member-share-history-mode and PUT /api/v1/{session}/groups/{chat}/settings/security/member-share-history-mode
 
 Reads or sets whether any member may share the message history with new members.
 

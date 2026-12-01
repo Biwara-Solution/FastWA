@@ -20,7 +20,7 @@ message text. Security problems go to [SECURITY.md](SECURITY.md), not to an issu
 1. Fork the repository and branch from `development`.
 2. Keep the change focused: one feature or one fix per pull request.
 3. Write the test first and watch it fail. Tests live in `tests/`, one folder per feature, and use the
-   fake `Protocol` from `tests/support`: a test never needs a WhatsApp account. `tests/compat` holds
+   fake `Protocol` from `tests/support`: a test never needs a WhatsApp account. `tests/contract` holds
    request and response fixtures that must stay byte-identical.
 4. Run the checks (CI runs the same four on every pull request):
 

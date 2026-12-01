@@ -6,9 +6,9 @@ Every send needs a session in status `WORKING`. A session that does not exist or
 
 `chatId` of a send may be a group id such as `120363000000000001@g.us`; the media goes to the group.
 
-A send takes an optional `Idempotency-Key` header with the same rules as `POST /api/sendText`; see [sending.md](sending.md).
+A send takes an optional `Idempotency-Key` header with the same rules as `POST /api/v1/sendText`; see [sending.md](sending.md).
 
-A key made through `/api/v2/keys` may send media only through its listed sessions and to its listed recipients, and each media send counts against its `dailySendCap`; a send outside them answers `403`, one over the cap `429`. The same key reads `GET /api/files/{token}` with the `messages:read` scope, only for files that arrived on its sessions and in a chat of its recipients. See [keys.md](keys.md#scoped-keys).
+A key made through `/api/v1/keys` may send media only through its listed sessions and to its listed recipients, and each media send counts against its `dailySendCap`; a send outside them answers `403`, one over the cap `429`. The same key reads `GET /api/v1/files/{token}` with the `messages:read` scope, only for files that arrived on its sessions and in a chat of its recipients. See [keys.md](keys.md#scoped-keys).
 
 ## Limits
 
@@ -23,11 +23,11 @@ A key made through `/api/v2/keys` may send media only through its listed session
 
 The file is written to the spool encrypted, in 64 KB chunks, under a key made for that one request and kept in memory. The spool file is deleted when the request ends, whether the send worked or not.
 
-## GET /api/files/{token}
+## GET /api/v1/files/{token}
 
 Reads a file that arrived in a message. The `media.url` of a `message` webhook points here; see [webhooks.md](webhooks.md).
 
-Request: `GET /api/files/6f1c0ab7d9e24c6e8b3a41f7c2d09e86`, with an optional `session` query parameter, for example `?session=alpha`.
+Request: `GET /api/v1/files/6f1c0ab7d9e24c6e8b3a41f7c2d09e86`, with an optional `session` query parameter, for example `?session=alpha`.
 
 Response `200` is the file, decrypted as it is read, with `Content-Type` set to the type WhatsApp gave it, `Content-Length`, `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. The type comes from the sender and is not checked against the bytes; treat the file as untrusted.
 
@@ -39,7 +39,7 @@ The worker stores each file's entry in its SQLite store: a keyed hash of the tok
 | --- | --- |
 | `404` | The token does not exist or is malformed, the file's time is up, or `session` names a session other than the one that received the file. A key limited to some sessions or recipients gets `404` for a file that arrived on another session or in another chat. |
 
-## POST /api/v2/send/media
+## POST /api/v1/send/media
 
 Sends one file, streamed.
 
@@ -91,7 +91,7 @@ An `image` is sent with a JPEG thumbnail of at most 100 by 100 pixels, made in t
 
 A `video` that is not MP4, or that has `convert` set, is converted before it is sent: H.264 video, AAC audio, even width and height, and the index at the front of the file. The conversion runs in a sandbox, on a tmpfs, one at a time, and gives up after 120 seconds; see [../security.md](../security.md#media). The sent file is always `video/mp4`.
 
-Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
+Response `201` is the same as `POST /api/v1/sendText`, with `hasMedia` true:
 
 ```json
 {
@@ -116,9 +116,9 @@ Response `201` is the same as `POST /api/sendText`, with `hasMedia` true:
 | `502` | WhatsApp refused the send, or the connection failed. |
 | `503` | The spool is full, or the worker is above its memory or disk limit. |
 
-## POST /api/sendImage, /api/sendVideo, /api/sendVoice and /api/sendFile
+## POST /api/v1/sendImage, /api/v1/sendVideo, /api/v1/sendVoice and /api/v1/sendFile
 
-Send one file from a base64 string. The body is held in memory whole, up to about 1.4 times the file limit, so prefer `POST /api/v2/send/media` for anything large. The bytes are decoded into the same spool and checked the same way.
+Send one file from a base64 string. The body is held in memory whole, up to about 1.4 times the file limit, so prefer `POST /api/v1/send/media` for anything large. The bytes are decoded into the same spool and checked the same way.
 
 Request:
 
@@ -136,13 +136,13 @@ Request:
 | --- | --- |
 | `file.data` | Required. Standard base64 of the file. |
 | `file.mimetype` | Used as for `mimetype` above. |
-| `file.filename` | Used by `/api/sendFile` only. |
-| `caption` | Optional. Ignored by `/api/sendVoice`. |
-| `convert` | Optional. Read by `/api/sendVideo`, which converts the video as described under `POST /api/v2/send/media`. |
+| `file.filename` | Used by `/api/v1/sendFile` only. |
+| `caption` | Optional. Ignored by `/api/v1/sendVoice`. |
+| `convert` | Optional. Read by `/api/v1/sendVideo`, which converts the video as described under `POST /api/v1/send/media`. |
 
 The fields `reply_to`, `mentions` and `asNote` are accepted and ignored. `file.url` is refused: the worker never fetches an address it is given.
 
-Response `201` is the same as `POST /api/v2/send/media`.
+Response `201` is the same as `POST /api/v1/send/media`.
 
 | Status | When |
 | --- | --- |

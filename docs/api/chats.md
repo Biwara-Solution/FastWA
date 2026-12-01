@@ -1,12 +1,12 @@
 # Chats and contact actions
 
-Archive, mark and delete chats, read someone's about text, block a contact and save a name. The shapes follow WAHA. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
+Archive, mark and delete chats, read someone's about text, block a contact and save a name. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
 
 Every route needs a session in status `WORKING` and waits up to 10 seconds for a `STARTING` session. A session that does not exist or is `STOPPED` answers `404`; any other status answers `422`. A scoped key needs the chat in its `recipients`. Chat actions need `messages:send`, reads need `contacts:read`, and block, unblock and save need `contacts:write`.
 
-WAHA's chat list, chat overview, single-message read and message pin routes are not provided: the worker does not keep the chat list or message bodies. See [unsupported.md](unsupported.md).
+The worker keeps no message bodies, so no route reads or pins a single message. The chat list is in [directory.md](directory.md).
 
-## POST /api/{session}/chats/{chat}/archive, /api/{session}/chats/{chat}/unarchive and /api/{session}/chats/{chat}/unread
+## POST /api/v1/{session}/chats/{chat}/archive, /api/v1/{session}/chats/{chat}/unarchive and /api/v1/{session}/chats/{chat}/unread
 
 Archives, unarchives or marks a chat unread.
 
@@ -21,7 +21,7 @@ Response `201`: `{}`.
 | `422` | `chat` is not a chat id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## POST /api/{session}/chats/{chat}/messages/read
+## POST /api/v1/{session}/chats/{chat}/messages/read
 
 Marks the messages the session received in the chat in the last 7 days as read, newest 100 at most, and marks the chat read on the linked phone.
 
@@ -36,7 +36,7 @@ Response `201`: `{"ids": []}`. `ids` is always empty: the worker does not report
 | `422` | `chat` is not a chat id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## DELETE /api/{session}/chats/{chat}
+## DELETE /api/v1/{session}/chats/{chat}
 
 Deletes the chat from the account and its linked devices.
 
@@ -51,7 +51,7 @@ Response `201`: `{}`.
 | `422` | `chat` is not a chat id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## DELETE /api/{session}/chats/{chat}/messages
+## DELETE /api/v1/{session}/chats/{chat}/messages
 
 Clears the messages of the chat and keeps the chat. Starred messages and downloaded media stay.
 
@@ -66,7 +66,7 @@ Response `201`: `{}`.
 | `422` | `chat` is not a chat id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## GET /api/{session}/chats/{chat}/picture
+## GET /api/v1/{session}/chats/{chat}/picture
 
 Reads the URL of the chat's picture.
 
@@ -81,7 +81,7 @@ Response `200`: `{"url": "https://..."}`. `url` is `null` when the chat has no p
 | `422` | `chat` is not a chat id, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## GET /api/contacts/about
+## GET /api/v1/contacts/about
 
 Reads a contact's about text.
 
@@ -96,7 +96,7 @@ Response `200`: `{"about": "Hey there"}`. `about` is `null` when the contact has
 | `422` | `contactId` or `session` is missing or not valid, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## POST /api/contacts/block and POST /api/contacts/unblock
+## POST /api/v1/contacts/block and POST /api/v1/contacts/unblock
 
 Blocks or unblocks a contact.
 
@@ -115,7 +115,7 @@ Response `201`: `{}`.
 | `422` | A field is missing or not valid, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## PUT /api/{session}/contacts/{chat}
+## PUT /api/v1/{session}/contacts/{chat}
 
 Saves a contact name on the account. The contact must be a phone number, not a LID or a group.
 
