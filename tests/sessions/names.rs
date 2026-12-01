@@ -21,6 +21,9 @@ fn refuses_session_names() {
         "a.b",
         "name\n",
         "caf\u{e9}",
+        "import",
+        "keys",
+        "sends",
         too_long.as_str(),
     ] {
         assert_eq!(

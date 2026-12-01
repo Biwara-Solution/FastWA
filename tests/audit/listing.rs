@@ -4,7 +4,7 @@ use fastwa_tests::rig::{ADMIN_KEY, Rig, rig, rig_with};
 use serde_json::Value;
 
 async fn list(rig: &Rig, query: &str, key: Option<&str>) -> (StatusCode, Value) {
-    let path = format!("/api/v2/audit{query}");
+    let path = format!("/api/v1/audit{query}");
     let reply = rig.send(Method::GET, &path, key, Vec::new()).await;
     (reply.status, reply.body)
 }

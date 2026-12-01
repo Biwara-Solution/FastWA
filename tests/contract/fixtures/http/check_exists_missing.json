@@ -1,0 +1,18 @@
+{
+  "arrange": [
+    {
+      "op": "working_session",
+      "name": "wv_0a1b2c3d_99887766_AbCdEfGh-_1"
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/contacts/check-exists?phone=628000000002&session=wv_0a1b2c3d_99887766_AbCdEfGh-_1"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "numberExists": false
+    }
+  }
+}

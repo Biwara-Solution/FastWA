@@ -43,7 +43,7 @@ async fn answer(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if uri.path() == "/api/v2/keys/self" {
+    if uri.path() == "/api/v1/keys/self" {
         *locked(&shared.identity_reads) += 1;
         return axum::Json(locked(&shared.identity).clone()).into_response();
     }

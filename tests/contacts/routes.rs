@@ -27,7 +27,7 @@ async fn check_exists_answers_with_the_chat_id_for_a_registered_number() {
     rig.protocol.know_number(PHONE, chat("628000000001@c.us"));
     let (status, body) = rig
         .get(&format!(
-            "/api/contacts/check-exists?phone={PHONE}&session=alpha"
+            "/api/v1/contacts/check-exists?phone={PHONE}&session=alpha"
         ))
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -45,7 +45,7 @@ async fn check_exists_answers_with_the_chat_id_for_a_registered_number() {
 async fn check_exists_answers_false_without_a_chat_id_for_an_unknown_number() {
     let rig = working_rig().await;
     let (status, body) = rig
-        .get("/api/contacts/check-exists?phone=628000000002&session=alpha")
+        .get("/api/v1/contacts/check-exists?phone=628000000002&session=alpha")
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"numberExists": false}));
@@ -54,15 +54,15 @@ async fn check_exists_answers_false_without_a_chat_id_for_an_unknown_number() {
 #[tokio::test]
 async fn check_exists_refuses_a_bad_phone_a_missing_session_and_a_session_that_is_not_working() {
     let rig = working_rig().await;
-    rig.post("/api/sessions", &json!({"name": "idle"})).await;
+    rig.post("/api/v1/sessions", &json!({"name": "idle"})).await;
     for path in [
-        "/api/contacts/check-exists?session=alpha",
-        "/api/contacts/check-exists?phone=&session=alpha",
-        "/api/contacts/check-exists?phone=%2B628000000001&session=alpha",
-        "/api/contacts/check-exists?phone=62800&session=alpha",
-        "/api/contacts/check-exists?phone=628000000001",
-        "/api/contacts/check-exists?phone=628000000001&session=ghost",
-        "/api/contacts/check-exists?phone=628000000001&session=idle",
+        "/api/v1/contacts/check-exists?session=alpha",
+        "/api/v1/contacts/check-exists?phone=&session=alpha",
+        "/api/v1/contacts/check-exists?phone=%2B628000000001&session=alpha",
+        "/api/v1/contacts/check-exists?phone=62800&session=alpha",
+        "/api/v1/contacts/check-exists?phone=628000000001",
+        "/api/v1/contacts/check-exists?phone=628000000001&session=ghost",
+        "/api/v1/contacts/check-exists?phone=628000000001&session=idle",
     ] {
         let (status, body) = rig.get(path).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {body}");
@@ -82,7 +82,7 @@ async fn check_exists_maps_a_whatsapp_refusal_to_502() {
     rig.protocol.refuse_every_call_with(429);
     let (status, _) = rig
         .get(&format!(
-            "/api/contacts/check-exists?phone={PHONE}&session=alpha"
+            "/api/v1/contacts/check-exists?phone={PHONE}&session=alpha"
         ))
         .await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
@@ -91,7 +91,7 @@ async fn check_exists_maps_a_whatsapp_refusal_to_502() {
 #[tokio::test]
 async fn profile_picture_returns_the_url_or_null_and_accepts_refresh() {
     let rig = working_rig().await;
-    let path = "/api/contacts/profile-picture?contactId=202323578073217%40lid&session=alpha";
+    let path = "/api/v1/contacts/profile-picture?contactId=202323578073217%40lid&session=alpha";
     let (status, body) = rig.get(path).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"profilePictureURL": null}));
@@ -110,10 +110,10 @@ async fn profile_picture_returns_the_url_or_null_and_accepts_refresh() {
 async fn profile_picture_refuses_a_bad_contact_id_and_a_session_that_is_not_working() {
     let rig = working_rig().await;
     for path in [
-        "/api/contacts/profile-picture?session=alpha",
-        "/api/contacts/profile-picture?contactId=not-a-chat&session=alpha",
-        "/api/contacts/profile-picture?contactId=628000000001%40c.us",
-        "/api/contacts/profile-picture?contactId=628000000001%40c.us&session=ghost",
+        "/api/v1/contacts/profile-picture?session=alpha",
+        "/api/v1/contacts/profile-picture?contactId=not-a-chat&session=alpha",
+        "/api/v1/contacts/profile-picture?contactId=628000000001%40c.us",
+        "/api/v1/contacts/profile-picture?contactId=628000000001%40c.us&session=ghost",
     ] {
         let (status, body) = rig.get(path).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {body}");
@@ -125,20 +125,20 @@ async fn a_lid_resolves_to_its_phone_chat_or_to_null() {
     let rig = working_rig().await;
     rig.protocol
         .know_lid(&chat("123123123@lid"), chat("628000000001@c.us"));
-    let (status, body) = rig.get("/api/alpha/lids/123123123").await;
+    let (status, body) = rig.get("/api/v1/alpha/lids/123123123").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
         json!({"lid": "123123123@lid", "pn": "628000000001@c.us"})
     );
-    let (_, with_server) = rig.get("/api/alpha/lids/123123123%40lid").await;
+    let (_, with_server) = rig.get("/api/v1/alpha/lids/123123123%40lid").await;
     assert_eq!(with_server, body);
     assert!(rig.protocol.calls().contains(&Call::LookupLid {
         session: name("alpha"),
         id: chat("123123123@lid"),
     }));
 
-    let (status, unknown) = rig.get("/api/alpha/lids/999").await;
+    let (status, unknown) = rig.get("/api/v1/alpha/lids/999").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(unknown, json!({"lid": "999@lid", "pn": null}));
 }
@@ -147,9 +147,9 @@ async fn a_lid_resolves_to_its_phone_chat_or_to_null() {
 async fn a_lid_lookup_refuses_ids_that_are_not_lids_and_sessions_that_are_not_working() {
     let rig = working_rig().await;
     for path in [
-        "/api/alpha/lids/628000000001%40c.us",
-        "/api/alpha/lids/not%20a%20lid",
-        "/api/ghost/lids/123",
+        "/api/v1/alpha/lids/628000000001%40c.us",
+        "/api/v1/alpha/lids/not%20a%20lid",
+        "/api/v1/ghost/lids/123",
     ] {
         let (status, body) = rig.get(path).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {body}");
@@ -163,8 +163,8 @@ async fn a_phone_resolves_to_its_lid_or_to_null() {
         .know_lid(&chat("628000000001@c.us"), chat("123123123@lid"));
     let expected = json!({"lid": "123123123@lid", "pn": "628000000001@c.us"});
     for path in [
-        "/api/alpha/lids/pn/628000000001",
-        "/api/alpha/lids/pn/628000000001%40c.us",
+        "/api/v1/alpha/lids/pn/628000000001",
+        "/api/v1/alpha/lids/pn/628000000001%40c.us",
     ] {
         let (status, body) = rig.get(path).await;
         assert_eq!(status, StatusCode::OK, "{path}");
@@ -175,7 +175,7 @@ async fn a_phone_resolves_to_its_lid_or_to_null() {
         id: chat("628000000001@c.us"),
     }));
 
-    let (status, unknown) = rig.get("/api/alpha/lids/pn/628000000002").await;
+    let (status, unknown) = rig.get("/api/v1/alpha/lids/pn/628000000002").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(unknown, json!({"lid": null, "pn": "628000000002@c.us"}));
 }
@@ -184,10 +184,10 @@ async fn a_phone_resolves_to_its_lid_or_to_null() {
 async fn a_phone_lookup_refuses_ids_that_are_not_phones_and_sessions_that_are_not_working() {
     let rig = working_rig().await;
     for path in [
-        "/api/alpha/lids/pn/123123123%40lid",
-        "/api/alpha/lids/pn/62800",
-        "/api/alpha/lids/pn/not-a-number",
-        "/api/ghost/lids/pn/628000000001",
+        "/api/v1/alpha/lids/pn/123123123%40lid",
+        "/api/v1/alpha/lids/pn/62800",
+        "/api/v1/alpha/lids/pn/not-a-number",
+        "/api/v1/ghost/lids/pn/628000000001",
     ] {
         let (status, body) = rig.get(path).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {body}");

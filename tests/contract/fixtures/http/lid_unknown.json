@@ -1,0 +1,19 @@
+{
+  "arrange": [
+    {
+      "op": "working_session",
+      "name": "wv_0a1b2c3d_99887766_AbCdEfGh-_1"
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/wv_0a1b2c3d_99887766_AbCdEfGh-_1/lids/999"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "lid": "999@lid",
+      "pn": null
+    }
+  }
+}

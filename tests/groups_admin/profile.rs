@@ -21,14 +21,14 @@ async fn put(rig: &Rig, url: &str, body: &Value) -> (StatusCode, Value) {
 #[tokio::test]
 async fn me_and_profile_read_the_linked_account() {
     let rig = working_rig().await;
-    let (status, me) = rig.get("/api/sessions/alpha/me").await;
+    let (status, me) = rig.get("/api/v1/sessions/alpha/me").await;
     assert_eq!(status, StatusCode::OK, "{me}");
     assert_eq!(me["id"], "628000000001@c.us");
     assert_eq!(me["pushName"], "Toko Contoh");
-    let (profile_status, profile) = rig.get("/api/alpha/profile").await;
+    let (profile_status, profile) = rig.get("/api/v1/alpha/profile").await;
     assert_eq!(profile_status, StatusCode::OK, "{profile}");
     assert_eq!(profile["name"], "Toko Contoh");
-    let (missing, _) = rig.get("/api/sessions/nobody/me").await;
+    let (missing, _) = rig.get("/api/v1/sessions/nobody/me").await;
     assert_eq!(missing, StatusCode::NOT_FOUND);
 }
 
@@ -38,7 +38,7 @@ async fn name_status_and_picture_change_the_account() {
     assert_eq!(
         put(
             &rig,
-            "/api/alpha/profile/name",
+            "/api/v1/alpha/profile/name",
             &json!({"name": "Toko Baru"})
         )
         .await
@@ -48,7 +48,7 @@ async fn name_status_and_picture_change_the_account() {
     assert_eq!(
         put(
             &rig,
-            "/api/alpha/profile/status",
+            "/api/v1/alpha/profile/status",
             &json!({"status": "Buka"})
         )
         .await
@@ -58,7 +58,7 @@ async fn name_status_and_picture_change_the_account() {
     assert_eq!(
         put(
             &rig,
-            "/api/alpha/profile/picture",
+            "/api/v1/alpha/profile/picture",
             &json!({"file": {"mimetype": "image/jpeg", "data": "AQID"}})
         )
         .await
@@ -66,7 +66,7 @@ async fn name_status_and_picture_change_the_account() {
         StatusCode::OK
     );
     let (removed, _) = rig
-        .call(Method::DELETE, "/api/alpha/profile/picture", None)
+        .call(Method::DELETE, "/api/v1/alpha/profile/picture", None)
         .await;
     assert_eq!(removed, StatusCode::OK);
     assert_eq!(
@@ -84,7 +84,7 @@ async fn a_picture_that_cannot_be_used_is_refused() {
         json!({"file": {"data": ""}}),
         json!({"file": {}}),
     ] {
-        let (status, _) = put(&rig, "/api/alpha/profile/picture", &body).await;
+        let (status, _) = put(&rig, "/api/v1/alpha/profile/picture", &body).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     }
     assert_eq!(actions(&rig), Vec::<String>::new());
@@ -98,7 +98,7 @@ async fn presence_sets_online_offline_and_chat_states() {
         json!({"presence": "offline"}),
         json!({"presence": "typing", "chatId": "628000000000@c.us"}),
     ] {
-        let (status, reply) = rig.post("/api/alpha/presence", &body).await;
+        let (status, reply) = rig.post("/api/v1/alpha/presence", &body).await;
         assert_eq!(status, StatusCode::CREATED, "{body} {reply}");
     }
     assert_eq!(
@@ -113,7 +113,7 @@ async fn presence_sets_online_offline_and_chat_states() {
         json!({"presence": "typing"}),
         json!({"presence": "dancing"}),
     ] {
-        let (status, _) = rig.post("/api/alpha/presence", &body).await;
+        let (status, _) = rig.post("/api/v1/alpha/presence", &body).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     }
 }

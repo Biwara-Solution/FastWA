@@ -1,0 +1,30 @@
+{
+  "arrange": [
+    {
+      "op": "working_session",
+      "name": "wv_0a1b2c3d_99887766_AbCdEfGh-_1"
+    },
+    {
+      "op": "presence",
+      "name": "wv_0a1b2c3d_99887766_AbCdEfGh-_1",
+      "chat": "628000000001@c.us"
+    }
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/wv_0a1b2c3d_99887766_AbCdEfGh-_1/presence/628000000001@c.us"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": "628000000001@c.us",
+      "presences": [
+        {
+          "lastKnownPresence": "online",
+          "lastSeen": null,
+          "participant": "628000000001@c.us"
+        }
+      ]
+    }
+  }
+}

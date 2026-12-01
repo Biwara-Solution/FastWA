@@ -20,8 +20,8 @@ pub fn routes() -> Router<AppState> {
         .route("/ping", get(ping))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        .route("/api/server/version", get(version))
-        .route("/api/v2/server/load", get(load))
+        .route("/api/v1/server/version", get(version))
+        .route("/api/v1/server/load", get(load))
 }
 
 async fn ping() -> Json<Value> {

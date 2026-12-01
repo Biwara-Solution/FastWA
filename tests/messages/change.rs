@@ -5,7 +5,7 @@ use fastwa_tests::rig::{rig, working_rig};
 use serde_json::json;
 
 const PATH: &str =
-    "/api/alpha/chats/628000000000%40c.us/messages/true_628000000000%40c.us_3EB0AA11";
+    "/api/v1/alpha/chats/628000000000%40c.us/messages/true_628000000000%40c.us_3EB0AA11";
 
 fn alpha() -> SessionName {
     SessionName::try_from("alpha").unwrap()
@@ -48,7 +48,7 @@ async fn delete_revokes_the_message_under_its_bare_id() {
 #[tokio::test]
 async fn a_bare_id_in_the_path_is_used_as_given() {
     let rig = working_rig().await;
-    let path = "/api/alpha/chats/628000000000@c.us/messages/3EB0AA11";
+    let path = "/api/v1/alpha/chats/628000000000@c.us/messages/3EB0AA11";
     let (status, _) = rig.call(Method::DELETE, path, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(rig.protocol.calls().contains(&Call::Delete {
@@ -61,7 +61,8 @@ async fn a_bare_id_in_the_path_is_used_as_given() {
 #[tokio::test]
 async fn changing_a_message_in_a_stopped_or_missing_session_is_404() {
     let rig = rig(false).await;
-    rig.post("/api/sessions", &json!({"name": "alpha"})).await;
+    rig.post("/api/v1/sessions", &json!({"name": "alpha"}))
+        .await;
     let (edit, _) = rig
         .call(Method::PUT, PATH, Some(&json!({"text": "x"})))
         .await;
@@ -91,7 +92,7 @@ async fn bad_input_is_422_and_changes_nothing() {
     let (bad_chat, _) = rig
         .call(
             Method::DELETE,
-            "/api/alpha/chats/nobody/messages/3EB0AA11",
+            "/api/v1/alpha/chats/nobody/messages/3EB0AA11",
             None,
         )
         .await;

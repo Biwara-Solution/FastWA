@@ -6,7 +6,7 @@ use fastwa_tests::rig::{Rig, working_rig};
 use serde_json::json;
 
 const GROUP: &str = "120363000000000001@g.us";
-const PATH: &str = "/api/alpha/groups/120363000000000001%40g.us/participants/v2";
+const PATH: &str = "/api/v1/alpha/groups/120363000000000001%40g.us/participants/v2";
 
 fn chat(text: &str) -> ChatId {
     ChatId::try_from(text).unwrap()
@@ -23,7 +23,7 @@ fn member(id: &str, pn: Option<&str>, role: GroupRole) -> GroupMember {
 async fn scoped_key(rig: &Rig, scopes: &[&str], recipients: &[&str]) -> String {
     let (status, body) = rig
         .post(
-            "/api/v2/keys",
+            "/api/v1/keys",
             &json!({"scopes": scopes, "sessions": ["alpha"], "recipients": recipients}),
         )
         .await;
@@ -38,7 +38,7 @@ async fn read_with(rig: &Rig, key: &str, path: &str) -> StatusCode {
 }
 
 #[tokio::test]
-async fn participants_come_back_in_wahas_v2_shape() {
+async fn participants_come_back_in_the_v2_shape() {
     let rig = working_rig().await;
     rig.protocol.know_group(
         &chat(GROUP),
@@ -77,12 +77,12 @@ async fn participants_come_back_in_wahas_v2_shape() {
 #[tokio::test]
 async fn participants_refuses_a_chat_that_is_not_a_group_and_a_session_that_is_not_working() {
     let rig = working_rig().await;
-    rig.post("/api/sessions", &json!({"name": "idle"})).await;
+    rig.post("/api/v1/sessions", &json!({"name": "idle"})).await;
     for path in [
-        "/api/alpha/groups/628000000001%40c.us/participants/v2",
-        "/api/alpha/groups/not-a-chat/participants/v2",
-        "/api/ghost/groups/120363000000000001%40g.us/participants/v2",
-        "/api/idle/groups/120363000000000001%40g.us/participants/v2",
+        "/api/v1/alpha/groups/628000000001%40c.us/participants/v2",
+        "/api/v1/alpha/groups/not-a-chat/participants/v2",
+        "/api/v1/ghost/groups/120363000000000001%40g.us/participants/v2",
+        "/api/v1/idle/groups/120363000000000001%40g.us/participants/v2",
     ] {
         let (status, body) = rig.get(path).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {body}");
@@ -130,7 +130,10 @@ async fn the_lid_routes_need_contacts_read() {
     let rig = working_rig().await;
     let reader = scoped_key(&rig, &["contacts:read"], &["*"]).await;
     let sender = scoped_key(&rig, &["messages:send"], &["*"]).await;
-    for path in ["/api/alpha/lids/pn/628000000001", "/api/alpha/lids/123"] {
+    for path in [
+        "/api/v1/alpha/lids/pn/628000000001",
+        "/api/v1/alpha/lids/123",
+    ] {
         assert_eq!(
             read_with(&rig, &reader, path).await,
             StatusCode::OK,

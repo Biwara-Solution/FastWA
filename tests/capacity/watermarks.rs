@@ -3,7 +3,7 @@ use fastwa_tests::rig::{Rig, rig};
 use serde_json::{Value, json};
 
 async fn create(rig: &Rig, name: &str) -> (StatusCode, Value) {
-    rig.post("/api/sessions", &json!({"name": name})).await
+    rig.post("/api/v1/sessions", &json!({"name": name})).await
 }
 
 #[tokio::test]
@@ -14,7 +14,7 @@ async fn below_every_mark_the_worker_takes_sessions_and_is_ready() {
         rig.get("/readyz").await,
         (StatusCode::OK, json!({"status": "ready"}))
     );
-    let (status, load) = rig.get("/api/v2/server/load").await;
+    let (status, load) = rig.get("/api/v1/server/load").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(load["accepting"], true);
     assert_eq!(load["acknowledging"], true);
@@ -33,20 +33,20 @@ async fn at_80_percent_of_the_memory_limit_new_sessions_get_503_and_readyz_turns
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["statusCode"], 503);
     assert_eq!(
-        rig.get("/api/sessions/gamma").await.0,
+        rig.get("/api/v1/sessions/gamma").await.0,
         StatusCode::NOT_FOUND
     );
     assert_eq!(
         rig.get("/readyz").await,
         (StatusCode::SERVICE_UNAVAILABLE, json!({"status": "full"}))
     );
-    let (_, load) = rig.get("/api/v2/server/load").await;
+    let (_, load) = rig.get("/api/v1/server/load").await;
     assert_eq!(load["accepting"], false);
     assert_eq!(load["acknowledging"], true);
     assert_eq!(load["memory"]["usedPercent"], 80);
 
-    assert_eq!(rig.get("/api/sessions/alpha").await.0, StatusCode::OK);
-    let (status, _) = rig.post("/api/sessions/alpha/start", &json!({})).await;
+    assert_eq!(rig.get("/api/v1/sessions/alpha").await.0, StatusCode::OK);
+    let (status, _) = rig.post("/api/v1/sessions/alpha/start", &json!({})).await;
     assert_eq!(status, StatusCode::CREATED);
 
     rig.stats.set_memory(700, 1_000);
@@ -66,7 +66,7 @@ async fn at_85_percent_of_the_disk_new_sessions_get_503_but_inbound_is_still_ack
         StatusCode::SERVICE_UNAVAILABLE
     );
     assert_eq!(rig.get("/readyz").await.0, StatusCode::SERVICE_UNAVAILABLE);
-    let (_, load) = rig.get("/api/v2/server/load").await;
+    let (_, load) = rig.get("/api/v1/server/load").await;
     assert_eq!(load["accepting"], false);
     assert_eq!(load["acknowledging"], true);
     assert!(rig.state.capacity.acknowledging());
@@ -76,17 +76,17 @@ async fn at_85_percent_of_the_disk_new_sessions_get_503_but_inbound_is_still_ack
 async fn at_95_percent_of_the_disk_inbound_messages_are_not_acknowledged() {
     let rig = rig(false).await;
     rig.stats.set_disk(949, 1_000);
-    rig.get("/api/v2/server/load").await;
+    rig.get("/api/v1/server/load").await;
     assert!(rig.state.capacity.acknowledging());
 
     rig.stats.set_disk(950, 1_000);
-    let (_, load) = rig.get("/api/v2/server/load").await;
+    let (_, load) = rig.get("/api/v1/server/load").await;
     assert_eq!(load["acknowledging"], false);
     assert_eq!(load["accepting"], false);
     assert!(!rig.state.capacity.acknowledging());
 
     rig.stats.set_disk(900, 1_000);
-    rig.get("/api/v2/server/load").await;
+    rig.get("/api/v1/server/load").await;
     assert!(rig.state.capacity.acknowledging());
 }
 
@@ -98,7 +98,7 @@ async fn the_load_report_counts_sessions_by_status_and_shows_each_budget() {
     create(&rig, "gamma").await;
     rig.stats.set_memory(250, 1_000);
     rig.stats.set_disk(400, 800);
-    let (status, load) = rig.get("/api/v2/server/load").await;
+    let (status, load) = rig.get("/api/v1/server/load").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         load["sessions"],
@@ -130,7 +130,7 @@ async fn a_draining_worker_is_not_ready_and_takes_no_new_sessions() {
         create(&rig, "alpha").await.0,
         StatusCode::SERVICE_UNAVAILABLE
     );
-    assert_eq!(rig.get("/api/v2/server/load").await.1["draining"], true);
+    assert_eq!(rig.get("/api/v1/server/load").await.1["draining"], true);
 }
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn when_the_stats_source_fails_the_last_decision_stands() {
     );
     assert_eq!(rig.get("/readyz").await.0, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
-        rig.get("/api/v2/server/load").await.0,
+        rig.get("/api/v1/server/load").await.0,
         StatusCode::INTERNAL_SERVER_ERROR
     );
 

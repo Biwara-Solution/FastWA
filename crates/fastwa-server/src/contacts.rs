@@ -25,10 +25,10 @@ struct PictureQuery {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/contacts/check-exists", get(check_exists))
-        .route("/api/contacts/profile-picture", get(profile_picture))
-        .route("/api/{session}/lids/{id}", get(lid))
-        .route("/api/{session}/lids/pn/{phone}", get(lid_of_phone))
+        .route("/api/v1/contacts/check-exists", get(check_exists))
+        .route("/api/v1/contacts/profile-picture", get(profile_picture))
+        .route("/api/v1/{session}/lids/{id}", get(lid))
+        .route("/api/v1/{session}/lids/pn/{phone}", get(lid_of_phone))
 }
 
 fn bad_query(_: QueryRejection) -> ApiError {

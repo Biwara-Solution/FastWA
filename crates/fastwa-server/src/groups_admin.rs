@@ -75,78 +75,84 @@ pub struct ApprovalIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/{session}/groups", post(create).get(list))
-        .route("/api/{session}/groups/count", get(count))
-        .route("/api/{session}/groups/refresh", post(refresh))
-        .route("/api/{session}/groups/join", post(join))
-        .route("/api/{session}/groups/join-info", get(join_info))
-        .route("/api/{session}/groups/{chat}", get(show).delete(leave))
-        .route("/api/{session}/groups/{chat}/leave", post(leave))
+        .route("/api/v1/{session}/groups", post(create).get(list))
+        .route("/api/v1/{session}/groups/count", get(count))
+        .route("/api/v1/{session}/groups/refresh", post(refresh))
+        .route("/api/v1/{session}/groups/join", post(join))
+        .route("/api/v1/{session}/groups/join-info", get(join_info))
+        .route("/api/v1/{session}/groups/{chat}", get(show).delete(leave))
+        .route("/api/v1/{session}/groups/{chat}/leave", post(leave))
         .route(
-            "/api/{session}/groups/{chat}/picture",
+            "/api/v1/{session}/groups/{chat}/picture",
             get(picture).put(set_picture).delete(remove_picture),
         )
         .route(
-            "/api/{session}/groups/{chat}/participants/v2/tags/my",
+            "/api/v1/{session}/groups/{chat}/participants/v2/tags/my",
             put(set_tag),
         )
         .route(
-            "/api/{session}/groups/{chat}/settings/security/member-share-history-mode",
+            "/api/v1/{session}/groups/{chat}/settings/security/member-share-history-mode",
             get(share_history).put(set_share_history),
         )
-        .route("/api/{session}/groups/{chat}/subject", put(subject))
-        .route("/api/{session}/groups/{chat}/description", put(description))
-        .route("/api/{session}/groups/{chat}/invite-code", get(invite_code))
+        .route("/api/v1/{session}/groups/{chat}/subject", put(subject))
         .route(
-            "/api/{session}/groups/{chat}/invite-code/revoke",
+            "/api/v1/{session}/groups/{chat}/description",
+            put(description),
+        )
+        .route(
+            "/api/v1/{session}/groups/{chat}/invite-code",
+            get(invite_code),
+        )
+        .route(
+            "/api/v1/{session}/groups/{chat}/invite-code/revoke",
             post(revoke_invite_code),
         )
         .route(
-            "/api/{session}/groups/{chat}/participants",
+            "/api/v1/{session}/groups/{chat}/participants",
             get(participants),
         )
         .route(
-            "/api/{session}/groups/{chat}/participants/add",
+            "/api/v1/{session}/groups/{chat}/participants/add",
             post(|state, path, body| change(state, path, body, ParticipantOp::Add)),
         )
         .route(
-            "/api/{session}/groups/{chat}/participants/remove",
+            "/api/v1/{session}/groups/{chat}/participants/remove",
             post(|state, path, body| change(state, path, body, ParticipantOp::Remove)),
         )
         .route(
-            "/api/{session}/groups/{chat}/admin/promote",
+            "/api/v1/{session}/groups/{chat}/admin/promote",
             post(|state, path, body| change(state, path, body, ParticipantOp::Promote)),
         )
         .route(
-            "/api/{session}/groups/{chat}/admin/demote",
+            "/api/v1/{session}/groups/{chat}/admin/demote",
             post(|state, path, body| change(state, path, body, ParticipantOp::Demote)),
         )
         .route(
-            "/api/{session}/groups/{chat}/settings/security/info-admin-only",
+            "/api/v1/{session}/groups/{chat}/settings/security/info-admin-only",
             get(info_admin_only).put(set_info_admin_only),
         )
         .route(
-            "/api/{session}/groups/{chat}/settings/security/messages-admin-only",
+            "/api/v1/{session}/groups/{chat}/settings/security/messages-admin-only",
             get(messages_admin_only).put(set_messages_admin_only),
         )
         .route(
-            "/api/{session}/groups/{chat}/settings/security/member-add-mode",
+            "/api/v1/{session}/groups/{chat}/settings/security/member-add-mode",
             get(member_add_mode).put(set_member_add_mode),
         )
         .route(
-            "/api/{session}/groups/{chat}/settings/security/membership-approval",
+            "/api/v1/{session}/groups/{chat}/settings/security/membership-approval",
             get(membership_approval).put(set_membership_approval),
         )
         .route(
-            "/api/{session}/groups/{chat}/participants/join-requests",
+            "/api/v1/{session}/groups/{chat}/participants/join-requests",
             get(join_requests),
         )
         .route(
-            "/api/{session}/groups/{chat}/participants/join-requests/approve",
+            "/api/v1/{session}/groups/{chat}/participants/join-requests/approve",
             post(|state, path, body| decide(state, path, body, true)),
         )
         .route(
-            "/api/{session}/groups/{chat}/participants/join-requests/reject",
+            "/api/v1/{session}/groups/{chat}/participants/join-requests/reject",
             post(|state, path, body| decide(state, path, body, false)),
         )
 }

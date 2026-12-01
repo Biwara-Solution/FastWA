@@ -19,7 +19,7 @@ async fn key_with(rig: &Rig, scopes: &[&str]) -> (String, String) {
 
 async fn download(rig: &Rig, key: &str) -> Vec<u8> {
     let reply = rig
-        .send(Method::GET, "/api/v2/backup", Some(key), Vec::new())
+        .send(Method::GET, "/api/v1/backup", Some(key), Vec::new())
         .await;
     assert_eq!(reply.status, StatusCode::OK);
     reply.bytes
@@ -34,7 +34,9 @@ fn write_snapshot(dir: &Path, bytes: &[u8]) -> std::path::PathBuf {
 #[tokio::test]
 async fn a_restored_store_opens_with_the_same_master_key_and_fails_with_another() {
     let rig = rig(false).await;
-    let (status, _) = rig.post("/api/sessions", &json!({"name": "alpha"})).await;
+    let (status, _) = rig
+        .post("/api/v1/sessions", &json!({"name": "alpha"}))
+        .await;
     assert_eq!(status, StatusCode::CREATED);
     let (_, token) = key_with(&rig, &["backup:export"]).await;
     let snapshot = write_snapshot(rig.dir.path(), &download(&rig, &token).await);
@@ -117,15 +119,15 @@ async fn a_key_without_the_scope_gets_403_and_the_scoped_key_reaches_only_the_ba
     let (_, backup) = key_with(&rig, &["backup:export"]).await;
 
     let refused = rig
-        .send(Method::GET, "/api/v2/backup", Some(&other), Vec::new())
+        .send(Method::GET, "/api/v1/backup", Some(&other), Vec::new())
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     let anonymous = rig
-        .send(Method::GET, "/api/v2/backup", None, Vec::new())
+        .send(Method::GET, "/api/v1/backup", None, Vec::new())
         .await;
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
     let elsewhere = rig
-        .send(Method::GET, "/api/sessions", Some(&backup), Vec::new())
+        .send(Method::GET, "/api/v1/sessions", Some(&backup), Vec::new())
         .await;
     assert_eq!(elsewhere.status, StatusCode::FORBIDDEN);
 
@@ -141,7 +143,7 @@ async fn every_served_call_leaves_an_audit_row() {
     download(&rig, ADMIN_KEY).await;
     let (_, other) = key_with(&rig, &[]).await;
     let refused = rig
-        .send(Method::GET, "/api/v2/backup", Some(&other), Vec::new())
+        .send(Method::GET, "/api/v1/backup", Some(&other), Vec::new())
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
 

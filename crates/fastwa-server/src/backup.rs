@@ -10,7 +10,7 @@ use tokio_util::io::ReaderStream;
 use crate::error::ApiError;
 use crate::state::AppState;
 
-pub const BACKUP_PATH: &str = "/api/v2/backup";
+pub const BACKUP_PATH: &str = "/api/v1/backup";
 const AUDIT_ACTION: &str = "backup.export";
 const CONTENT_TYPE: &str = "application/vnd.sqlite3";
 

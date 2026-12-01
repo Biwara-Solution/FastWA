@@ -45,7 +45,7 @@ async fn emit(rig: &Rig, target: &str, state: PresenceState) {
 }
 
 async fn presences(rig: &Rig, target: &str) -> Value {
-    let (status, body) = rig.get(&format!("/api/alpha/presence/{target}")).await;
+    let (status, body) = rig.get(&format!("/api/v1/alpha/presence/{target}")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["id"], target);
     body["presences"].clone()
@@ -67,7 +67,7 @@ async fn subscribe_asks_whatsapp_and_answers_201_with_no_body() {
     let reply = rig
         .send(
             Method::POST,
-            &format!("/api/alpha/presence/{CHAT}/subscribe"),
+            &format!("/api/v1/alpha/presence/{CHAT}/subscribe"),
             Some(ADMIN_KEY),
             Vec::new(),
         )
@@ -129,7 +129,7 @@ async fn presence_is_forgotten_when_the_session_restarts() {
     emit(&rig, CHAT, PresenceState::Online).await;
     wait_for_state(&rig, CHAT, "online").await;
 
-    rig.post("/api/sessions/alpha/restart", &json!({})).await;
+    rig.post("/api/v1/sessions/alpha/restart", &json!({})).await;
     rig.wait_working("alpha").await;
     assert_eq!(presences(&rig, CHAT).await, json!([]));
     assert_eq!(subscriptions(&rig), 2);
@@ -138,15 +138,15 @@ async fn presence_is_forgotten_when_the_session_restarts() {
 #[tokio::test]
 async fn bad_requests_are_refused_and_a_refused_subscribe_is_not_remembered() {
     let rig = working_rig().await;
-    rig.post("/api/sessions", &json!({"name": "idle"})).await;
+    rig.post("/api/v1/sessions", &json!({"name": "idle"})).await;
     for (method, path) in [
-        (Method::POST, "/api/alpha/presence/not-a-chat/subscribe"),
-        (Method::GET, "/api/alpha/presence/not-a-chat"),
+        (Method::POST, "/api/v1/alpha/presence/not-a-chat/subscribe"),
+        (Method::GET, "/api/v1/alpha/presence/not-a-chat"),
         (
             Method::POST,
-            "/api/ghost/presence/628000000001@c.us/subscribe",
+            "/api/v1/ghost/presence/628000000001@c.us/subscribe",
         ),
-        (Method::GET, "/api/idle/presence/628000000001@c.us"),
+        (Method::GET, "/api/v1/idle/presence/628000000001@c.us"),
     ] {
         let reply = rig.send(method, path, Some(ADMIN_KEY), Vec::new()).await;
         assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
@@ -157,13 +157,13 @@ async fn bad_requests_are_refused_and_a_refused_subscribe_is_not_remembered() {
     let reply = rig
         .send(
             Method::POST,
-            &format!("/api/alpha/presence/{CHAT}/subscribe"),
+            &format!("/api/v1/alpha/presence/{CHAT}/subscribe"),
             Some(ADMIN_KEY),
             Vec::new(),
         )
         .await;
     assert_eq!(reply.status, StatusCode::BAD_GATEWAY);
-    let (status, _) = rig.get(&format!("/api/alpha/presence/{CHAT}")).await;
+    let (status, _) = rig.get(&format!("/api/v1/alpha/presence/{CHAT}")).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(subscriptions(&rig), 2);
 }

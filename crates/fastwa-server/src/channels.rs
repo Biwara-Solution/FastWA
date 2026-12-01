@@ -30,25 +30,25 @@ pub struct RejectIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/{session}/channels", get(list).post(create))
-        .route("/api/{session}/channels/{id}", get(show))
+        .route("/api/v1/{session}/channels", get(list).post(create))
+        .route("/api/v1/{session}/channels/{id}", get(show))
         .route(
-            "/api/{session}/channels/{id}/follow",
+            "/api/v1/{session}/channels/{id}/follow",
             post(|state, path| follow(state, path, true)),
         )
         .route(
-            "/api/{session}/channels/{id}/unfollow",
+            "/api/v1/{session}/channels/{id}/unfollow",
             post(|state, path| follow(state, path, false)),
         )
         .route(
-            "/api/{session}/channels/{id}/mute",
+            "/api/v1/{session}/channels/{id}/mute",
             post(|state, path| mute(state, path, true)),
         )
         .route(
-            "/api/{session}/channels/{id}/unmute",
+            "/api/v1/{session}/channels/{id}/unmute",
             post(|state, path| mute(state, path, false)),
         )
-        .route("/api/{session}/calls/reject", post(reject_call))
+        .route("/api/v1/{session}/calls/reject", post(reject_call))
 }
 
 fn channel_of(raw: &str) -> Result<ChatId, ApiError> {

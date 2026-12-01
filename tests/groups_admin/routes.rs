@@ -17,11 +17,11 @@ fn actions(rig: &Rig) -> Vec<String> {
 }
 
 fn path(tail: &str) -> String {
-    format!("/api/alpha/groups{tail}")
+    format!("/api/v1/alpha/groups{tail}")
 }
 
 fn group(tail: &str) -> String {
-    format!("/api/alpha/groups/{GROUP_ID}{tail}")
+    format!("/api/v1/alpha/groups/{GROUP_ID}{tail}")
 }
 
 async fn put(rig: &Rig, url: &str, body: &Value) -> (StatusCode, Value) {
@@ -29,7 +29,7 @@ async fn put(rig: &Rig, url: &str, body: &Value) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
-async fn create_answers_201_with_the_group_in_wahas_shape() {
+async fn create_answers_201_with_the_group() {
     let rig = working_rig().await;
     let (status, reply) = rig
         .post(
@@ -62,7 +62,7 @@ async fn reads_list_count_show_and_participants() {
     assert_eq!(shown["description"], "Daily");
     let (_, members) = rig.get(&group("/participants")).await;
     assert_eq!(members.as_array().unwrap().len(), 2);
-    let (bad, _) = rig.get("/api/alpha/groups/628000000000@c.us").await;
+    let (bad, _) = rig.get("/api/v1/alpha/groups/628000000000@c.us").await;
     assert_eq!(bad, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
@@ -129,7 +129,7 @@ async fn participants_change_through_add_remove_promote_and_demote() {
 }
 
 #[tokio::test]
-async fn security_settings_read_and_write_in_wahas_shapes() {
+async fn security_settings_read_and_write() {
     let rig = working_rig().await;
     let base = group("/settings/security");
     let (_, info) = rig.get(&format!("{base}/info-admin-only")).await;

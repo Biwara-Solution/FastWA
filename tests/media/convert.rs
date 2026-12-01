@@ -454,7 +454,7 @@ async fn send_video(router: &Router, bytes: &[u8], convert: bool) -> (StatusCode
         .oneshot(
             Request::builder()
                 .method(Method::POST)
-                .uri("/api/sendVideo")
+                .uri("/api/v1/sendVideo")
                 .header("X-Api-Key", ADMIN_KEY)
                 .header("Content-Type", "application/json")
                 .body(Body::from(body.to_string()))

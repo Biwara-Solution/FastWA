@@ -322,7 +322,7 @@ async fn head_payload(store: &Store) -> Value {
 #[tokio::test]
 async fn a_media_message_is_acknowledged_before_its_download_and_delivered_after() {
     let (dir, store) = open().await;
-    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
 
     receive_image(&store, &intake, "3EB0000000000020").await;
 
@@ -337,7 +337,7 @@ async fn a_media_message_is_acknowledged_before_its_download_and_delivered_after
     assert_eq!(payload["hasMedia"], true);
     assert_eq!(
         payload["media"]["url"],
-        "http://localhost:3000/api/files/abc"
+        "http://localhost:3000/api/v1/files/abc"
     );
 }
 
@@ -357,7 +357,7 @@ async fn a_failed_download_is_delivered_with_media_null() {
 #[tokio::test]
 async fn a_redelivered_batch_downloads_nothing_a_second_time() {
     let (_dir, store) = open().await;
-    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
 
     receive_image(&store, &intake, "3EB0000000000022").await;
     receive_image(&store, &intake, "3EB0000000000022").await;
@@ -369,7 +369,7 @@ async fn a_redelivered_batch_downloads_nothing_a_second_time() {
 #[tokio::test]
 async fn events_held_when_the_worker_died_are_released_with_media_null_at_start() {
     let (_dir, store) = open().await;
-    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
     receive_image(&store, &intake, "3EB0000000000023").await;
     assert_eq!(store.due(NOW, 10).await.unwrap().len(), 0);
 
@@ -392,7 +392,7 @@ async fn receive_image_with(inbound: &Inbound, id: &str) {
 #[tokio::test]
 async fn a_download_that_outlasts_the_timeout_is_released_with_media_null() {
     let (_dir, store) = open().await;
-    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
     let inbound = Inbound {
         download_timeout: Duration::from_millis(100),
         ..gated(&store, &intake)
@@ -439,7 +439,7 @@ async fn a_release_that_fails_is_tried_again() {
     let (_dir, store) = open().await;
     let outbox = Arc::new(FakeOutbox::default());
     outbox.fail_next_releases(3);
-    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
     let inbound = Inbound {
         outbox: outbox.clone(),
         ..gated(&store, &intake)
@@ -483,7 +483,7 @@ async fn drain_ids(store: &Store) -> Vec<String> {
 #[tokio::test]
 async fn a_held_media_message_keeps_its_place_between_plain_ones_of_the_same_chat() {
     let (_dir, store) = open().await;
-    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
     let chat = Jid::pn("628000000001");
     let batch = [
         inbound(chat.clone(), "3EB0000000000030"),

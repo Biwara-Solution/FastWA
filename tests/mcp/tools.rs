@@ -73,7 +73,7 @@ async fn a_delete_without_confirm_is_refused_and_with_confirm_runs() {
     let seen = rig.fake.seen();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].method, "DELETE");
-    assert_eq!(seen[0].path, "/api/sessions/alpha");
+    assert_eq!(seen[0].path, "/api/v1/sessions/alpha");
     assert_eq!(seen[0].headers["x-api-key"], API_KEY);
 }
 
@@ -136,7 +136,7 @@ async fn a_recipient_off_the_allowlist_is_refused() {
     );
     let seen = rig.fake.seen();
     assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].path, "/api/sendText");
+    assert_eq!(seen[0].path, "/api/v1/sendText");
     assert_eq!(seen[0].headers["idempotency-key"], "order-1:1");
     assert_eq!(
         seen[0].body,
@@ -314,7 +314,7 @@ async fn message_bodies_come_back_under_untrusted() {
     );
     assert_eq!(
         rig.fake.seen()[0].path,
-        "/api/alpha/chats/628000000001@c.us/messages?limit=5"
+        "/api/v1/alpha/chats/628000000001@c.us/messages?limit=5"
     );
 }
 
@@ -322,7 +322,7 @@ async fn message_bodies_come_back_under_untrusted() {
 async fn a_session_name_cannot_change_the_path() {
     let rig = Rig::new(&["sessions:read"], &[]).await;
     let reply = rig
-        .call("get_session", json!({"session": "alpha/../../api/v2/keys"}))
+        .call("get_session", json!({"session": "alpha/../../api/v1/keys"}))
         .await;
     assert_eq!(reply["result"]["isError"], true);
     assert!(rig.fake.seen().is_empty());
@@ -373,7 +373,7 @@ async fn media_reads_only_inside_the_media_directory() {
     let inside = rig.call("send_media", send("photo.jpg")).await;
     assert_eq!(inside["result"]["isError"], false);
     let seen = rig.fake.seen();
-    assert_eq!(seen[0].path, "/api/v2/send/media");
+    assert_eq!(seen[0].path, "/api/v1/send/media");
     assert_eq!(seen[0].method, "POST");
     assert_eq!(
         seen[0].headers["content-length"],
@@ -420,7 +420,7 @@ async fn base64_media_goes_out_as_the_same_streamed_upload() {
         .await;
     assert_eq!(reply["result"]["isError"], false);
     let seen = rig.fake.seen();
-    assert_eq!(seen[0].path, "/api/v2/send/media");
+    assert_eq!(seen[0].path, "/api/v1/send/media");
     assert_eq!(seen[0].headers["idempotency-key"], "media-1");
     let parts = multipart_parts(&seen[0]);
     let meta: Value = serde_json::from_str(&parts[0].1).unwrap();
@@ -496,7 +496,7 @@ async fn the_send_status_names_the_session_the_key_holds() {
     assert_eq!(reply["result"]["isError"], false);
     assert_eq!(
         rig.fake.seen()[0].path,
-        "/api/v2/sends/order-1:1?session=alpha"
+        "/api/v1/sends/order-1:1?session=alpha"
     );
 }
 

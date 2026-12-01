@@ -480,6 +480,10 @@ async fn keep_file(rig: &Rig) {
 }
 
 fn message_with_file(key: &str) -> OutboxEvent {
+    message_with_file_at(key, "/api/v1/files/")
+}
+
+fn message_with_file_at(key: &str, files_path: &str) -> OutboxEvent {
     let mut message = event("alpha", 1, key);
     message.body = Redacted::new(
         json!({
@@ -488,7 +492,7 @@ fn message_with_file(key: &str) -> OutboxEvent {
             "event": "message",
             "session": "alpha",
             "payload": {"hasMedia": true, "media": {
-                "url": format!("http://localhost:3000/api/files/{FILE_TOKEN}"),
+                "url": format!("http://localhost:3000{files_path}{FILE_TOKEN}"),
                 "mimetype": "image/jpeg",
                 "filename": null,
             }},
@@ -513,6 +517,20 @@ async fn a_delivered_message_shortens_its_file_to_the_lifetime_after_delivery() 
     keep_file(&rig).await;
 
     queue(&rig, vec![message_with_file("evt_1")]).await;
+    requests_reach(&rig, 1).await;
+    outbox_drains(&rig).await;
+
+    assert!(file_lives_at(&rig, 599_000).await);
+    assert!(!file_lives_at(&rig, 601_000).await);
+}
+
+#[tokio::test]
+async fn a_queued_message_with_the_old_file_path_still_shortens_its_file() {
+    let rig = rig().await;
+    register(&rig, "alpha", &["message"]).await;
+    keep_file(&rig).await;
+
+    queue(&rig, vec![message_with_file_at("evt_1", "/api/files/")]).await;
     requests_reach(&rig, 1).await;
     outbox_drains(&rig).await;
 

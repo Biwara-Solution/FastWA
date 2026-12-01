@@ -60,15 +60,25 @@ async fn send(rig: &Rig, route: &str, body: &Value) -> (StatusCode, Value) {
 async fn each_kind_is_sent_with_its_type_name_and_caption() {
     let rig = working_rig().await;
     let cases = [
-        ("/api/sendImage", jpeg(3000), "image/jpeg", MediaKind::Image),
-        ("/api/sendVideo", mp4(), "video/mp4", MediaKind::Video),
         (
-            "/api/sendVoice",
+            "/api/v1/sendImage",
+            jpeg(3000),
+            "image/jpeg",
+            MediaKind::Image,
+        ),
+        ("/api/v1/sendVideo", mp4(), "video/mp4", MediaKind::Video),
+        (
+            "/api/v1/sendVoice",
             ogg(),
             "audio/ogg; codecs=opus",
             MediaKind::Voice,
         ),
-        ("/api/sendFile", pdf(), "application/pdf", MediaKind::File),
+        (
+            "/api/v1/sendFile",
+            pdf(),
+            "application/pdf",
+            MediaKind::File,
+        ),
     ];
     for (route, file, ..) in &cases {
         let mut body = request(file, "application/octet-stream");
@@ -99,13 +109,13 @@ async fn a_body_larger_than_the_json_cap_still_reaches_the_media_routes() {
     let rig = working_rig().await;
     let file = jpeg(1_200_000);
 
-    let (status, reply) = send(&rig, "/api/sendImage", &request(&file, "image/jpeg")).await;
+    let (status, reply) = send(&rig, "/api/v1/sendImage", &request(&file, "image/jpeg")).await;
 
     assert_eq!(status, StatusCode::CREATED, "{reply}");
     assert_eq!(rig.protocol.media()[0].bytes, file);
     let (status, _) = rig
         .post(
-            "/api/sendText",
+            "/api/v1/sendText",
             &json!({"session": "alpha", "chatId": CHAT, "text": "x".repeat(1_200_000)}),
         )
         .await;
@@ -119,7 +129,7 @@ async fn a_file_over_the_limit_is_413_and_leaves_nothing() {
 
     let (status, _) = send(
         &rig,
-        "/api/sendImage",
+        "/api/v1/sendImage",
         &request(&jpeg(100_001), "image/jpeg"),
     )
     .await;
@@ -133,19 +143,19 @@ async fn a_file_over_the_limit_is_413_and_leaves_nothing() {
 async fn a_url_bad_base64_or_the_wrong_type_is_422() {
     let rig = working_rig().await;
     let url = json!({"session": "alpha", "chatId": CHAT, "file": {"mimetype": "image/jpeg", "url": "http://169.254.169.254/x"}});
-    let (status, reply) = send(&rig, "/api/sendImage", &url).await;
+    let (status, reply) = send(&rig, "/api/v1/sendImage", &url).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{reply}");
 
     let mut broken = request(&jpeg(100), "image/jpeg");
     broken["file"]["data"] = json!("not base64 !!");
-    let (status, _) = send(&rig, "/api/sendImage", &broken).await;
+    let (status, _) = send(&rig, "/api/v1/sendImage", &broken).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    let (status, _) = send(&rig, "/api/sendImage", &request(&pdf(), "image/jpeg")).await;
+    let (status, _) = send(&rig, "/api/v1/sendImage", &request(&pdf(), "image/jpeg")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     let missing = json!({"session": "alpha", "chatId": CHAT, "file": {"mimetype": "image/jpeg"}});
-    let (status, _) = send(&rig, "/api/sendImage", &missing).await;
+    let (status, _) = send(&rig, "/api/v1/sendImage", &missing).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     assert_eq!(rig.protocol.media().len(), 0);
@@ -159,10 +169,10 @@ async fn a_refused_media_send_is_502_and_the_key_replays_the_refusal() {
     let body = request(&jpeg(2000), "image/jpeg");
 
     let first = rig
-        .post_with_header("/api/sendImage", ("Idempotency-Key", "out-9:1"), &body)
+        .post_with_header("/api/v1/sendImage", ("Idempotency-Key", "out-9:1"), &body)
         .await;
     let again = rig
-        .post_with_header("/api/sendImage", ("Idempotency-Key", "out-9:1"), &body)
+        .post_with_header("/api/v1/sendImage", ("Idempotency-Key", "out-9:1"), &body)
         .await;
 
     assert_eq!(first.0, StatusCode::BAD_GATEWAY);
@@ -178,10 +188,10 @@ async fn the_same_key_sends_a_media_message_once() {
     let body = request(&jpeg(2000), "image/jpeg");
 
     let one = rig
-        .post_with_header("/api/sendImage", ("Idempotency-Key", "out-1:1"), &body)
+        .post_with_header("/api/v1/sendImage", ("Idempotency-Key", "out-1:1"), &body)
         .await;
     let two = rig
-        .post_with_header("/api/sendImage", ("Idempotency-Key", "out-1:1"), &body)
+        .post_with_header("/api/v1/sendImage", ("Idempotency-Key", "out-1:1"), &body)
         .await;
 
     assert_eq!(one.0, StatusCode::CREATED);

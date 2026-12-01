@@ -42,12 +42,12 @@ pub struct RotateIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/v2/keys", post(create).get(list))
-        .route("/api/v2/keys/self", get(own))
-        .route("/api/v2/keys/{id}", delete(revoke))
-        .route("/api/v2/keys/{id}/rotate", post(rotate))
+        .route("/api/v1/keys", post(create).get(list))
+        .route("/api/v1/keys/self", get(own))
+        .route("/api/v1/keys/{id}", delete(revoke))
+        .route("/api/v1/keys/{id}/rotate", post(rotate))
         .route(
-            "/api/v2/sessions/{name}/webhook-key/rotate",
+            "/api/v1/sessions/{name}/webhook-key/rotate",
             post(rotate_webhook_key),
         )
 }

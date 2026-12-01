@@ -19,32 +19,32 @@ async fn recipient_lists_also_limit_check_exists_and_profile_pictures() {
     for (key, path, expected) in [
         (
             &narrow,
-            "/api/contacts/check-exists?session=alpha&phone=628000000002",
+            "/api/v1/contacts/check-exists?session=alpha&phone=628000000002",
             StatusCode::FORBIDDEN,
         ),
         (
             &narrow,
-            "/api/contacts/profile-picture?session=alpha&contactId=628000000002%40c.us",
+            "/api/v1/contacts/profile-picture?session=alpha&contactId=628000000002%40c.us",
             StatusCode::FORBIDDEN,
         ),
         (
             &empty,
-            "/api/contacts/check-exists?session=alpha&phone=628000000001",
+            "/api/v1/contacts/check-exists?session=alpha&phone=628000000001",
             StatusCode::FORBIDDEN,
         ),
         (
             &narrow,
-            "/api/contacts/check-exists?session=alpha&phone=628000000001",
+            "/api/v1/contacts/check-exists?session=alpha&phone=628000000001",
             StatusCode::OK,
         ),
         (
             &narrow,
-            "/api/contacts/profile-picture?session=alpha&contactId=628000000001%40c.us",
+            "/api/v1/contacts/profile-picture?session=alpha&contactId=628000000001%40c.us",
             StatusCode::OK,
         ),
         (
             &wide,
-            "/api/contacts/check-exists?session=alpha&phone=628000000002",
+            "/api/v1/contacts/check-exists?session=alpha&phone=628000000002",
             StatusCode::OK,
         ),
     ] {
