@@ -6,12 +6,12 @@ use serde_json::{Value, json};
 
 const GROUP: &str = "120363000000000001@g.us";
 const OTHER_GROUP: &str = "120363000000000002@g.us";
-const PARTICIPANTS: &str = "/api/alerts/groups/120363000000000001%40g.us/participants/v2";
-const OTHER_PARTICIPANTS: &str = "/api/alerts/groups/120363000000000002%40g.us/participants/v2";
+const PARTICIPANTS: &str = "/api/v1/alerts/groups/120363000000000001%40g.us/participants/v2";
+const OTHER_PARTICIPANTS: &str = "/api/v1/alerts/groups/120363000000000002%40g.us/participants/v2";
 const LIDS: [&str; 3] = [
-    "/api/alerts/lids/pn/628000000001",
-    "/api/alerts/lids/202323578073217%40lid",
-    "/api/alpha/lids/pn/628000000001",
+    "/api/v1/alerts/lids/pn/628000000001",
+    "/api/v1/alerts/lids/202323578073217%40lid",
+    "/api/v1/alpha/lids/pn/628000000001",
 ];
 
 fn text(session: &str, chat: &str) -> Value {
@@ -32,7 +32,7 @@ fn image(session: &str, chat: &str) -> Value {
 async fn relay_key(rig: &Rig, recipients: &[&str]) -> String {
     let (status, body) = rig
         .post(
-            "/api/v2/keys",
+            "/api/v1/keys",
             &json!({
                 "scopes": ["messages:send", "contacts:read"],
                 "sessions": ["alerts"],
@@ -68,7 +68,7 @@ async fn a_relay_key_for_one_session_reaches_the_group_routes_of_that_session_on
             &rig,
             &key,
             Method::POST,
-            "/api/sendText",
+            "/api/v1/sendText",
             Some(&text("alerts", GROUP)),
         )
         .await;
@@ -76,7 +76,7 @@ async fn a_relay_key_for_one_session_reaches_the_group_routes_of_that_session_on
             &rig,
             &key,
             Method::POST,
-            "/api/sendImage",
+            "/api/v1/sendImage",
             Some(&image("alerts", GROUP)),
         )
         .await;
@@ -93,7 +93,7 @@ async fn a_relay_key_for_one_session_reaches_the_group_routes_of_that_session_on
             &rig,
             &key,
             Method::POST,
-            "/api/sendText",
+            "/api/v1/sendText",
             Some(&text("alpha", GROUP)),
         )
         .await;
@@ -113,7 +113,7 @@ async fn a_relay_key_with_a_recipient_list_reaches_only_the_groups_on_it() {
         &rig,
         &key,
         Method::POST,
-        "/api/sendText",
+        "/api/v1/sendText",
         Some(&text("alerts", OTHER_GROUP)),
     )
     .await;
@@ -121,7 +121,7 @@ async fn a_relay_key_with_a_recipient_list_reaches_only_the_groups_on_it() {
         &rig,
         &key,
         Method::POST,
-        "/api/sendImage",
+        "/api/v1/sendImage",
         Some(&image("alerts", OTHER_GROUP)),
     )
     .await;

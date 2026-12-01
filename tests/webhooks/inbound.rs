@@ -6,12 +6,12 @@ use async_trait::async_trait;
 use fastwa_core::capacity::Capacity;
 use fastwa_core::domain::{ChatId, SessionName};
 use fastwa_core::port::{
-    MediaDownloader, MediaIntake, MediaRef, MessageStore, Outbox, ProtocolError, SignalState,
+    MediaDownloader, MediaIntake, MediaRef, MessageStore, OutboxQueue, ProtocolError, SignalState,
     Spool, SpoolId, StateOp,
 };
 use fastwa_store::{MasterKey, Store};
 use fastwa_tests::fakes::{FakeClock, FakeOutbox, FakeStats, fixture_me};
-use fastwa_whatsapp::{Inbound, commit_inbound, commit_inbound_with};
+use fastwa_whatsapp::{DownloadSlots, Inbound, commit_inbound, commit_inbound_with};
 use rusqlite::Connection;
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -89,17 +89,18 @@ async fn open() -> (tempfile::TempDir, Arc<Store>) {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
     store.unseal(MasterKey::from_bytes([9; 32])).await.unwrap();
+    fastwa_tests::seed::sessions(&store, &["alpha"]).await;
     (dir, store)
 }
 
 fn gate(store: &Arc<Store>, stats: &Arc<FakeStats>) -> Inbound {
     Inbound {
         outbox: store.clone(),
-        recent: store.clone(),
         clock: Arc::new(FakeClock::new(NOW)),
         capacity: Arc::new(Capacity::new(stats.clone())),
         files: None,
         download_timeout: DOWNLOAD_TIMEOUT,
+        downloads: DownloadSlots::default(),
     }
 }
 
@@ -322,7 +323,7 @@ async fn head_payload(store: &Store) -> Value {
 #[tokio::test]
 async fn a_media_message_is_acknowledged_before_its_download_and_delivered_after() {
     let (dir, store) = open().await;
-    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
 
     receive_image(&store, &intake, "3EB0000000000020").await;
 
@@ -337,7 +338,7 @@ async fn a_media_message_is_acknowledged_before_its_download_and_delivered_after
     assert_eq!(payload["hasMedia"], true);
     assert_eq!(
         payload["media"]["url"],
-        "http://localhost:3000/api/files/abc"
+        "http://localhost:3000/api/v1/files/abc"
     );
 }
 
@@ -357,7 +358,7 @@ async fn a_failed_download_is_delivered_with_media_null() {
 #[tokio::test]
 async fn a_redelivered_batch_downloads_nothing_a_second_time() {
     let (_dir, store) = open().await;
-    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
 
     receive_image(&store, &intake, "3EB0000000000022").await;
     receive_image(&store, &intake, "3EB0000000000022").await;
@@ -369,7 +370,7 @@ async fn a_redelivered_batch_downloads_nothing_a_second_time() {
 #[tokio::test]
 async fn events_held_when_the_worker_died_are_released_with_media_null_at_start() {
     let (_dir, store) = open().await;
-    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
     receive_image(&store, &intake, "3EB0000000000023").await;
     assert_eq!(store.due(NOW, 10).await.unwrap().len(), 0);
 
@@ -392,7 +393,7 @@ async fn receive_image_with(inbound: &Inbound, id: &str) {
 #[tokio::test]
 async fn a_download_that_outlasts_the_timeout_is_released_with_media_null() {
     let (_dir, store) = open().await;
-    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
     let inbound = Inbound {
         download_timeout: Duration::from_millis(100),
         ..gated(&store, &intake)
@@ -439,7 +440,7 @@ async fn a_release_that_fails_is_tried_again() {
     let (_dir, store) = open().await;
     let outbox = Arc::new(FakeOutbox::default());
     outbox.fail_next_releases(3);
-    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
     let inbound = Inbound {
         outbox: outbox.clone(),
         ..gated(&store, &intake)
@@ -483,7 +484,7 @@ async fn drain_ids(store: &Store) -> Vec<String> {
 #[tokio::test]
 async fn a_held_media_message_keeps_its_place_between_plain_ones_of_the_same_chat() {
     let (_dir, store) = open().await;
-    let intake = GatedIntake::new(Some("http://localhost:3000/api/files/abc"));
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
     let chat = Jid::pn("628000000001");
     let batch = [
         inbound(chat.clone(), "3EB0000000000030"),
@@ -523,5 +524,84 @@ async fn a_held_media_message_keeps_its_place_between_plain_ones_of_the_same_cha
             "3EB0000000000032",
             "3EB0000000000032"
         ]
+    );
+}
+
+#[tokio::test]
+async fn inbound_media_downloads_run_at_a_bounded_concurrency_per_session() {
+    let (_dir, store) = open().await;
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
+    let inbound = gated(&store, &intake);
+    for number in 0..50 {
+        receive_image_with(&inbound, &format!("3EB00000000001{number:02}")).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert_eq!(
+        intake.started.load(Ordering::SeqCst),
+        fastwa_whatsapp::SESSION_DOWNLOADS
+    );
+    for _ in 0..300 {
+        intake.gate.notify_waiters();
+        if intake.started.load(Ordering::SeqCst) == 50 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!(
+        "the waiting downloads never ran: {}",
+        intake.started.load(Ordering::SeqCst)
+    );
+}
+
+#[tokio::test]
+async fn a_flood_of_media_in_one_session_does_not_hold_another_sessions_download() {
+    let (_dir, store) = open().await;
+    fastwa_tests::seed::sessions(&store, &["beta"]).await;
+    let intake = GatedIntake::new(Some("http://localhost:3000/api/v1/files/abc"));
+    let inbound = gated(&store, &intake);
+    for number in 0..50 {
+        receive_image_with(&inbound, &format!("3EB00000000001{number:02}")).await;
+    }
+    let batch = [image_inbound(Jid::pn("628000000002"), "3EB0000000000999")];
+    commit_inbound_with(
+        &inbound,
+        &SessionName::try_from("beta").unwrap(),
+        &batch,
+        None,
+        Some(downloader()),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert_eq!(
+        intake.started.load(Ordering::SeqCst),
+        fastwa_whatsapp::SESSION_DOWNLOADS + 1
+    );
+}
+
+#[tokio::test]
+async fn a_batch_of_twenty_messages_commits_in_one_writer_job() {
+    let (_dir, store) = open().await;
+    let batch: Vec<InboundMessage> = (0..20)
+        .map(|number| {
+            inbound(
+                Jid::pn("628000000001"),
+                &format!("3EB00000000002{number:02}"),
+            )
+        })
+        .collect();
+    let before = store.commit_count();
+
+    commit_inbound(&gate(&store, &Arc::default()), &session(), &batch, None)
+        .await
+        .unwrap();
+
+    assert_eq!(store.commit_count() - before, 1);
+    let chat = ChatId::try_from("628000000001@c.us").unwrap();
+    assert_eq!(
+        store.recent(&session(), &chat, 100).await.unwrap().len(),
+        20
     );
 }

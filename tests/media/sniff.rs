@@ -199,7 +199,7 @@ fn only_video_that_is_not_plain_mp4_or_is_forced_gets_converted() {
 fn config(overrides: &[(&str, &str)]) -> fastwa_server::config::Config {
     fastwa_server::config::Config::from_lookup(|name| {
         if name == "FASTWA_API_KEY" {
-            return Some("a-key".to_owned());
+            return Some(fastwa_tests::rig::ADMIN_KEY.to_owned());
         }
         overrides
             .iter()

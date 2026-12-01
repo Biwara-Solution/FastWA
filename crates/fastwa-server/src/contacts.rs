@@ -1,13 +1,15 @@
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use fastwa_core::domain::{ChatId, SessionStatus};
+use fastwa_store::ApiKeyInfo;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::access::{phone_digits, session_in};
 use crate::error::ApiError;
+use crate::scopes::{holds_chat, is_admin};
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -25,10 +27,10 @@ struct PictureQuery {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/contacts/check-exists", get(check_exists))
-        .route("/api/contacts/profile-picture", get(profile_picture))
-        .route("/api/{session}/lids/{id}", get(lid))
-        .route("/api/{session}/lids/pn/{phone}", get(lid_of_phone))
+        .route("/api/v1/contacts/check-exists", get(check_exists))
+        .route("/api/v1/contacts/profile-picture", get(profile_picture))
+        .route("/api/v1/{session}/lids/{id}", get(lid))
+        .route("/api/v1/{session}/lids/pn/{phone}", get(lid_of_phone))
 }
 
 fn bad_query(_: QueryRejection) -> ApiError {
@@ -73,6 +75,7 @@ async fn profile_picture(
 
 async fn lid(
     State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
     Path((session, id)): Path<(String, String)>,
 ) -> Result<Json<Value>, ApiError> {
     let id = if id.contains('@') {
@@ -86,6 +89,12 @@ async fn lid(
         .ok_or_else(|| ApiError::Invalid("Invalid LID - it must end with @lid".into()))?;
     let name = session_in(&state, &session, &[SessionStatus::Working]).await?;
     let phone = state.protocol.lookup_lid(&name, &lid).await?;
+    if let Some(found) = &phone
+        && !is_admin(&caller)
+        && !holds_chat(&caller, found.as_str())
+    {
+        return Err(ApiError::NotFound);
+    }
     Ok(Json(json!({"lid": lid, "pn": phone})))
 }
 

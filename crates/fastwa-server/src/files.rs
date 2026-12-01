@@ -12,9 +12,8 @@ use axum::response::Response;
 use axum::routing::get;
 use fastwa_core::domain::{ChatId, SessionName};
 use fastwa_core::events::hex;
-use fastwa_core::port::{
-    Clock, MediaDownloader, MediaIntake, MediaRef, Spool, SpoolId, UnixMillis,
-};
+use fastwa_core::port::{Clock, MediaDownloader, MediaIntake, MediaRef, Spool, SpoolId};
+use fastwa_core::sync::millis;
 use fastwa_core::webhooks::RETRY_WINDOW;
 use fastwa_store::{ApiKeyInfo, InboundFile, NewInboundFile, Store};
 use futures_util::stream;
@@ -66,10 +65,6 @@ pub fn open_spool(store: &Store, config: &Config, clock: &dyn Clock) -> FileSpoo
     )
 }
 
-fn millis(duration: Duration) -> UnixMillis {
-    UnixMillis::try_from(duration.as_millis()).unwrap_or(UnixMillis::MAX)
-}
-
 impl Files {
     #[must_use]
     pub fn new(
@@ -112,7 +107,6 @@ impl Files {
         token: &str,
         permits: impl Fn(&InboundFile) -> bool,
     ) -> Option<(SpoolId, String, u64)> {
-        self.sweep().await;
         let entry = self
             .store
             .inbound_file(token, self.clock.now_millis())
@@ -177,7 +171,7 @@ impl MediaIntake for Files {
             return media;
         }
         unfinished.kept = true;
-        media.url = Some(format!("{}/api/files/{token}", self.base_url));
+        media.url = Some(format!("{}/api/v1/files/{token}", self.base_url));
         media
     }
 }
@@ -190,7 +184,7 @@ pub async fn maintain(files: Arc<Files>) {
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/files/{token}", get(serve))
+    Router::new().route("/api/v1/files/{token}", get(serve))
 }
 
 #[derive(Deserialize)]

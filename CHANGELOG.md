@@ -3,20 +3,33 @@
 FastWA follows [semantic versioning](https://semver.org). Every change that needs action from someone
 who runs FastWA is listed under **Breaking changes**.
 
+## 2.0.0 (2026-12-01)
+
+### Breaking changes
+
+- Every route moves under `/api/v1`. `POST /api/sendText` becomes `POST /api/v1/sendText`, and the
+  routes that lived under `/api/v2` change the same way: `/api/v2/keys` becomes `/api/v1/keys` and
+  `/api/v2/unseal` becomes `/api/v1/unseal`. `/ping`, `/healthz` and `/readyz` stay where they are.
+  Request and response bodies do not change.
+- The old paths are gone. A request to an unprefixed `/api` path or to `/api/v2` answers `404`.
+- A path that is not a route answers `404`. The `501` answer for routes FastWA does not provide is
+  removed, together with its list.
+- `media.url` in webhook events starts with `/api/v1/files/`. A link already delivered with
+  `/api/files/` stops working. An event still queued with the old link is delivered as it is, and its
+  file is still shortened after delivery.
+- The session names `import`, `keys` and `sends` are reserved, because `POST /api/v1/sessions/import`
+  and the routes under `/api/v1/keys` and `/api/v1/sends` share the first path segment with
+  `/api/v1/{session}`. Delete a session with one of these names, and create it again under another
+  name, before the upgrade.
+
 ## 1.1.0 (2026-11-30)
 
 ### Breaking changes
 
-- The environment variables are renamed and the old names are no longer read. A worker started with
-  only the old names refuses to start with a missing `FASTWA_API_KEY` error.
-
-  | Old | New |
-  | --- | --- |
-  | `WAHA_API_KEY` (and `WHATSAPP_API_KEY`) | `FASTWA_API_KEY` |
-  | `WAHA_API_KEY_FILE` | `FASTWA_API_KEY_FILE` |
-  | `WAHA_WORKER_ID` | `FASTWA_WORKER_ID` |
-  | `WAHA_BASE_URL` | `FASTWA_BASE_URL` |
-  | `WHATSAPP_FILES_LIFETIME` | `FASTWA_FILES_LIFETIME` |
+- The environment variables are renamed to `FASTWA_API_KEY`, `FASTWA_API_KEY_FILE`,
+  `FASTWA_WORKER_ID`, `FASTWA_BASE_URL` and `FASTWA_FILES_LIFETIME`, and the old names are no longer
+  read. A worker started with only the old names refuses to start with a missing `FASTWA_API_KEY`
+  error.
 
 ### Added
 

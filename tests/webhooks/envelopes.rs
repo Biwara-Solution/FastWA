@@ -173,8 +173,8 @@ fn a_failed_status_carries_its_reason_and_other_statuses_none() {
 
 #[tokio::test]
 async fn a_logout_queues_a_failed_status_with_its_reason() {
-    let store = Arc::new(FakeSessionStore::default());
     let outbox = Arc::new(FakeOutbox::default());
+    let store = Arc::new(FakeSessionStore::with_outbox(outbox.clone()));
     store
         .put(&SessionRecord {
             name: session(),
@@ -277,8 +277,8 @@ async fn a_running_session_queues_its_status_changes_and_direct_events_only() {
             reason: FailureReason::LoggedOut,
         },
     ];
-    let store = Arc::new(FakeSessionStore::default());
     let outbox = Arc::new(FakeOutbox::default());
+    let store = Arc::new(FakeSessionStore::with_outbox(outbox.clone()));
     store
         .put(&SessionRecord {
             name: session(),
@@ -402,6 +402,47 @@ fn the_linked_accounts_side_of_a_message_carries_me_when_it_is_known() {
     assert_eq!(body(envelope)["payload"]["after"]["to"], peer);
 }
 
+#[test]
+fn two_receipts_for_the_same_message_and_level_share_one_event_id() {
+    let ack = fastwa_core::port::ProtocolEvent::Ack {
+        id: MessageId::try_from("3EB0000000000030").unwrap(),
+        chat: ChatId::try_from("628000000001@c.us").unwrap(),
+        level: fastwa_core::port::AckLevel::Read,
+    };
+    let first = fastwa_core::events::outbox_events(&session(), &ack, 1_000, None);
+    let again = fastwa_core::events::outbox_events(&session(), &ack, 9_000, None);
+    assert_eq!(first[0].key, again[0].key);
+}
+
+#[test]
+fn every_event_the_worker_emits_is_a_name_a_session_may_subscribe_to() {
+    use fastwa_core::port::{AckLevel, PresenceState};
+    let chat = ChatId::try_from("628000000001@c.us").unwrap();
+    let id = MessageId::try_from("3EB0000000000040").unwrap();
+    let events = [
+        fastwa_core::port::ProtocolEvent::Ack {
+            id: id.clone(),
+            chat: chat.clone(),
+            level: AckLevel::Read,
+        },
+        fastwa_core::port::ProtocolEvent::Presence {
+            chat: chat.clone(),
+            state: PresenceState::Typing,
+        },
+    ];
+    let mut emitted: Vec<String> = events
+        .iter()
+        .flat_map(|event| outbox_events(&session(), event, 1_000, None))
+        .map(|entry| entry.event)
+        .collect();
+    emitted.push(status_event(&session(), SessionStatus::Working, 1_000, None, None).event);
+    for name in emitted {
+        assert!(
+            fastwa_core::events::EVENT_NAMES.contains(&name.as_str()),
+            "{name}"
+        );
+    }
+}
 const GROUP: &str = "120363000000000001@g.us";
 
 fn group_text(from_me: bool, participant: &str, push_name: &str) -> ProtocolEvent {

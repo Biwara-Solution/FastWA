@@ -1,5 +1,6 @@
 name: checks
 on:
+  workflow_call:
   pull_request:
   push:
     branches: [main, development]
@@ -8,13 +9,45 @@ permissions:
 jobs:
   gates:
     runs-on: ubuntu-latest
+    concurrency:
+      group: checks-gates-${{ github.ref }}
+      cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8
         with:
+          toolchain: 1.99.1
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic
-      - run: cargo test --workspace
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - run: cargo fmt --manifest-path fuzz/Cargo.toml --check
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -W clippy::pedantic
+      - run: cargo test --workspace --locked
+      - run: cargo check --manifest-path fuzz/Cargo.toml --locked
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
+  image:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: checks-image-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          provenance: false
+          tags: fastwa:ci
+          cache-from: type=gha,scope=amd64
+          cache-to: type=gha,scope=amd64,mode=max
+      - uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: The image starts with the stack's container flags
+        env:
+          FASTWA_DRILL_IMAGE: fastwa:ci
+        run: cargo test -p fastwa-tests --locked --test drills image -- --ignored --nocapture

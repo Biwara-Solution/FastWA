@@ -14,7 +14,7 @@ fn names_a_session(template: &str) -> bool {
 async fn a_key_for_one_session_is_refused_on_every_route_of_another() {
     let rig = open_rig().await;
     for name in ["alpha", "beta"] {
-        let (status, _) = rig.post("/api/sessions", &json!({"name": name})).await;
+        let (status, _) = rig.post("/api/v1/sessions", &json!({"name": name})).await;
         assert_eq!(status, StatusCode::CREATED);
     }
     let scopes: Vec<&str> = SCOPES

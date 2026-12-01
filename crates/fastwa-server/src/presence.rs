@@ -12,8 +12,11 @@ use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/{session}/presence/{chat}/subscribe", post(subscribe))
-        .route("/api/{session}/presence/{chat}", get(read))
+        .route(
+            "/api/v1/{session}/presence/{chat}/subscribe",
+            post(subscribe),
+        )
+        .route("/api/v1/{session}/presence/{chat}", get(read))
 }
 
 fn label(state: PresenceState) -> &'static str {

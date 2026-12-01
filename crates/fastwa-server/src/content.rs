@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::sending::{idempotency_key, sent_view, working_session, working_session_within_wait};
+use crate::requests::{idempotency_key, sent_view, working_session, working_session_within_wait};
 use crate::state::AppState;
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
@@ -101,12 +101,12 @@ pub struct StarIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/sendLocation", post(send_location))
-        .route("/api/sendContactVcard", post(send_vcard))
-        .route("/api/sendPoll", post(send_poll))
-        .route("/api/send/link-custom-preview", post(send_preview))
-        .route("/api/reaction", put(react))
-        .route("/api/star", put(star))
+        .route("/api/v1/sendLocation", post(send_location))
+        .route("/api/v1/sendContactVcard", post(send_vcard))
+        .route("/api/v1/sendPoll", post(send_poll))
+        .route("/api/v1/send/link-custom-preview", post(send_preview))
+        .route("/api/v1/reaction", put(react))
+        .route("/api/v1/star", put(star))
 }
 
 fn target_of(raw: &str) -> Result<MessageRef, ApiError> {
@@ -174,6 +174,10 @@ async fn send(
     message: Outbound,
 ) -> Reply {
     let session = working_session(state, session).await?;
+    state
+        .auth
+        .take_send_token(&caller.id, session.as_str())
+        .map_err(ApiError::RateLimited)?;
     let key = idempotency_key(headers)?;
     let sent = state
         .messages

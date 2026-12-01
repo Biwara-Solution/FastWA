@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use axum::http::{Method, StatusCode};
 use fastwa_core::domain::{ChatId, MessageId, SessionName};
 use fastwa_core::media::MediaKind;
-use fastwa_core::port::{MediaRef, Outbox, ProtocolEvent, Redacted, Spool};
+use fastwa_core::port::{MediaRef, OutboxQueue, ProtocolEvent, Redacted, Spool};
 use fastwa_core::webhooks::RETRY_WINDOW;
 use fastwa_server::spool::FileSpool;
 use fastwa_server::{AppState, router};
@@ -64,8 +64,8 @@ async fn payload_of_received(rig: &Rig, event: ProtocolEvent) -> Value {
 }
 
 fn path_of(url: &str) -> String {
-    url.split_once("/api/files/")
-        .map(|(_, token)| format!("/api/files/{token}"))
+    url.split_once("/api/v1/files/")
+        .map(|(_, token)| format!("/api/v1/files/{token}"))
         .unwrap()
 }
 
@@ -88,7 +88,10 @@ async fn a_received_image_is_served_at_the_url_in_the_webhook() {
     assert_eq!(media["mimetype"], "image/jpeg");
     assert_eq!(media["filename"], Value::Null);
     let url = media["url"].as_str().unwrap();
-    assert!(url.starts_with("http://localhost:3000/api/files/"), "{url}");
+    assert!(
+        url.starts_with("http://localhost:3000/api/v1/files/"),
+        "{url}"
+    );
     assert_eq!(url.rsplit('/').next().unwrap().len(), 32);
     let served = fetch(&rig, &path_of(url)).await;
     assert_eq!(served.status, StatusCode::OK);
@@ -168,6 +171,7 @@ async fn the_file_is_gone_after_its_ttl() {
     rig.clock.advance(Duration::from_secs(2));
 
     assert_eq!(fetch(&rig, &path).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(rig.state.files.sweep().await, 1);
     assert_eq!(rig.state.files.kept(), 0);
     assert_eq!(rig.state.spool.files(), 0);
 }
@@ -199,7 +203,10 @@ async fn the_lifetime_and_the_base_url_come_from_config() {
     let payload =
         payload_of_received(&rig, message(image_ref("/v/t/one"), "3EB0000000000007")).await;
     let url = payload["media"]["url"].as_str().unwrap();
-    assert!(url.starts_with("http://worker-7:3000/api/files/"), "{url}");
+    assert!(
+        url.starts_with("http://worker-7:3000/api/v1/files/"),
+        "{url}"
+    );
 
     rig.clock.advance(RETRY_WINDOW + Duration::from_secs(31));
 
@@ -214,9 +221,9 @@ async fn unknown_and_malformed_tokens_are_404_and_a_key_is_required() {
     let rig = working_rig().await;
 
     for path in [
-        "/api/files/00000000000000000000000000000000",
-        "/api/files/not-a-token",
-        "/api/files/..%2F..%2Fetc%2Fpasswd",
+        "/api/v1/files/00000000000000000000000000000000",
+        "/api/v1/files/not-a-token",
+        "/api/v1/files/..%2F..%2Fetc%2Fpasswd",
     ] {
         assert_eq!(
             fetch(&rig, path).await.status,
@@ -227,7 +234,7 @@ async fn unknown_and_malformed_tokens_are_404_and_a_key_is_required() {
     let without_key = rig
         .send(
             Method::GET,
-            "/api/files/00000000000000000000000000000000",
+            "/api/v1/files/00000000000000000000000000000000",
             None,
             Vec::new(),
         )
@@ -274,6 +281,7 @@ async fn a_file_outlives_a_restart_and_the_lifetime_while_the_webhook_retries() 
     rig.clock.advance(RETRY_WINDOW + Duration::from_secs(700));
     let expired = fetch_from(router(restarted.clone()), &path).await;
     assert_eq!(expired.status(), StatusCode::NOT_FOUND);
+    assert_eq!(restarted.files.sweep().await, 1);
     assert_eq!(restarted.files.kept(), 0);
     assert_eq!(
         std::fs::read_dir(rig.dir.path().join("spool"))
@@ -433,4 +441,19 @@ async fn a_download_cut_short_leaves_no_spool_file() {
 
     assert!(cut.is_err());
     assert_eq!(rig.state.spool.files(), 0);
+}
+
+#[tokio::test]
+async fn serving_a_file_queues_no_write() {
+    let rig = working_rig().await;
+    rig.protocol.serve_media("/v/t/one", PICTURE);
+    let payload =
+        payload_of_received(&rig, message(image_ref("/v/t/one"), "3EB0000000000009")).await;
+    let path = path_of(payload["media"]["url"].as_str().unwrap());
+    let before = rig.store.commit_count();
+
+    let served = fetch(&rig, &path).await;
+
+    assert_eq!(served.status, StatusCode::OK);
+    assert_eq!(rig.store.commit_count(), before);
 }

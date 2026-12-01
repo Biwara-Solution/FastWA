@@ -4,9 +4,9 @@ Read the members of a group. Every route needs `X-Api-Key`; see [keys.md](keys.m
 
 FastWA sends text and images to a group through the ordinary send routes with a `chatId` such as `120363000000000001@g.us`, and it sends the text messages of a group as `message` webhook events; see [sending.md](sending.md), [media.md](media.md) and [webhooks.md](webhooks.md#group-messages). It does not create groups, join or leave them, or change members or settings, and it sends no other group event.
 
-## GET /api/{session}/groups/{chat}/participants/v2
+## GET /api/v1/{session}/groups/{chat}/participants/v2
 
-Lists the current members of a group, as WAHA's `participants/v2` does. `{chat}` is the group id with its server, `120363000000000001@g.us`; write `@` as `%40` in a URL.
+Lists the current members of a group. `{chat}` is the group id with its server, `120363000000000001@g.us`; write `@` as `%40` in a URL.
 
 Request: no body. The session must be `WORKING`, and the account must be a member of the group.
 

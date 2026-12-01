@@ -23,17 +23,17 @@ async fn chat_actions_reach_the_protocol() {
     let rig = working_rig().await;
     for tail in ["archive", "unarchive", "unread"] {
         let (status, _) = rig
-            .post(&format!("/api/alpha/chats/{CHAT}/{tail}"), &json!({}))
+            .post(&format!("/api/v1/alpha/chats/{CHAT}/{tail}"), &json!({}))
             .await;
         assert_eq!(status, StatusCode::CREATED, "{tail}");
     }
     let (deleted, _) = rig
-        .call(Method::DELETE, &format!("/api/alpha/chats/{CHAT}"), None)
+        .call(Method::DELETE, &format!("/api/v1/alpha/chats/{CHAT}"), None)
         .await;
     let (cleared, _) = rig
         .call(
             Method::DELETE,
-            &format!("/api/alpha/chats/{CHAT}/messages"),
+            &format!("/api/v1/alpha/chats/{CHAT}/messages"),
             None,
         )
         .await;
@@ -58,7 +58,7 @@ async fn reading_a_chat_marks_it_read_and_answers_empty_ids() {
     let rig = working_rig().await;
     let (status, reply) = rig
         .post(
-            &format!("/api/alpha/chats/{CHAT}/messages/read"),
+            &format!("/api/v1/alpha/chats/{CHAT}/messages/read"),
             &json!({}),
         )
         .await;
@@ -72,23 +72,23 @@ async fn about_block_unblock_and_save_a_contact() {
     let rig = working_rig().await;
     let (_, about) = rig
         .get(&format!(
-            "/api/contacts/about?session=alpha&contactId={CHAT}"
+            "/api/v1/contacts/about?session=alpha&contactId={CHAT}"
         ))
         .await;
     assert_eq!(about, json!({"about": "Hey there"}));
     let body = json!({"session": "alpha", "contactId": CHAT});
     assert_eq!(
-        rig.post("/api/contacts/block", &body).await.0,
+        rig.post("/api/v1/contacts/block", &body).await.0,
         StatusCode::CREATED
     );
     assert_eq!(
-        rig.post("/api/contacts/unblock", &body).await.0,
+        rig.post("/api/v1/contacts/unblock", &body).await.0,
         StatusCode::CREATED
     );
     let (saved, _) = rig
         .call(
             Method::PUT,
-            &format!("/api/alpha/contacts/{CHAT}"),
+            &format!("/api/v1/alpha/contacts/{CHAT}"),
             Some(&json!({"firstName": "Siti", "lastName": "Aminah"})),
         )
         .await;
@@ -96,7 +96,7 @@ async fn about_block_unblock_and_save_a_contact() {
     let (empty, _) = rig
         .call(
             Method::PUT,
-            &format!("/api/alpha/contacts/{CHAT}"),
+            &format!("/api/v1/alpha/contacts/{CHAT}"),
             Some(&json!({})),
         )
         .await;
@@ -129,7 +129,7 @@ async fn a_key_cannot_block_a_contact_outside_its_recipients() {
     let reply = rig
         .send(
             Method::POST,
-            "/api/contacts/block",
+            "/api/v1/contacts/block",
             Some(token.expose()),
             serde_json::to_vec(&body).unwrap(),
         )

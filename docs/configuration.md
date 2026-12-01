@@ -4,9 +4,9 @@ FastWA reads its settings from environment variables at start. A value it cannot
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `FASTWA_API_KEY` | none, required | The worker's admin API key. It is hashed into the store at every start, so changing it rotates the key. |
+| `FASTWA_API_KEY` | none, required | The worker's admin API key. It must be at least 32 characters: a shorter key stops the start, because every backup carries its Argon2id hash and a short key could be guessed offline. It is hashed into the store at every start, so changing it rotates the key. |
 | `FASTWA_API_KEY_FILE` | empty | Path of a file that holds the admin API key. When set, FastWA reads the key from the file, drops trailing whitespace and ignores `FASTWA_API_KEY`. See [Secrets from files](#secrets-from-files). |
-| `FASTWA_WORKER_ID` | empty | Reported as `worker.id` by `GET /api/server/version`. |
+| `FASTWA_WORKER_ID` | empty | Reported as `worker.id` by `GET /api/v1/server/version`. |
 | `FASTWA_BIND` | `0.0.0.0:3000` | Address and port to listen on. |
 | `FASTWA_METRICS_BIND` | `0.0.0.0:9090` | Address and port of the `/metrics` listener. It has no key, so keep it on the private network. |
 | `FASTWA_DATA_DIR` | `/data` | Directory that holds `fastwa.db` and the `spool` folder. The only writable path in the container. |
@@ -16,18 +16,47 @@ FastWA reads its settings from environment variables at start. A value it cannot
 | `FASTWA_MAX_BODY_BYTES` | `1048576` | Largest JSON request body. A bigger body gets `413`. |
 | `FASTWA_MAX_MEDIA_BYTES` | `26214400` | Largest media file, 25 MiB. A media send declaring more, or streaming more than it declared, gets `413`. |
 | `FASTWA_SPOOL_QUOTA_BYTES` | `2147483648` | Disk the encrypted media spool may use, 2 GiB. A send that would pass it gets `503`. |
-| `FASTWA_FILES_LIFETIME` | `600` | Seconds a received file stays available at `GET /api/files/{token}` after the webhook that carries its URL is delivered, before it is deleted. A file that is never delivered is deleted this long after the 24-hour webhook retry window ends, counted from when the file arrived. See [api/media.md](api/media.md#get-apifilestoken). |
+| `FASTWA_FILES_LIFETIME` | `600` | Seconds a received file stays available at `GET /api/v1/files/{token}` after the webhook that carries its URL is delivered, before it is deleted. A file that is never delivered is deleted this long after the 24-hour webhook retry window ends, counted from when the file arrived. See [api/media.md](api/media.md#get-apiv1filestoken). |
 | `FASTWA_BASE_URL` | `http://localhost:3000` | Prefix of the `media.url` in a `message` webhook. Trailing slashes are dropped. |
+| `FASTWA_SIGNAL_CACHE_BYTES` | 8% of the container limit, at least 8 and at most 64 MiB | Bytes the Signal key cache may hold. It is anonymous memory and counts toward the 80% mark. `/metrics` shows `fastwa_signal_cache_bytes`, `fastwa_signal_cache_budget_bytes` and the hit and miss counters. |
 | `FASTWA_FFMPEG_PATH` | `/usr/local/bin/ffmpeg` | The ffmpeg binary that converts videos. The image ships an LGPL build there. |
 | `FASTWA_SCRATCH_DIR` | `/scratch` | Where a conversion writes its plaintext input and output. It must be a tmpfs, for example `--tmpfs /scratch:size=128m,uid=10001,mode=0700`; on any other filesystem a conversion is refused. |
 | `FASTWA_RATE_LIMIT_PER_SECOND` | `100` | Requests per second each API key may sustain. |
 | `FASTWA_RATE_LIMIT_BURST` | `200` | Requests a key may make at once before the limit bites. |
+| `FASTWA_SEND_RATE_PER_SECOND` | `5` | Sends per second one key may make to one session (`sendText`, `sendSeen`, `sendLocation`, `sendContactVcard`, `send/link-custom-preview` and the media sends). One session's burst answers `429` for that session only; the key's own bucket above stays the ceiling for all of them. |
+| `FASTWA_SEND_BURST` | `20` | Sends one key may make to one session at once before the per-session limit bites. |
 | `FASTWA_CONCURRENT_STARTS` | `8` | WhatsApp handshakes allowed at the same time. |
 | `FASTWA_START_DEADLINE_SECONDS` | `60` | Seconds a starting session may go without a QR code or a connection before it is marked `FAILED` with reason `start_failed` and retried with backoff. The count starts when the handshake slot is taken. A session waiting for a scan is not subject to it. |
 | `FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS` | `120` | Seconds an inbound photo, video, voice note or document may take to download and decrypt. When it passes, the event is delivered with `media` `null`; see [api/webhooks.md](api/webhooks.md). |
-| `FASTWA_RESEND_PENDING` | `false` | `true` or `false`. At start, and after the first `POST /api/v2/unseal` of a worker that started sealed, a send still `pending` from before a crash is sent once more under its own message id when `true`, and marked `unknown` when `false`. Keep `false` unless you have checked that the phone shows a resent id once. With `true`, the text of an in-flight send is kept encrypted in the store until the send settles. |
+| `FASTWA_RESEND_PENDING` | `false` | `true` or `false`. At start, and after the first `POST /api/v1/unseal` of a worker that started sealed, a send still `pending` from before a crash is sent once more under its own message id when `true`, and marked `unknown` when `false`. The resend runs before the sessions have connected: a send that finds its session not connected is marked `unknown`, never unsent. Keep `false` unless you have checked that the phone shows a resent id once. With `true`, the text of an in-flight send is kept encrypted in the store until the send settles. |
 | `FASTWA_AUDIT_RETENTION_DAYS` | `90` | Days the worker keeps audit rows. It deletes older ones once an hour. See [api/audit.md](api/audit.md). |
 | `FASTWA_LOG_LEVEL` | `info` | One of `error`, `warn`, `info`, `debug`, `trace`. |
+
+## Container size
+
+The memory limit of the container decides how many sessions a worker holds and whether it converts video. The figures come from the soak drill, which uses a fake protocol, so the library's own per-session caches are not in them. The 3 MiB a session is the design's figure and production must still confirm it from `/metrics`.
+
+| Part | Memory |
+| --- | --- |
+| Process after 15 minutes at 300 sessions, 20 events and 5 sends a second | 24 MiB |
+| Each session | 3 MiB |
+| Signal key cache | 8% of the limit, at least 8 and at most 64 MiB |
+| Media buffers, 4 running jobs | 4 MiB, not counting an image's thumbnail decode (see [open-work.md](open-work.md)) |
+| One video conversion | 192 MiB of ffmpeg memory and up to 128 MiB of `/scratch`, which is charged to the container |
+
+The worker stops taking sessions at 80% of the limit and refuses a conversion with `503` when less than 320 MiB is free.
+
+| Limit for 300 sessions | MiB |
+| --- | --- |
+| Without video conversion | 1240 |
+| With video conversion | 1600 |
+| Recommended | 2048 |
+
+A 384 MiB container holds 82 sessions and never converts video.
+
+## Upgrades
+
+Migrations only go forward, and a build refuses a store newer than itself. Turn off the orchestrator's automatic rollback for FastWA workers, or read the release notes before a release that carries a migration; see [Upgrade a worker](operations.md#upgrade-a-worker).
 
 ## Secrets from files
 
@@ -48,6 +77,7 @@ FastWA reads its settings from environment variables at start. A value it cannot
 - An entry without a port matches every port on that host.
 - Entries are hosts, not URL prefixes, because a prefix such as `http://channels` also matches `http://channels.evil.com`.
 - The sender resolves the host when it connects and dials only the addresses it checked. It drops loopback, unspecified, link-local, multicast and broadcast addresses, and the cloud metadata addresses `169.254.169.254`, `100.100.100.200`, `192.0.0.192` and `fd00:ec2::254`, unless an entry names that exact IP address (with or without a port). If no address is left, the attempt fails and is retried like any failed delivery. To deliver to a local service, list its IP, for example `127.0.0.1:9000`; listing the name `localhost` is not enough.
+- The same rule decides which addresses a session's proxy may dial: loopback, link-local and metadata addresses are refused unless an entry names that exact IP.
 - A name on the list may resolve to a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`), because internal service names do. The operator vouches for the name; the resolver does not second-guess it.
 
 ## Logs
@@ -60,4 +90,4 @@ Every response carries an `X-Request-Id` header. FastWA echoes the id a caller s
 
 On `SIGTERM` or Ctrl-C the worker stops accepting connections and gives requests in flight 30 seconds to finish. It then closes every running session, waiting up to 10 seconds. Give the container a stop grace period of at least 45 seconds.
 
-A shutdown keeps each session's stored status, so the next start resumes it. A session that was `WORKING` or `STARTING` starts again on its own. A session that was `SCAN_QR_CODE` is marked `STOPPED` at the next start, because the QR code it showed has expired and nobody may be there to scan a new one; start it again to get a fresh code. A `FAILED` or `STOPPED` session stays as it is. Only `POST /api/sessions/{name}/stop` writes `STOPPED`.
+A shutdown keeps each session's stored status, so the next start resumes it. A session that was `WORKING` or `STARTING` starts again on its own. A session that was `SCAN_QR_CODE` is marked `STOPPED` at the next start, because the QR code it showed has expired and nobody may be there to scan a new one; start it again to get a fresh code. A `FAILED` or `STOPPED` session stays as it is. Only `POST /api/v1/sessions/{name}/stop` writes `STOPPED`.

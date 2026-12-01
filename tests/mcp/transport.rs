@@ -7,7 +7,7 @@ use fastwa_mcp::rpc::Server;
 use serde_json::json;
 use tower::ServiceExt;
 
-use crate::rig::{API_KEY, config};
+use crate::rig::{API_KEY, BEARER, config};
 
 async fn post(origin: Option<&str>, bearer: Option<&str>, body: &str) -> StatusCode {
     let config = config("http://127.0.0.1:1");
@@ -31,7 +31,7 @@ fn ping() -> String {
 
 #[tokio::test]
 async fn a_request_without_an_origin_and_with_the_key_is_served() {
-    assert_eq!(post(None, Some(API_KEY), &ping()).await, StatusCode::OK);
+    assert_eq!(post(None, Some(BEARER), &ping()).await, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -42,7 +42,7 @@ async fn a_localhost_origin_is_served() {
         "http://[::1]:3100",
     ] {
         assert_eq!(
-            post(Some(origin), Some(API_KEY), &ping()).await,
+            post(Some(origin), Some(BEARER), &ping()).await,
             StatusCode::OK
         );
     }
@@ -56,7 +56,7 @@ async fn a_foreign_origin_is_refused_even_with_the_key() {
         "null",
     ] {
         assert_eq!(
-            post(Some(origin), Some(API_KEY), &ping()).await,
+            post(Some(origin), Some(BEARER), &ping()).await,
             StatusCode::FORBIDDEN
         );
     }
@@ -75,11 +75,16 @@ async fn a_missing_or_wrong_key_is_unauthorized() {
 async fn a_notification_is_accepted_without_a_body_and_bad_json_is_refused() {
     let notification = json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string();
     assert_eq!(
-        post(None, Some(API_KEY), &notification).await,
+        post(None, Some(BEARER), &notification).await,
         StatusCode::ACCEPTED
     );
+    assert_eq!(post(None, Some(BEARER), "{").await, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn the_upstream_key_is_not_the_bearer() {
     assert_eq!(
-        post(None, Some(API_KEY), "{").await,
-        StatusCode::BAD_REQUEST
+        post(None, Some(API_KEY), &ping()).await,
+        StatusCode::UNAUTHORIZED
     );
 }

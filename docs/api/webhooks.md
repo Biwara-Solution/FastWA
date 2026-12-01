@@ -44,7 +44,7 @@ The two `X-Webhook-Hmac` headers are left out when the session has no `hmac.key`
 | Field | Meaning |
 | --- | --- |
 | `id` | `evt_` and 26 hex characters. The same inbound message always gets the same `id`, on every attempt and after a crash. |
-| `timestamp` | When the event happened, in Unix milliseconds. For a message it is the message time. For an ack, a presence change and a status change it is the time FastWA saw it. It never changes between attempts. |
+| `timestamp` | When the event happened, in Unix milliseconds. For a message it is the message time. For an ack, a presence change and a status change it is the time FastWA saw it. It never changes between attempts. A `presence.update` event is a hint, not a record: it is queued with no chat, so it never holds a message back (it shares one ordered lane with `session.status`, so a stale presence event can delay a status change, tracked in [open-work.md](../open-work.md)), and a worker drops one that is still undelivered after 30 seconds. A `message.ack` has one event id for a message, a chat and a level, so a receipt seen twice is one event. |
 | `sentAt` | When this attempt was made, in Unix milliseconds. Set and signed again on every attempt, so a receiver can check freshness on `sentAt` and keep `timestamp` as the event time. |
 | `event` | One of the events below. |
 | `session` | The session name. |
@@ -69,7 +69,7 @@ Message ids in payloads read `{fromMe}_{chat}_{id}`. On `message`, `message.any`
 | `message.ack.group` | A member receives or reads a message FastWA's account sent to a group. | as `message.ack`, with `from` the group and `participant` the member |
 | `message.waiting` | A direct message arrived that the worker cannot read yet. | as `message` with an empty `body` |
 | `group.v2.participants` | Members join, leave, or become admins or members again. | `type` (`join`, `leave`, `promote`, `demote`), `timestamp`, `group.id`, `participants[]` with `id` and `role` (`participant`, `admin`, `left`), `_data` |
-| `group.v2.join` | The linked account is added to a group. | `timestamp`, `group.id`, `_data`. WAHA sends the whole group here; FastWA sends only the id, so read the group with `GET /api/{session}/groups/{chat}`. |
+| `group.v2.join` | The linked account is added to a group. | `timestamp`, `group.id`, `_data`. The event carries only the id, so read the group with `GET /api/v1/{session}/groups/{chat}`. |
 | `group.v2.leave` | The linked account leaves or is removed from a group. | `timestamp`, `group.id`, `_data` |
 | `group.v2.update` | A group's subject, description or settings change. | `timestamp`, `group` with `id` and the changed field (`subject`, `description`, `membersCanSendMessages`, `membersCanAddNewMember` or `newMembersApprovalRequired`), `_data`. The admins-only edit setting is in `_data.infoAdminOnly`. |
 | `call.received` | A call rings on the account. | `id`, `from`, `timestamp`, `isVideo`, `isGroup`, `_data` |
@@ -102,20 +102,20 @@ A text message in a group is queued as `message` (and `message.any`) with the sa
 }
 ```
 
-`from` is the group id. `participant` is the sender: `<digits>@c.us` or `<id>@lid`, whichever WhatsApp used for that message. Map a LID to a number with `GET /api/{session}/lids/{id}`. `_data.notifyName` is the sender's WhatsApp name and is absent when WhatsApp sent none. A message sent from the linked account itself has `fromMe` true, only a `message.any` event, and, as for direct chats, `from` is the account and `to` is the group. A group message without text (media, reaction, edit, delete) produces no event. Events of one group are delivered in order, like the events of one direct chat. The signing headers are the same as for every event.
+`from` is the group id. `participant` is the sender: `<digits>@c.us` or `<id>@lid`, whichever WhatsApp used for that message. Map a LID to a number with `GET /api/v1/{session}/lids/{id}`. `_data.notifyName` is the sender's WhatsApp name and is absent when WhatsApp sent none. A message sent from the linked account itself has `fromMe` true, only a `message.any` event, and, as for direct chats, `from` is the account and `to` is the group. A group message without text (media, reaction, edit, delete) produces no event. Events of one group are delivered in order, like the events of one direct chat. The signing headers are the same as for every event.
 
 A `message` or `message.any` for a photo, video, voice note or document has `hasMedia` true. The worker queues the event, downloads and decrypts the file, and sends the event only once the download has ended. When that works, the payload carries `media`:
 
 ```json
 "hasMedia": true,
 "media": {
-  "url": "http://worker-1:3000/api/files/6f1c0ab7d9e24c6e8b3a41f7c2d09e86",
+  "url": "http://worker-1:3000/api/v1/files/6f1c0ab7d9e24c6e8b3a41f7c2d09e86",
   "mimetype": "image/jpeg",
   "filename": null
 }
 ```
 
-`url` is `FASTWA_BASE_URL`, `/api/files/` and a random 128-bit token; see [media.md](media.md). `filename` is the document's name and `null` for other kinds. When the download fails, takes longer than `FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS`, the file does not match the hashes in the message, or the spool is full, `hasMedia` stays true and `media` is `null`: no URL is ever given for a file that was not verified. A download that panics or is aborted releases its event the same way. If the store refuses the release, the worker tries again up to four times, 0.1 s, 0.2 s and 0.4 s apart, and then logs that it gave up. A sweep every 60 seconds releases any event still held after the timeout plus 60 seconds, so no event stays held. A worker that stops during a download releases the events it held at the next start, with `media` `null`: the file's keys are in memory only and never reach the store, so the download cannot be run again after a restart. A message with no media has no `media` field. The caption is the `body`.
+`url` is `FASTWA_BASE_URL`, `/api/v1/files/` and a random 128-bit token; see [media.md](media.md). `filename` is the document's name and `null` for other kinds. When the download fails, takes longer than `FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS`, the file does not match the hashes in the message, or the spool is full, `hasMedia` stays true and `media` is `null`: no URL is ever given for a file that was not verified. A download that panics or is aborted releases its event the same way. If the store refuses the release, the worker tries again up to four times, 0.1 s, 0.2 s and 0.4 s apart, and then logs that it gave up. A sweep every 60 seconds releases any event still held after the timeout plus 60 seconds, so no event stays held. A worker that stops during a download releases the events it held at the next start, with `media` `null`: the file's keys are in memory only and never reach the store, so the download cannot be run again after a restart. A message with no media has no `media` field. The caption is the `body`.
 
 ## What FastWA does with each answer
 
@@ -133,30 +133,32 @@ Retries come 1 second, 5 seconds, 30 seconds and 2 minutes after the failures be
 - Events of one chat are delivered one at a time in the order they were committed. A failing event holds back the later events of its chat until it is delivered or dead-lettered. Events of other chats go on.
 - A message with media is queued in the place it arrived, but its event is held until the download ends or times out. Events of later messages in the same chat wait behind it, so a photo is never delivered after a text that came after it.
 - At most 32 requests are in flight across the worker.
+- Inbound media downloads run at most 8 at a time across the worker and at most 2 per session. A download waits for its place inside `FASTWA_MEDIA_DOWNLOAD_TIMEOUT_SECONDS`, so a session's backlog of media is delivered with `media` null after that long and never holds another session's events.
+- The sender reads a session's webhook settings once and keeps them for at most 5 seconds. Any change to the session, its webhook or its webhook key makes the next event read them again, so a rotation or a new url applies to the next event delivered after the change.
 - Sessions are served round-robin, each behind a token bucket of 10 events, refilled at 10 per second, so one flooded session does not delay another.
 - Events are stored sealed on disk, so they survive a restart. A message is acknowledged to WhatsApp only after its event is committed with the Signal state it came with.
 
 ## Dead letters
 
-An event moves to the dead-letter table after a `4xx` other than `429`, or when it is still undelivered 24 hours after it was queued. It keeps its sealed body. The worker stays ready (`/readyz` is unaffected), `fastwa_webhook_dead_total` counts the move and `fastwa_webhook_dead_letters` counts the rows held. Both routes need the admin key.
+An event moves to the dead-letter table after a `4xx` other than `429`, or when it is still undelivered 24 hours after it was queued. It keeps its sealed body for 7 days from the move, then the worker deletes it with the compaction of delivered rows; a session that is deleted takes its dead letters with it. The worker stays ready (`/readyz` is unaffected), `fastwa_webhook_dead_total` counts the move and `fastwa_webhook_dead_letters` counts the rows held. The routes below need the admin key.
 
-### GET /api/v2/webhooks/dead
+### GET /api/v1/webhooks/dead
 
 Lists dead letters, oldest first. The list names each event; it never carries the body, the chat or the sender.
 
-Request query: `session` limits the list to one session. `limit` is 1 to 1000, default 100.
+`lastStatus` is the HTTP status of the last attempt and `lastFailure` its kind (`status_4xx`, `status_5xx`, `status_429`, `timeout`, `connect`, `resolve_refused`, `bad_body`); both are `null` for an event that was dead-lettered by age without an answer. Request query: `session` limits the list to one session. `limit` is 1 to 1000, default 100.
 
 Response `200`:
 
 ```json
-[{"id": 14, "session": "alpha", "event": "message", "eventId": "evt_5c1f0e8d2a7b49c3e6f10a8b2d", "attempts": 6, "enqueuedAt": 1790000008000}]
+[{"id": 14, "session": "alpha", "event": "message", "eventId": "evt_5c1f0e8d2a7b49c3e6f10a8b2d", "attempts": 6, "enqueuedAt": 1790000008000, "deadAt": 1790086408000, "lastStatus": 410, "lastFailure": "status_4xx"}]
 ```
 
 | Status | When |
 | --- | --- |
 | `422` | `session` is not a valid session name, or `limit` is not a number from 1 to 1000. |
 
-### POST /api/v2/webhooks/dead/replay
+### POST /api/v1/webhooks/dead/replay
 
 Puts dead letters back in the outbox. Each one gets zero attempts and a fresh 24-hour window, and keeps its place in its chat, so it is delivered before events queued after it. The webhook answer decides what happens next, as for any event. The call writes an audit row.
 
@@ -168,8 +170,26 @@ Response `200`:
 {"replayed": 2}
 ```
 
-`replayed` counts the dead letters taken from the table. An id that is not held is skipped, so replaying twice is safe. A letter whose event already sits in the outbox is dropped from the table and not queued twice.
+The worker replays in chunks of 1000, so a large backlog never holds its writer for the whole call. `replayed` counts the dead letters taken from the table. An id that is not held is skipped, so replaying twice is safe. A letter whose event already sits in the outbox is dropped from the table and not queued twice.
 
 | Status | When |
 | --- | --- |
+| `400` | `ids` holds more than 1000 entries. |
+| `422` | `session` is not a valid session name, `ids` is not a list of numbers, or another field is present. |
+
+### POST /api/v1/webhooks/dead/discard
+
+Deletes dead letters without delivering them: the way to empty the table for events nobody will replay. The call writes an audit row (`webhooks.dead.discard`) in the same commit.
+
+Request: send `{}` to discard everything, `{"session": "alpha"}` for one session, `{"ids": [14, 15]}` for chosen ids, or both. At most 1000 ids. Unknown fields are refused.
+
+Response `200`:
+
+```json
+{"discarded": 2}
+```
+
+| Status | When |
+| --- | --- |
+| `400` | `ids` holds more than 1000 entries. |
 | `422` | `session` is not a valid session name, `ids` is not a list of numbers, or another field is present. |

@@ -13,6 +13,7 @@ pub mod contacts;
 pub mod content;
 pub mod convert;
 pub mod dead_letters;
+pub mod dial;
 pub mod directory;
 pub mod error;
 pub mod files;
@@ -22,7 +23,9 @@ pub mod hardening;
 pub mod healthcheck;
 pub mod json;
 pub mod keys;
+pub mod lane;
 pub mod logging;
+pub mod maintenance;
 pub mod media;
 pub mod messages;
 pub mod metrics;
@@ -32,6 +35,7 @@ pub mod pairing;
 pub mod presence;
 pub mod profile;
 pub mod request_id;
+pub mod requests;
 pub mod resources;
 pub mod sandbox;
 pub mod scopes;
@@ -42,9 +46,10 @@ pub mod shell;
 pub mod spool;
 pub mod state;
 pub mod status;
+pub mod supervisor;
 pub mod thumbnail;
 pub mod unseal;
-pub mod unsupported;
+pub mod webhook_stats;
 pub mod webhooks;
 
 use axum::Router;
@@ -54,12 +59,8 @@ use axum::middleware::{from_fn, from_fn_with_state};
 pub use error::ApiError;
 pub use state::AppState;
 
-async fn unknown_route(method: axum::http::Method, uri: axum::http::Uri) -> ApiError {
-    if unsupported::is_not_provided(method.as_str(), uri.path()) {
-        ApiError::NotProvided
-    } else {
-        ApiError::NotFound
-    }
+async fn unknown_route() -> ApiError {
+    ApiError::NotFound
 }
 
 pub fn router(state: AppState) -> Router {

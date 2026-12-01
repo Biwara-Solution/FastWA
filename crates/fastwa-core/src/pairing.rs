@@ -24,7 +24,7 @@ impl QrSlots {
     pub fn current(&self, session: &SessionName, now: UnixMillis) -> Option<Redacted> {
         let latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
         let (qr, issued_at) = latest.get(session)?;
-        let lifetime = u64::try_from(QR_LIFETIME.as_millis()).unwrap_or(u64::MAX);
+        let lifetime = crate::sync::millis(QR_LIFETIME);
         (now.saturating_sub(*issued_at) < lifetime).then(|| qr.clone())
     }
 

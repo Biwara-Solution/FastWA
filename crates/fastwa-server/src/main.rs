@@ -5,20 +5,24 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fastwa_core::capacity::Capacity;
-use fastwa_core::port::Clock;
+use fastwa_core::capacity::signal_cache_bytes;
+use fastwa_core::port::{Clock, ResourceStats};
 use fastwa_core::sessions::SystemJitter;
 use fastwa_server::clock::SystemClock;
 use fastwa_server::config::{CONNECTION_DRAIN, Config, SESSION_CLOSE, master_key_from_hex};
-use fastwa_server::files::{self, Files, open_spool};
+use fastwa_server::dial::CheckedDialer;
+use fastwa_server::files;
 use fastwa_server::resources::{LinuxStats, refresh_or_keep};
 use fastwa_server::serve::{serve, terminate_signal};
+use fastwa_server::state::Wiring;
+use fastwa_server::webhook_stats::WebhookStats;
 use fastwa_server::webhooks::WebhookSender;
 use fastwa_server::{
-    AppState, audit, hardening, healthcheck, logging, metrics, router, sandbox, sending, sessions,
+    AppState, audit, hardening, healthcheck, logging, maintenance, metrics, router, sandbox,
+    supervisor,
 };
 use fastwa_store::Store;
-use fastwa_whatsapp::{Inbound, WhatsappProtocol};
+use fastwa_whatsapp::{DownloadSlots, Inbound, WhatsappProtocol};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tracing::level_filters::LevelFilter;
@@ -97,6 +101,7 @@ async fn start_delivery(
     store: &Arc<Store>,
     clock: &Arc<SystemClock>,
     config: &Config,
+    stats: &Arc<WebhookStats>,
 ) -> JoinHandle<()> {
     match store
         .release_held(clock.now_millis(), clock.now_millis())
@@ -113,7 +118,8 @@ async fn start_delivery(
             Arc::new(SystemJitter),
             config.webhook_allow.clone(),
         )
-        .with_file_lifetime(config.files_lifetime),
+        .with_file_lifetime(config.files_lifetime)
+        .with_stats(stats.clone()),
     );
     tokio::spawn(sender.run())
 }
@@ -122,7 +128,7 @@ async fn release_stale_held(store: Arc<Store>, clock: Arc<SystemClock>, grace: D
     loop {
         tokio::time::sleep(HELD_SWEEP).await;
         let now = clock.now_millis();
-        let held_before = now.saturating_sub(u64::try_from(grace.as_millis()).unwrap_or(u64::MAX));
+        let held_before = now.saturating_sub(fastwa_core::sync::millis(grace));
         match store.release_held(now, held_before).await {
             Ok(0) => {}
             Ok(released) => tracing::warn!(released, "stale held events were released"),
@@ -131,9 +137,17 @@ async fn release_stale_held(store: Arc<Store>, clock: Arc<SystemClock>, grace: D
     }
 }
 
-async fn run(config: Config) -> Result<(), StartError> {
-    std::fs::create_dir_all(&config.data_dir).map_err(StartError::DataDir)?;
-    let store = Arc::new(Store::open(&config.data_dir.join(DATABASE_FILE))?);
+async fn open_store(config: &Config, clock: &Arc<SystemClock>) -> Result<Arc<Store>, StartError> {
+    let memory_limit = LinuxStats::new(config.data_dir.clone())
+        .sample()
+        .map_or(0, |usage| usage.memory_limit_bytes);
+    let signal_budget = config
+        .signal_cache_bytes
+        .unwrap_or_else(|| usize::try_from(signal_cache_bytes(memory_limit)).unwrap_or(usize::MAX));
+    let store = Arc::new(
+        Store::open_with_signal_budget(&config.data_dir.join(DATABASE_FILE), signal_budget)?
+            .with_clock(clock.clone()),
+    );
     if let Some(master) = config
         .master_key
         .as_ref()
@@ -141,6 +155,22 @@ async fn run(config: Config) -> Result<(), StartError> {
     {
         store.unseal(master).await?;
     }
+    tokio::spawn({
+        let store = store.clone();
+        async move {
+            match store.verify_integrity().await {
+                Ok(()) => tracing::info!("the store passed its full integrity check"),
+                Err(error) => tracing::error!(%error, "the store failed its full integrity check"),
+            }
+        }
+    });
+    Ok(store)
+}
+
+async fn run(config: Config) -> Result<(), StartError> {
+    std::fs::create_dir_all(&config.data_dir).map_err(StartError::DataDir)?;
+    let clock = Arc::new(SystemClock);
+    let store = open_store(&config, &clock).await?;
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(StartError::Listener)?;
@@ -153,38 +183,38 @@ async fn run(config: Config) -> Result<(), StartError> {
         );
     }
     tracing::info!("fastwa listening");
-    let clock = Arc::new(SystemClock);
-    let capacity = Arc::new(Capacity::new(Arc::new(LinuxStats::new(
-        config.data_dir.clone(),
-    ))));
-    let spool = Arc::new(open_spool(&store, &config, &*clock));
-    let files = Arc::new(Files::new(
-        spool.clone(),
-        store.clone(),
-        clock.clone(),
-        config.files_lifetime,
-        config.base_url.clone(),
-    ));
+    let wiring = Wiring::standard(&config, &store, &(clock.clone() as Arc<dyn Clock>));
+    let capacity = wiring.capacity.clone();
+    let files = wiring.files.clone();
+    let webhook_stats = wiring.webhook_stats.clone();
     let inbound = Inbound {
         outbox: store.clone(),
-        recent: store.clone(),
         clock: clock.clone(),
         capacity: capacity.clone(),
         files: Some(files.clone()),
         download_timeout: config.media_download_timeout,
+        downloads: DownloadSlots::default(),
     };
-    let protocol = Arc::new(WhatsappProtocol::new(store.clone()).with_inbound(inbound));
-    let delivery = start_delivery(&store, &clock, &config).await;
-    let mut state =
-        AppState::with_files(config, store, protocol, clock.clone(), spool, files.clone()).await?;
-    state.capacity = capacity.clone();
+    let protocol = Arc::new(
+        WhatsappProtocol::new(store.clone())
+            .with_dialer(Arc::new(CheckedDialer::new(config.webhook_allow.clone())))
+            .with_inbound(inbound),
+    );
+    let delivery = start_delivery(&store, &clock, &config, &webhook_stats).await;
+    let state = AppState::assemble(config, store, protocol, clock.clone(), wiring).await?;
+    state
+        .watched
+        .watch("webhook sender", delivery.abort_handle());
     if !state.store.is_sealed() {
-        sessions::resume(&state).await;
+        supervisor::resume(&state).await;
     }
     if let Err(error) = state.messages.recover().await {
         tracing::warn!(%error, "pending sends were not settled");
     }
-    tokio::spawn(sending::maintain(state.messages.clone()));
+    tokio::spawn(maintenance::sends(
+        state.messages.clone(),
+        state.store.clone(),
+    ));
     let held_sweep = tokio::spawn(release_stale_held(
         state.store.clone(),
         clock.clone(),
@@ -201,6 +231,9 @@ async fn run(config: Config) -> Result<(), StartError> {
             }
         }
     });
+    state
+        .watched
+        .watch("capacity watcher", watcher.abort_handle());
     let metrics = tokio::spawn(serve(
         metrics_listener,
         metrics::router(state.clone()),
@@ -220,7 +253,7 @@ async fn run(config: Config) -> Result<(), StartError> {
     watcher.abort();
     held_sweep.abort();
     metrics.abort();
-    if tokio::time::timeout(SESSION_CLOSE, sessions::stop_all(&state))
+    if tokio::time::timeout(SESSION_CLOSE, supervisor::stop_all(&state))
         .await
         .is_err()
     {

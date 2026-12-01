@@ -1,13 +1,9 @@
-use std::sync::Arc;
-use std::time::Duration;
-
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use fastwa_core::domain::{ChatId, MessageId, SessionName, SessionStatus};
-use fastwa_core::messages::{Messages, Sent};
-use fastwa_core::port::{Content, Outbound, Redacted, SendState, SessionStore};
+use fastwa_core::domain::{ChatId, MessageId};
+use fastwa_core::port::{Content, Outbound, Redacted, SendState};
 use fastwa_store::ApiKeyInfo;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,12 +11,11 @@ use serde_json::{Value, json};
 use crate::content::quote_of;
 use crate::error::ApiError;
 use crate::json::ApiJson;
+use crate::requests::{idempotency_key, sent_view, working_session, working_session_within_wait};
 use crate::scopes::holds_session;
 use crate::state::AppState;
 
-const IDEMPOTENCY_KEY_MAX: usize = 256;
-const WORKING_WAIT: Duration = Duration::from_secs(10);
-const SWEEP_INTERVAL: Duration = Duration::from_hours(1);
+const MAX_SEEN_IDS: usize = 100;
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
 
@@ -53,67 +48,11 @@ pub struct ChatIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/sendText", post(send_text))
-        .route("/api/sendSeen", post(send_seen))
-        .route("/api/startTyping", post(start_typing))
-        .route("/api/stopTyping", post(stop_typing))
-        .route("/api/v2/sends/{key}", get(send_status))
-}
-
-pub async fn working_session(state: &AppState, raw: &str) -> Result<SessionName, ApiError> {
-    let name = SessionName::try_from(raw).map_err(|_| ApiError::NotFound)?;
-    if state.store.get(&name).await?.is_none() {
-        return Err(ApiError::NotFound);
-    }
-    match state.sessions.state(&name).status {
-        SessionStatus::Working => Ok(name),
-        SessionStatus::Stopped => Err(ApiError::NotFound),
-        _ => Err(ApiError::Invalid("the session is not WORKING".into())),
-    }
-}
-
-pub async fn working_session_within_wait(
-    state: &AppState,
-    raw: &str,
-) -> Result<SessionName, ApiError> {
-    if let Ok(name) = SessionName::try_from(raw) {
-        state
-            .sessions
-            .wait_while_starting(&name, WORKING_WAIT)
-            .await;
-    }
-    working_session(state, raw).await
-}
-
-pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
-    let Some(value) = headers.get("Idempotency-Key") else {
-        return Ok(None);
-    };
-    value
-        .to_str()
-        .ok()
-        .filter(|key| {
-            !key.is_empty()
-                && key.len() <= IDEMPOTENCY_KEY_MAX
-                && key.bytes().all(|byte| byte.is_ascii_graphic())
-        })
-        .map(|key| Some(key.to_owned()))
-        .ok_or_else(|| {
-            ApiError::BadRequest(format!(
-                "Idempotency-Key must be 1 to {IDEMPOTENCY_KEY_MAX} visible ASCII characters"
-            ))
-        })
-}
-
-pub(crate) fn sent_view(chat: &ChatId, sent: &Sent, has_media: bool) -> Value {
-    json!({
-        "id": sent.id,
-        "timestamp": sent.at_millis / 1000,
-        "fromMe": true,
-        "to": chat,
-        "source": "api",
-        "hasMedia": has_media,
-    })
+        .route("/api/v1/sendText", post(send_text))
+        .route("/api/v1/sendSeen", post(send_seen))
+        .route("/api/v1/startTyping", post(start_typing))
+        .route("/api/v1/stopTyping", post(stop_typing))
+        .route("/api/v1/sends/{key}", get(send_status))
 }
 
 async fn send_text(
@@ -131,6 +70,10 @@ async fn send_text(
         request.mentions.unwrap_or_default(),
     )?;
     let session = working_session(&state, &request.session).await?;
+    state
+        .auth
+        .take_send_token(&caller.id, session.as_str())
+        .map_err(ApiError::RateLimited)?;
     let key = idempotency_key(&headers)?;
     let sent = if quote.is_empty() {
         state
@@ -165,8 +108,21 @@ async fn send_text(
     ))
 }
 
-async fn send_seen(State(state): State<AppState>, ApiJson(request): ApiJson<SeenIn>) -> Reply {
+async fn send_seen(
+    State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
+    ApiJson(request): ApiJson<SeenIn>,
+) -> Reply {
+    if request.message_ids.len() > MAX_SEEN_IDS {
+        return Err(ApiError::BadRequest(format!(
+            "messageIds holds at most {MAX_SEEN_IDS} ids"
+        )));
+    }
     let session = working_session_within_wait(&state, &request.session).await?;
+    state
+        .auth
+        .take_send_token(&caller.id, session.as_str())
+        .map_err(ApiError::RateLimited)?;
     state
         .messages
         .mark_seen(&session, &request.chat_id, &request.message_ids)
@@ -213,13 +169,4 @@ async fn send_status(
         SendState::Unknown => json!({"status": "unknown", "id": record.message_id}),
     };
     Ok((StatusCode::OK, Json(body)))
-}
-
-pub async fn maintain(messages: Arc<Messages>) {
-    loop {
-        if let Err(error) = messages.sweep().await {
-            tracing::warn!(%error, "send ledger sweep failed");
-        }
-        tokio::time::sleep(SWEEP_INTERVAL).await;
-    }
 }

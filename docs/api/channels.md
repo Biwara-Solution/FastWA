@@ -1,10 +1,10 @@
 # Channels and calls
 
-List, read, create, follow and mute channels (newsletters), and reject an incoming call. The shapes follow WAHA. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
+List, read, create, follow and mute channels (newsletters), and reject an incoming call. Every route needs `X-Api-Key`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
 
 Every route needs a session in status `WORKING` and waits up to 10 seconds for a `STARTING` session. A session that does not exist or is `STOPPED` answers `404`; any other status answers `422`. A channel id ends in `@newsletter`. A scoped key reads channels with `channels:read` and changes them with `channels:write`; the scope covers every channel of the key's sessions. Rejecting a call needs `messages:send`.
 
-WAHA's channel search, channel delete and message preview routes are not provided. See [unsupported.md](unsupported.md).
+FastWA does not search or delete channels and does not preview channel messages.
 
 ## Channel object
 
@@ -24,7 +24,7 @@ WAHA's channel search, channel delete and message preview routes are not provide
 
 `role` is `OWNER`, `ADMIN`, `SUBSCRIBER` or `GUEST`, or `null`.
 
-## GET /api/{session}/channels
+## GET /api/v1/{session}/channels
 
 Lists the channels the session follows or owns.
 
@@ -38,7 +38,7 @@ Response `200`: an array of channel objects.
 | `422` | The session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## POST /api/{session}/channels
+## POST /api/v1/{session}/channels
 
 Creates a channel.
 
@@ -56,7 +56,7 @@ Response `201`: the channel object.
 | `422` | `name` is missing or empty, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## GET /api/{session}/channels/{id}
+## GET /api/v1/{session}/channels/{id}
 
 Reads one channel.
 
@@ -70,7 +70,7 @@ Response `200`: the channel object.
 | `422` | `id` does not end in `@newsletter`, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, for example for a channel that does not exist. |
 
-## POST /api/{session}/channels/{id}/follow, /api/{session}/channels/{id}/unfollow, /api/{session}/channels/{id}/mute and /api/{session}/channels/{id}/unmute
+## POST /api/v1/{session}/channels/{id}/follow, /api/v1/{session}/channels/{id}/unfollow, /api/v1/{session}/channels/{id}/mute and /api/v1/{session}/channels/{id}/unmute
 
 Follows or unfollows a channel, or mutes or unmutes it.
 
@@ -84,7 +84,7 @@ Response `201`: `{}`.
 | `422` | `id` does not end in `@newsletter`, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## POST /api/{session}/calls/reject
+## POST /api/v1/{session}/calls/reject
 
 Rejects an incoming call.
 

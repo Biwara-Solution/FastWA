@@ -85,6 +85,7 @@ async fn adapter_refuses_to_log_out_a_paired_session_it_cannot_reach() {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&dir.path().join("fastwa.db")).unwrap());
     store.unseal(MasterKey::from_bytes([7; 32])).await.unwrap();
+    fastwa_tests::seed::sessions(&store, &["contract"]).await;
     let mut device = Device::new();
     device.pn = Some("628000000001@s.whatsapp.net".parse().unwrap());
     SessionBackend::new(store.clone(), session())
@@ -101,4 +102,58 @@ async fn adapter_refuses_to_log_out_a_paired_session_it_cannot_reach() {
     assert!(matches!(outcome, Err(ProtocolError::Failed(_))));
     let kept = SessionBackend::new(store, session()).load().await.unwrap();
     assert!(kept.and_then(|device| device.pn).is_some());
+}
+
+#[tokio::test]
+async fn a_library_call_that_never_answers_ends_as_an_unknown_failure_at_its_deadline() {
+    let outcome = fastwa_whatsapp::within(std::time::Duration::from_millis(20), async {
+        std::future::pending::<Result<(), fastwa_core::port::ProtocolError>>().await
+    })
+    .await;
+    assert!(matches!(
+        outcome,
+        Err(fastwa_core::port::ProtocolError::Failed(_))
+    ));
+}
+
+fn refusal(code: u16) -> whatsapp_rust::IqError {
+    whatsapp_rust::IqError::ServerError {
+        code,
+        text: String::new(),
+        error_type: None,
+        backoff: None,
+    }
+}
+
+#[test]
+fn library_errors_map_to_the_protocol_errors_the_ledger_depends_on() {
+    use fastwa_core::port::ProtocolError;
+    use whatsapp_rust::{ClientError, IqError, SendError};
+    assert!(matches!(
+        fastwa_whatsapp::failure(&refusal(463)),
+        ProtocolError::Refused { code: 463 }
+    ));
+    assert!(matches!(
+        fastwa_whatsapp::failure(&SendError::Iq(refusal(475))),
+        ProtocolError::Refused { code: 475 }
+    ));
+    for connection in [
+        &IqError::NotConnected as &(dyn std::error::Error + 'static),
+        &ClientError::NotConnected,
+        &ClientError::NotLoggedIn,
+        &SendError::NotLoggedIn,
+        &SendError::Client(ClientError::NotConnected),
+    ] {
+        assert!(
+            matches!(
+                fastwa_whatsapp::failure(connection),
+                ProtocolError::NotConnected
+            ),
+            "{connection}"
+        );
+    }
+    assert!(matches!(
+        fastwa_whatsapp::failure(&IqError::Timeout),
+        ProtocolError::Failed(_)
+    ));
 }

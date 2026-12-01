@@ -1,6 +1,8 @@
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::domain::{ChatId, DomainError, MessageId, SessionName};
 use crate::port::{
@@ -12,6 +14,8 @@ use crate::port::{
 pub const KEY_TTL_MILLIS: UnixMillis = 7 * 24 * 60 * 60 * 1000;
 pub const NOT_SENT_CODE: u16 = 0;
 const SEEN_LOOKBACK: usize = 100;
+const SETTLE_ATTEMPTS: u32 = 4;
+const SETTLE_BACKOFF: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 pub enum MessageError {
@@ -88,12 +92,79 @@ enum Payload<'a> {
     Outbound(&'a Outbound),
 }
 
+impl Payload<'_> {
+    fn kind(&self) -> usize {
+        match self {
+            Payload::Text(_) => 0,
+            Payload::Media(_) => 1,
+            Payload::Outbound(_) => 2,
+        }
+    }
+}
+
+pub const SEND_KINDS: [&str; 3] = ["text", "media", "content"];
+pub const SEND_OUTCOMES: [&str; 4] = ["sent", "refused", "not_connected", "unknown"];
+pub const SEND_BUCKETS: [f64; 8] = [0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0];
+
+#[derive(Default)]
+pub struct SendStats {
+    outcomes: [[AtomicU64; 4]; 3],
+    buckets: [AtomicU64; 9],
+    micros: AtomicU64,
+}
+
+impl SendStats {
+    fn record(&self, kind: usize, state: &SendState, took: Duration) {
+        let outcome = match state {
+            SendState::Sent | SendState::Pending => 0,
+            SendState::Failed {
+                code: NOT_SENT_CODE,
+            } => 2,
+            SendState::Failed { .. } => 1,
+            SendState::Unknown => 3,
+        };
+        self.outcomes[kind][outcome].fetch_add(1, Ordering::Relaxed);
+        let seconds = took.as_secs_f64();
+        let bucket = SEND_BUCKETS
+            .iter()
+            .position(|bound| seconds <= *bound)
+            .unwrap_or(SEND_BUCKETS.len());
+        self.buckets[bucket].fetch_add(1, Ordering::Relaxed);
+        self.micros.fetch_add(
+            u64::try_from(took.as_micros()).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
+    }
+
+    #[must_use]
+    pub fn count(&self, kind: usize, outcome: usize) -> u64 {
+        self.outcomes[kind][outcome].load(Ordering::Relaxed)
+    }
+
+    #[must_use]
+    pub fn cumulative_buckets(&self) -> [u64; 9] {
+        let mut total = 0;
+        let mut out = [0; 9];
+        for (slot, bucket) in out.iter_mut().zip(&self.buckets) {
+            total += bucket.load(Ordering::Relaxed);
+            *slot = total;
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn duration_sum_seconds(&self) -> f64 {
+        Duration::from_micros(self.micros.load(Ordering::Relaxed)).as_secs_f64()
+    }
+}
+
 pub struct Messages {
     protocol: Arc<dyn Protocol>,
     ledger: Arc<dyn Idempotency>,
     recent: Arc<dyn MessageStore>,
     clock: Arc<dyn Clock>,
     resend_pending: bool,
+    stats: Arc<SendStats>,
 }
 
 impl Messages {
@@ -111,7 +182,13 @@ impl Messages {
             recent,
             clock,
             resend_pending,
+            stats: Arc::default(),
         }
+    }
+
+    #[must_use]
+    pub fn stats(&self) -> &Arc<SendStats> {
+        &self.stats
     }
 
     pub async fn send_text(
@@ -174,6 +251,7 @@ impl Messages {
         key_id: &str,
         key: Option<&str>,
     ) -> Result<Sent, MessageError> {
+        let started = Instant::now();
         let now = self.clock.now_millis();
         let bare = MessageId::try_from(new_bare_id())?;
         let id = MessageId::try_from(format!("true_{chat}_{bare}"))?;
@@ -182,7 +260,10 @@ impl Messages {
             session: session.clone(),
             key: key.to_owned(),
         }) else {
-            self.dispatch(session, chat, &bare, payload).await?;
+            let outcome = self.dispatch(session, chat, &bare, payload).await;
+            self.stats
+                .record(payload.kind(), &outcome_state(&outcome), started.elapsed());
+            outcome?;
             self.remember_sent(session, chat, bare, now).await;
             return Ok(Sent { id, at_millis: now });
         };
@@ -198,10 +279,34 @@ impl Messages {
             return replay(record);
         }
         let outcome = self.dispatch(session, chat, &bare, payload).await;
-        self.ledger.finish(&key, outcome_state(&outcome)).await?;
+        let state = outcome_state(&outcome);
+        self.stats.record(payload.kind(), &state, started.elapsed());
+        let settled = self.settle(&key, state).await;
+        if outcome.is_ok() {
+            if let Err(error) = settled {
+                tracing::warn!(%error, "an accepted send could not be settled in the ledger");
+            }
+        } else {
+            settled?;
+        }
         outcome?;
         self.remember_sent(session, chat, bare, now).await;
         Ok(Sent { id, at_millis: now })
+    }
+
+    async fn settle(&self, key: &SendKey, state: SendState) -> Result<(), StoreError> {
+        let mut delay = SETTLE_BACKOFF;
+        for attempt in 1..=SETTLE_ATTEMPTS {
+            match self.ledger.finish(key, state.clone()).await {
+                Err(error) if attempt == SETTLE_ATTEMPTS => return Err(error),
+                Err(_) => {
+                    self.clock.sleep(delay).await;
+                    delay *= 4;
+                }
+                Ok(()) => break,
+            }
+        }
+        Ok(())
     }
 
     async fn remember_sent(
@@ -264,7 +369,10 @@ impl Messages {
                         .protocol
                         .send_text(&session, &chat, &bare_id(&record.message_id), text)
                         .await;
-                    outcome_state(&outcome)
+                    match outcome {
+                        Err(ProtocolError::NotConnected) => SendState::Unknown,
+                        other => outcome_state(&other),
+                    }
                 }
                 None => SendState::Unknown,
             };
@@ -279,6 +387,30 @@ impl Messages {
         let messages = self.recent.sweep(oldest_kept / 1000).await?;
         Ok(keys + messages)
     }
+}
+
+#[must_use]
+pub fn recent_rows(events: &[ProtocolEvent]) -> Vec<(ChatId, RecentMessage)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ProtocolEvent::Message {
+                id,
+                chat,
+                from_me,
+                timestamp_secs,
+                ..
+            } => Some((
+                chat.clone(),
+                RecentMessage {
+                    id: id.clone(),
+                    from_me: *from_me,
+                    at_secs: *timestamp_secs,
+                },
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 pub async fn record_event(

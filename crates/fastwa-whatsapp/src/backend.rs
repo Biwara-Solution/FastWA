@@ -1,8 +1,8 @@
-use std::fmt::Write;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use fastwa_core::domain::SessionName;
+use fastwa_core::events::hex;
 use fastwa_core::port::{SignalState, StateOp, StoreError};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -54,13 +54,6 @@ fn codec(error: serde_json::Error) -> LibraryError {
 
 fn malformed(what: &str) -> LibraryError {
     LibraryError::Validation(format!("stored {what} is malformed"))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
 }
 
 fn pair(first: &str, second: &str) -> String {

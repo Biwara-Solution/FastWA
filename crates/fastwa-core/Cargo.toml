@@ -17,5 +17,5 @@ serde_json.workspace = true
 sha2.workspace = true
 zeroize.workspace = true
 hmac.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 tracing.workspace = true

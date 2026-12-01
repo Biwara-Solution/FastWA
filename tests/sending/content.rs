@@ -60,7 +60,7 @@ async fn send_location_answers_201_and_sends_the_point_and_title() {
     let rig = working_rig().await;
     let (status, reply) = rig
         .post(
-            "/api/sendLocation",
+            "/api/v1/sendLocation",
             &json!({"session": "alpha", "chatId": CHAT, "latitude": -6.2, "longitude": 106.8, "title": "Our office"}),
         )
         .await;
@@ -79,7 +79,7 @@ async fn send_contact_vcard_builds_a_vcard_from_the_fields_or_passes_one_through
     let rig = working_rig().await;
     let (status, reply) = rig
         .post(
-            "/api/sendContactVcard",
+            "/api/v1/sendContactVcard",
             &json!({"session": "alpha", "chatId": CHAT, "contacts": [
                 {"fullName": "John Doe", "organization": "Company Name", "phoneNumber": "+91 11111 11111", "whatsappId": "911111111111"},
                 {"vcard": "BEGIN:VCARD\nVERSION:3.0\nFN:Jane Doe\nEND:VCARD"}
@@ -95,7 +95,7 @@ async fn send_contact_vcard_builds_a_vcard_from_the_fields_or_passes_one_through
     );
     let (empty, _) = rig
         .post(
-            "/api/sendContactVcard",
+            "/api/v1/sendContactVcard",
             &json!({"session": "alpha", "chatId": CHAT, "contacts": []}),
         )
         .await;
@@ -107,7 +107,7 @@ async fn send_text_with_reply_to_and_mentions_quotes_the_message() {
     let rig = working_rig().await;
     let (status, reply) = rig
         .post(
-            "/api/sendText",
+            "/api/v1/sendText",
             &json!({"session": "alpha", "chatId": CHAT, "text": "ok", "reply_to": TARGET, "mentions": ["628000000001@c.us"]}),
         )
         .await;
@@ -118,7 +118,7 @@ async fn send_text_with_reply_to_and_mentions_quotes_the_message() {
     );
     let (plain, _) = rig
         .post(
-            "/api/sendText",
+            "/api/v1/sendText",
             &json!({"session": "alpha", "chatId": CHAT, "text": "ok", "reply_to": null, "mentions": null}),
         )
         .await;
@@ -136,14 +136,14 @@ async fn reaction_and_star_act_on_the_message_the_serialized_id_names() {
     let session = SessionName::try_from("alpha").unwrap();
     let (status, reply) = put(
         &rig,
-        "/api/reaction",
+        "/api/v1/reaction",
         &json!({"session": "alpha", "messageId": TARGET, "reaction": "👍"}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{reply}");
     let (starred, _) = put(
         &rig,
-        "/api/star",
+        "/api/v1/star",
         &json!({"session": "alpha", "chatId": CHAT, "messageId": TARGET, "star": true}),
     )
     .await;
@@ -161,7 +161,7 @@ async fn reaction_and_star_act_on_the_message_the_serialized_id_names() {
     }));
     let (bad, _) = put(
         &rig,
-        "/api/reaction",
+        "/api/v1/reaction",
         &json!({"session": "alpha", "messageId": "AAAA", "reaction": "👍"}),
     )
     .await;
@@ -185,7 +185,7 @@ async fn a_key_cannot_react_in_a_chat_outside_its_recipients() {
     let reply = rig
         .send(
             Method::PUT,
-            "/api/reaction",
+            "/api/v1/reaction",
             Some(token.expose()),
             serde_json::to_vec(&body).unwrap(),
         )
@@ -198,7 +198,7 @@ async fn send_poll_sends_the_name_and_options_and_answers_with_the_poll_id() {
     let rig = working_rig().await;
     let (status, reply) = rig
         .post(
-            "/api/sendPoll",
+            "/api/v1/sendPoll",
             &json!({"session": "alpha", "chatId": CHAT, "poll": {"name": "Lunch?", "options": ["Soto", "Bakso"], "multipleAnswers": false}}),
         )
         .await;
@@ -218,7 +218,7 @@ async fn send_poll_sends_the_name_and_options_and_answers_with_the_poll_id() {
     }));
     let (few, _) = rig
         .post(
-            "/api/sendPoll",
+            "/api/v1/sendPoll",
             &json!({"session": "alpha", "chatId": CHAT, "poll": {"name": "Lunch?", "options": ["Soto"], "multipleAnswers": true}}),
         )
         .await;
@@ -230,7 +230,7 @@ async fn send_link_custom_preview_sends_the_text_with_the_preview() {
     let rig = working_rig().await;
     let (status, reply) = rig
         .post(
-            "/api/send/link-custom-preview",
+            "/api/v1/send/link-custom-preview",
             &json!({"session": "alpha", "chatId": CHAT, "text": "see https://example.com",
                 "preview": {"url": "https://example.com", "title": "Example", "description": "A page"}}),
         )

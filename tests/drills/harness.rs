@@ -90,14 +90,14 @@ impl Api {
     }
 
     pub fn session(&self, name: &str) -> Option<Value> {
-        match self.get(&format!("/api/sessions/{name}"))? {
+        match self.get(&format!("/api/v1/sessions/{name}"))? {
             (200, body) => Some(body),
             _ => None,
         }
     }
 
     pub fn session_names(&self) -> Vec<String> {
-        match self.get("/api/sessions?all=true") {
+        match self.get("/api/v1/sessions?all=true") {
             Some((200, Value::Array(sessions))) => sessions
                 .iter()
                 .filter_map(|session| session["name"].as_str().map(str::to_owned))

@@ -4,7 +4,7 @@ use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use fastwa_core::domain::SessionName;
 use fastwa_core::port::Redacted;
-use fastwa_store::{ADMIN_ID, ApiKeyInfo, NewKey};
+use fastwa_store::{ADMIN_ID, ApiKeyInfo, AuditNote, NewKey};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -42,12 +42,12 @@ pub struct RotateIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/v2/keys", post(create).get(list))
-        .route("/api/v2/keys/self", get(own))
-        .route("/api/v2/keys/{id}", delete(revoke))
-        .route("/api/v2/keys/{id}/rotate", post(rotate))
+        .route("/api/v1/keys", post(create).get(list))
+        .route("/api/v1/keys/self", get(own))
+        .route("/api/v1/keys/{id}", delete(revoke))
+        .route("/api/v1/keys/{id}/rotate", post(rotate))
         .route(
-            "/api/v2/sessions/{name}/webhook-key/rotate",
+            "/api/v1/sessions/{name}/webhook-key/rotate",
             post(rotate_webhook_key),
         )
 }
@@ -83,7 +83,11 @@ fn is_phone_or_group(entry: &str) -> bool {
         }
 }
 
-async fn create(State(state): State<AppState>, ApiJson(request): ApiJson<CreateIn>) -> Reply {
+async fn create(
+    State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
+    ApiJson(request): ApiJson<CreateIn>,
+) -> Reply {
     if request.scopes.is_empty()
         || request
             .scopes
@@ -107,15 +111,14 @@ async fn create(State(state): State<AppState>, ApiJson(request): ApiJson<CreateI
     if request.daily_send_cap == Some(0) {
         return Err(invalid("dailySendCap must be at least 1"));
     }
-    let (info, token) = state
-        .store
-        .create_api_key(NewKey {
-            scopes: request.scopes,
-            sessions: request.sessions,
-            recipients: request.recipients,
-            daily_send_cap: request.daily_send_cap,
-        })
-        .await?;
+    let new = NewKey {
+        scopes: request.scopes,
+        sessions: request.sessions,
+        recipients: request.recipients,
+        daily_send_cap: request.daily_send_cap,
+    };
+    let note = AuditNote::new(&caller.id, "key.create", "");
+    let (info, token) = state.store.create_api_key_noted(new, Some(note)).await?;
     let mut body = view(&info);
     body["key"] = json!(token.expose());
     Ok((StatusCode::CREATED, Json(body)))
@@ -143,6 +146,7 @@ async fn own(State(state): State<AppState>, Extension(caller): Extension<ApiKeyI
 
 async fn revoke(
     State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     if id == ADMIN_ID {
@@ -150,7 +154,8 @@ async fn revoke(
             "the worker key cannot be revoked; rotate it, or change FASTWA_API_KEY and restart",
         ));
     }
-    if !state.store.revoke_api_key(&id).await? {
+    let note = AuditNote::new(&caller.id, "key.revoke", &id);
+    if !state.store.revoke_api_key_noted(&id, Some(note)).await? {
         return Err(ApiError::NotFound);
     }
     state.auth.forget(&id);
@@ -159,6 +164,7 @@ async fn revoke(
 
 async fn rotate(
     State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
     Path(id): Path<String>,
     ApiJson(request): ApiJson<RotateIn>,
 ) -> Reply {
@@ -176,9 +182,10 @@ async fn rotate(
         (false, Some(_)) => return Err(invalid("key is only for the worker key")),
     };
     let supplied = replacement.is_some();
+    let note = AuditNote::new(&caller.id, "key.rotate", &id);
     let issued = state
         .store
-        .rotate_api_key(&id, replacement, overlap)
+        .rotate_api_key_noted(&id, replacement, overlap, Some(note))
         .await?
         .ok_or(ApiError::NotFound)?;
     state.auth.forget(&id);
@@ -191,6 +198,7 @@ async fn rotate(
 
 async fn rotate_webhook_key(
     State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
     Path(name): Path<String>,
     ApiJson(request): ApiJson<RotateIn>,
 ) -> Reply {
@@ -200,9 +208,10 @@ async fn rotate_webhook_key(
         .filter(|key| WEBHOOK_KEY_LENGTH.contains(&key.len()))
         .ok_or_else(|| invalid("key is required: 1 to 256 characters"))?;
     let name = SessionName::try_from(name).map_err(|_| ApiError::NotFound)?;
+    let note = AuditNote::new(&caller.id, "webhook_key.rotate", name.as_str());
     state
         .store
-        .rotate_webhook_key(&name, &Redacted::new(key), overlap)
+        .rotate_webhook_key_noted(&name, &Redacted::new(key), overlap, Some(note))
         .await?;
     Ok((StatusCode::OK, Json(json!({"overlapSeconds": overlap}))))
 }

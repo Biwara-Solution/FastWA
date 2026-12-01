@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fastwa_core::domain::{SessionName, SessionStatus};
@@ -5,9 +7,10 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+use crate::audit::{AuditNote, record_note};
 use crate::crypto::{MasterKey, decrypt, encrypt};
 use crate::sessions::{HMAC_COLUMN, PROXY_COLUMN, network_columns, status_text};
-use crate::signal::{VALUE_COLUMN, row_id};
+use crate::signal::{VALUE_COLUMN, clear_cache, row_id};
 use crate::{Error, Store};
 
 const BUNDLE_CONTEXT: &[u8] = b"fastwa.session_move";
@@ -74,7 +77,7 @@ impl SessionBundle {
     }
 }
 
-fn hold_key(name: &SessionName) -> String {
+pub(crate) fn hold_key(name: &SessionName) -> String {
     format!("{HOLD_PREFIX}{}", name.as_str())
 }
 
@@ -143,7 +146,15 @@ impl Store {
         Ok(serde_json::from_slice(&plain)?)
     }
 
-    pub async fn import_session(&self, mut bundle: SessionBundle) -> Result<(), Error> {
+    pub async fn import_session(&self, bundle: SessionBundle) -> Result<(), Error> {
+        self.import_session_noted(bundle, None).await
+    }
+
+    pub async fn import_session_noted(
+        &self,
+        mut bundle: SessionBundle,
+        note: Option<AuditNote>,
+    ) -> Result<(), Error> {
         let name = bundle.name.as_str().to_owned();
         let seal = |column: &str, value: Option<&String>| {
             value
@@ -169,35 +180,46 @@ impl Store {
         let status = status_text(SessionStatus::Stopped)?;
         let config = std::mem::take(&mut bundle.config);
         let webhook_url = bundle.webhook_url.take();
-        let cleared = format!("{name}\0");
-        self.write(move |conn| {
-            conn.execute(
-                "INSERT INTO sessions (name, config, status, proxy, webhook_url, webhook_hmac_key) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![name, config, status, proxy, webhook_url, hmac_key],
-            )?;
-            for (kind, key, sealed) in signal {
-                conn.execute(
-                    "INSERT INTO signal_state (session, kind, key, value) VALUES (?1, ?2, ?3, ?4)",
-                    params![name, kind, key, sealed],
-                )?;
-            }
-            Ok(())
-        })
-        .await?;
-        self.bump_signal_generation();
-        self.signal_cache().remove_prefix(&cleared);
+        let cache = Arc::clone(&self.signal_cache);
+        let imported = name.clone();
+        self.writer
+            .write_then(
+                move |conn| {
+                    conn.execute(
+                        "INSERT INTO sessions (name, config, status, proxy, webhook_url, webhook_hmac_key) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![name, config, status, proxy, webhook_url, hmac_key],
+                    )?;
+                    for (kind, key, sealed) in signal {
+                        conn.execute(
+                            "INSERT INTO signal_state (session, kind, key, value) VALUES (?1, ?2, ?3, ?4)",
+                            params![name, kind, key, sealed],
+                        )?;
+                    }
+                    record_note(conn, note.as_ref())
+                },
+                move || clear_cache(&cache, &imported),
+            )
+            .await?;
         Ok(())
     }
 
     pub async fn hold_session(&self, name: &SessionName) -> Result<(), Error> {
+        self.hold_session_noted(name, None).await
+    }
+
+    pub async fn hold_session_noted(
+        &self,
+        name: &SessionName,
+        note: Option<AuditNote>,
+    ) -> Result<(), Error> {
         let key = hold_key(name);
         self.write(move |conn| {
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, x'01')",
                 [key],
             )?;
-            Ok(())
+            record_note(conn, note.as_ref())
         })
         .await
     }
@@ -226,9 +248,29 @@ impl Store {
     }
 
     pub async fn release_session(&self, name: &SessionName) -> Result<bool, Error> {
+        self.release_session_noted(name, None).await
+    }
+
+    pub async fn release_session_noted(
+        &self,
+        name: &SessionName,
+        note: Option<AuditNote>,
+    ) -> Result<bool, Error> {
         let key = hold_key(name);
-        self.write(move |conn| Ok(conn.execute("DELETE FROM meta WHERE key = ?1", [key])? > 0))
-            .await
+        self.write(move |conn| {
+            let released = conn.execute("DELETE FROM meta WHERE key = ?1", [key])? > 0;
+            record_note(conn, note.as_ref())?;
+            Ok(released)
+        })
+        .await
+    }
+
+    pub async fn confirm_export(
+        &self,
+        name: &SessionName,
+        note: Option<AuditNote>,
+    ) -> Result<Vec<u64>, Error> {
+        self.purge_session(name, note).await
     }
 
     pub async fn is_session_held(&self, name: &SessionName) -> Result<bool, Error> {

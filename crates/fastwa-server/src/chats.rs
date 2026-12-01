@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::sending::working_session_within_wait;
+use crate::requests::working_session_within_wait;
 use crate::state::AppState;
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
@@ -38,40 +38,40 @@ pub struct NameIn {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route(
-            "/api/{session}/chats/{chat}/archive",
+            "/api/v1/{session}/chats/{chat}/archive",
             post(|state, path| act(state, path, ChatAction::Archive)),
         )
         .route(
-            "/api/{session}/chats/{chat}/unarchive",
+            "/api/v1/{session}/chats/{chat}/unarchive",
             post(|state, path| act(state, path, ChatAction::Unarchive)),
         )
         .route(
-            "/api/{session}/chats/{chat}/unread",
+            "/api/v1/{session}/chats/{chat}/unread",
             post(|state, path| act(state, path, ChatAction::MarkUnread)),
         )
         .route(
-            "/api/{session}/chats/{chat}/messages/read",
+            "/api/v1/{session}/chats/{chat}/messages/read",
             post(read_messages),
         )
         .route(
-            "/api/{session}/chats/{chat}",
+            "/api/v1/{session}/chats/{chat}",
             delete(|state, path| act(state, path, ChatAction::Delete)),
         )
         .route(
-            "/api/{session}/chats/{chat}/messages",
+            "/api/v1/{session}/chats/{chat}/messages",
             delete(|state, path| act(state, path, ChatAction::Clear)),
         )
-        .route("/api/{session}/chats/{chat}/picture", get(picture))
-        .route("/api/contacts/about", get(about))
+        .route("/api/v1/{session}/chats/{chat}/picture", get(picture))
+        .route("/api/v1/contacts/about", get(about))
         .route(
-            "/api/contacts/block",
+            "/api/v1/contacts/block",
             post(|state, body| block(state, body, true)),
         )
         .route(
-            "/api/contacts/unblock",
+            "/api/v1/contacts/unblock",
             post(|state, body| block(state, body, false)),
         )
-        .route("/api/{session}/contacts/{chat}", put(save))
+        .route("/api/v1/{session}/contacts/{chat}", put(save))
 }
 
 fn chat_of(raw: &str) -> Result<ChatId, ApiError> {

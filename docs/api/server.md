@@ -18,7 +18,7 @@ Errors: none.
 
 ## GET /healthz
 
-Liveness for a container health check. It answers `200` as long as the HTTP server runs, sealed or not.
+Liveness for a container health check. It answers `200` while the HTTP server runs, the store's writer thread runs and the background tasks (the webhook sender and the capacity watcher) run, sealed or not. When one has ended it answers `503` with `{"status": "failing", "writer": <bool>, "stopped": [names]}`, so the container restarts instead of staying healthy with a dead writer.
 
 The image's `HEALTHCHECK` runs `fastwa healthcheck`. It sends this request over a plain TCP connection to the address of `FASTWA_BIND`. A bind on `0.0.0.0` is dialed at `127.0.0.1` and a bind on `::` at `::1`; any other bind address is dialed as it is. It reads only the status line and the headers, waits at most 3 seconds to connect and 3 seconds for each read, and exits `0` on a `200` and `1` on anything else, with the reason on standard error. It needs no other variable, so it works on a worker that started sealed.
 
@@ -30,7 +30,9 @@ Response `200`:
 {"status": "ok"}
 ```
 
-Errors: none.
+| Status | When |
+| --- | --- |
+| `503` | The writer thread or a background task has ended. |
 
 ## GET /readyz
 
@@ -46,11 +48,11 @@ Response `200`:
 
 | Status | When |
 | --- | --- |
-| `503` | The store is sealed. Body `{"status": "sealed"}`. Call `POST /api/v2/unseal`. |
+| `503` | The store is sealed. Body `{"status": "sealed"}`. Call `POST /api/v1/unseal`. |
 | `503` | The worker got `SIGTERM` and is draining. Body `{"status": "draining"}`. |
-| `503` | Memory use is at 80% of the limit or more, or the disk is at 85% or more. Body `{"status": "full"}`. See [GET /api/v2/server/load](#get-apiv2serverload). |
+| `503` | Memory use is at 80% of the limit or more, or the disk is at 85% or more. Body `{"status": "full"}`. See [GET /api/v1/server/load](#get-apiv1serverload). |
 
-## GET /api/v2/server/load
+## GET /api/v1/server/load
 
 Reports what the worker holds and whether it takes new sessions. A scheduler can read it to place sessions.
 
@@ -74,11 +76,11 @@ Response `200`:
 
 | Field | Meaning |
 | --- | --- |
-| `accepting` | `false` when memory is at 80% of the limit or more, the disk is at 85% or more, or the worker is draining. `POST /api/sessions` answers `503` while it is `false`. Running sessions are not touched. |
+| `accepting` | `false` when memory is at 80% of the limit or more, the disk is at 85% or more, or the worker is draining. `POST /api/v1/sessions` answers `503` while it is `false`. Running sessions are not touched. |
 | `acknowledging` | `false` when the disk is at 95% or more. The worker then stops acknowledging inbound messages, so WhatsApp holds them until space is free. |
 | `draining` | `true` after `SIGTERM`. |
 
-The worker re-reads its usage every 5 seconds and on every call to this route, `/readyz` and `POST /api/sessions`.
+The worker re-reads its usage every 5 seconds and on every call to this route, `/readyz` and `POST /api/v1/sessions`.
 
 Needs `X-Api-Key`. Errors: the ones every keyed route can return, listed in [keys.md](keys.md#errors-on-any-route), and:
 
@@ -86,7 +88,7 @@ Needs `X-Api-Key`. Errors: the ones every keyed route can return, listed in [key
 | --- | --- |
 | `500` | The worker cannot read its memory, disk or process stats. |
 
-## GET /api/server/version
+## GET /api/v1/server/version
 
 Tells a client which engine and version it is talking to.
 

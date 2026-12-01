@@ -43,7 +43,10 @@ fn key_row_id(spool_id: u64) -> String {
 }
 
 fn chat_local_part(chat: &str) -> &str {
-    chat.split_once('@').map_or(chat, |(local, _)| local)
+    match chat.split_once('@') {
+        Some((local, "c.us" | "s.whatsapp.net")) => local,
+        _ => chat,
+    }
 }
 
 impl Store {
@@ -68,7 +71,7 @@ impl Store {
         self.write(move |conn| {
             conn.execute(
                 "INSERT INTO inbound_files (token_hash, session, chat_hash, spool_id, \
-                 sealed_key, mimetype, length, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 sealed_key, mimetype, length, expires_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 row,
             )?;
             Ok(())
@@ -83,7 +86,7 @@ impl Store {
                 Ok(conn
                     .query_row(
                         "SELECT session, chat_hash, spool_id, sealed_key, mimetype, length \
-                         FROM inbound_files WHERE token_hash = ?1 AND expires_at > ?2",
+                         FROM inbound_files WHERE token_hash = ?1 AND expires_at_ms > ?2",
                         (token_hash, signed(now)),
                         |row| {
                             Ok((
@@ -118,7 +121,7 @@ impl Store {
     pub fn live_inbound_file_ids(&self, now: u64) -> Result<Vec<u64>, Error> {
         let reader = self.reader();
         let mut statement =
-            reader.prepare("SELECT spool_id FROM inbound_files WHERE expires_at > ?1")?;
+            reader.prepare("SELECT spool_id FROM inbound_files WHERE expires_at_ms > ?1")?;
         let ids = statement
             .query_map([signed(now)], |row| row.get::<_, i64>(0))?
             .collect::<rusqlite::Result<Vec<i64>>>()?;
@@ -127,8 +130,9 @@ impl Store {
 
     pub async fn expire_inbound_files(&self, now: u64) -> Result<Vec<u64>, Error> {
         self.write(move |conn| {
-            let mut statement = conn
-                .prepare("DELETE FROM inbound_files WHERE expires_at <= ?1 RETURNING spool_id")?;
+            let mut statement = conn.prepare(
+                "DELETE FROM inbound_files WHERE expires_at_ms <= ?1 RETURNING spool_id",
+            )?;
             let ids = statement
                 .query_map([signed(now)], |row| row.get::<_, i64>(0))?
                 .collect::<rusqlite::Result<Vec<i64>>>()?;
@@ -141,7 +145,7 @@ impl Store {
         let token_hash = self.keyed_hash(TOKEN_LABEL, token)?;
         self.write(move |conn| {
             conn.execute(
-                "UPDATE inbound_files SET expires_at = MIN(expires_at, ?2) WHERE token_hash = ?1",
+                "UPDATE inbound_files SET expires_at_ms = MIN(expires_at_ms, ?2) WHERE token_hash = ?1",
                 (token_hash, signed(expires_at)),
             )?;
             Ok(())

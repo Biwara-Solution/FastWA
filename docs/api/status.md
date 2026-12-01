@@ -1,12 +1,12 @@
 # Status and message ids
 
-Post and delete a text status, and get a new message id. The shapes follow WAHA. Every route needs `X-Api-Key` and `messages:send`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
+Post and delete a text status, and get a new message id. Every route needs `X-Api-Key` and `messages:send`; see [keys.md](keys.md#errors-on-any-route) for the errors every route can return.
 
 Every route needs a session in status `WORKING` and waits up to 10 seconds for a `STARTING` session. A session that does not exist or is `STOPPED` answers `404`; any other status answers `422`.
 
-WAHA's image, voice and video status routes are not provided; see [unsupported.md](unsupported.md).
+FastWA posts text statuses only: no image, voice or video status.
 
-## POST /api/{session}/status/text
+## POST /api/v1/{session}/status/text
 
 Posts a text status to a list of contacts.
 
@@ -25,7 +25,7 @@ Response `201`: `{"id": "3EB0A1B2C3D4E5F60718"}`.
 | `422` | `text` is empty, `backgroundColor` is not valid, there is no contact to send to, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the status, or the connection failed. |
 
-## POST /api/{session}/status/delete
+## POST /api/v1/{session}/status/delete
 
 Deletes a status you posted.
 
@@ -44,7 +44,7 @@ Response `201`: `{}`.
 | `422` | `id` is not a message id, there is no contact to send to, or the session is not `WORKING` after the wait. |
 | `502` | WhatsApp refused the request, or the connection failed. |
 
-## GET /api/{session}/status/new-message-id and GET /api/{session}/new-message-id
+## GET /api/v1/{session}/status/new-message-id and GET /api/v1/{session}/new-message-id
 
 Makes a message id the session accepts.
 

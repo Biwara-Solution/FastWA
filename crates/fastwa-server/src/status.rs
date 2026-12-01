@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
+use crate::requests::working_session_within_wait;
 use crate::scopes::{holds_chat, is_admin};
-use crate::sending::working_session_within_wait;
 use crate::state::AppState;
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
@@ -35,10 +35,10 @@ pub struct DeleteStatusIn {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/{session}/status/text", post(text))
-        .route("/api/{session}/status/delete", post(delete))
-        .route("/api/{session}/status/new-message-id", get(new_id))
-        .route("/api/{session}/new-message-id", get(new_id))
+        .route("/api/v1/{session}/status/text", post(text))
+        .route("/api/v1/{session}/status/delete", post(delete))
+        .route("/api/v1/{session}/status/new-message-id", get(new_id))
+        .route("/api/v1/{session}/new-message-id", get(new_id))
 }
 
 fn argb_of(color: &str) -> Result<u32, ApiError> {

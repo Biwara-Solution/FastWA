@@ -1,6 +1,4 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::time::Duration;
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Extension, Path, Query, State};
@@ -8,42 +6,21 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use fastwa_core::domain::{SessionName, SessionStatus};
-use fastwa_core::port::{ProtocolError, Redacted, SessionRecord, SessionStore};
-use fastwa_core::sessions::SessionState;
+use fastwa_core::events::EVENT_NAMES;
+use fastwa_core::port::{Redacted, SessionRecord, SessionStore, Spool};
 use fastwa_store::{ApiKeyInfo, SessionNetwork};
 use fastwa_whatsapp::ProxyEndpoint;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::task::JoinHandle;
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::resources::refresh_or_keep;
+use crate::requests::{existing, live_view, view};
 use crate::scopes::is_admin;
-use crate::state::{AppState, Task};
+use crate::state::AppState;
+use crate::supervisor::{ensure_not_held, halt, launch, unlink};
 
-const WEBHOOK_EVENTS: [&str; 18] = [
-    "message.ack.group",
-    "message.waiting",
-    "group.v2.join",
-    "group.v2.leave",
-    "group.v2.participants",
-    "group.v2.update",
-    "call.received",
-    "call.accepted",
-    "call.rejected",
-    "chat.archive",
-    "message",
-    "message.any",
-    "message.ack",
-    "message.edited",
-    "message.revoked",
-    "message.reaction",
-    "presence.update",
-    "session.status",
-];
 const RETRY_POLICIES: [&str; 3] = ["linear", "exponential", "constant"];
-const SUPERVISOR_STOP_WAIT: Duration = Duration::from_secs(5);
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
 
@@ -113,13 +90,16 @@ struct Prepared {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/sessions", post(create).get(list))
-        .route("/api/sessions/{name}", get(show).put(update).delete(remove))
-        .route("/api/sessions/{name}/start", post(start))
-        .route("/api/sessions/{name}/stop", post(stop))
-        .route("/api/sessions/{name}/restart", post(restart))
-        .route("/api/sessions/{name}/logout", post(logout))
-        .route("/api/sessions/{name}/capping", get(capping))
+        .route("/api/v1/sessions", post(create).get(list))
+        .route(
+            "/api/v1/sessions/{name}",
+            get(show).put(update).delete(remove),
+        )
+        .route("/api/v1/sessions/{name}/start", post(start))
+        .route("/api/v1/sessions/{name}/stop", post(stop))
+        .route("/api/v1/sessions/{name}/restart", post(restart))
+        .route("/api/v1/sessions/{name}/logout", post(logout))
+        .route("/api/v1/sessions/{name}/capping", get(capping))
 }
 
 fn invalid(message: &str) -> ApiError {
@@ -141,7 +121,7 @@ fn prepare(state: &AppState, config: ConfigIn) -> Result<Prepared, ApiError> {
         if webhook
             .events
             .iter()
-            .any(|event| !WEBHOOK_EVENTS.contains(&event.as_str()))
+            .any(|event| !EVENT_NAMES.contains(&event.as_str()))
         {
             return Err(invalid("the webhook names an event FastWA does not send"));
         }
@@ -171,9 +151,22 @@ fn prepare(state: &AppState, config: ConfigIn) -> Result<Prepared, ApiError> {
             return Err(invalid("proxy.server is required"));
         }
         let text = serde_json::to_string(&proxy).map_err(|_| ApiError::Internal)?;
-        ProxyEndpoint::parse(&text).map_err(|_| {
+        let endpoint = ProxyEndpoint::parse(&text).map_err(|_| {
             invalid("proxy.server must be host:port, optionally behind socks5:// or http://")
         })?;
+        if let Ok(ip) = endpoint
+            .host()
+            .trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>()
+            && !state
+                .config
+                .webhook_allow
+                .permits_address(std::net::SocketAddr::new(ip, endpoint.port()))
+        {
+            return Err(invalid(
+                "proxy.server points at a loopback, link-local or metadata address",
+            ));
+        }
         network.proxy = Some(Redacted::new(text));
     }
     Ok(Prepared {
@@ -182,159 +175,8 @@ fn prepare(state: &AppState, config: ConfigIn) -> Result<Prepared, ApiError> {
     })
 }
 
-fn view(state: &AppState, record: &SessionRecord, live: &SessionState) -> Value {
-    let config = serde_json::from_str(&record.config).unwrap_or_else(|_| json!({}));
-    let mut shown = json!({
-        "name": record.name,
-        "status": live.status,
-        "config": config,
-        "presence": null,
-        "timestamps": {"activity": null},
-        "assignedWorker": state.config.worker_id,
-    });
-    if let Some(reason) = live.reason {
-        shown["reason"] = json!(reason);
-    }
-    if let Some(me) = &live.me {
-        shown["me"] = json!({"id": me.id, "pushName": me.push_name.expose()});
-    }
-    shown
-}
-
-pub(crate) fn live_view(state: &AppState, record: &SessionRecord) -> Value {
-    view(state, record, &state.sessions.state(&record.name))
-}
-
-pub(crate) async fn existing(state: &AppState, raw: &str) -> Result<SessionRecord, ApiError> {
-    let name = SessionName::try_from(raw).map_err(|_| ApiError::NotFound)?;
-    state.store.get(&name).await?.ok_or(ApiError::NotFound)
-}
-
-fn is_live(task: &Task) -> bool {
-    task.as_ref().is_some_and(|handle| !handle.is_finished())
-}
-
-pub(crate) async fn ensure_not_held(state: &AppState, name: &SessionName) -> Result<(), ApiError> {
-    if state.store.is_session_held(name).await? {
-        return Err(ApiError::Conflict(
-            "the session is exported; confirm or roll back the export first".into(),
-        ));
-    }
-    Ok(())
-}
-
-async fn launch(state: &AppState, task: &mut Task, name: &SessionName) -> Result<(), ApiError> {
-    ensure_not_held(state, name).await?;
-    if is_live(task) {
-        return Ok(());
-    }
-    state.sessions.mark_starting(name).await?;
-    let sessions = Arc::clone(&state.sessions);
-    let task_name = name.clone();
-    let handle = tokio::spawn(async move {
-        if let Err(error) = sessions.run(&task_name).await {
-            tracing::warn!(%error, "session loop ended with an error");
-        }
-    });
-    *task = Some(handle);
-    Ok(())
-}
-
-async fn reap(handle: JoinHandle<()>) {
-    handle.abort();
-    if tokio::time::timeout(SUPERVISOR_STOP_WAIT, handle)
-        .await
-        .is_err()
-    {
-        tracing::warn!("a session loop did not end after it was aborted");
-    }
-}
-
-pub(crate) async fn halt(
-    state: &AppState,
-    task: &mut Task,
-    name: &SessionName,
-) -> Result<bool, ApiError> {
-    let was_live = is_live(task);
-    if let Some(handle) = task.take() {
-        reap(handle).await;
-    }
-    state.sessions.stop(name).await?;
-    Ok(was_live)
-}
-
-async fn unlink(
-    state: &AppState,
-    task: &mut Task,
-    name: &SessionName,
-) -> Result<(bool, Result<(), ProtocolError>), ApiError> {
-    let was_live = is_live(task);
-    if let Some(handle) = task.take() {
-        reap(handle).await;
-    }
-    let outcome = state.protocol.logout(name).await;
-    state.sessions.stop(name).await?;
-    Ok((was_live, outcome))
-}
-
-pub async fn resume(state: &AppState) {
-    let records = match state.store.list().await {
-        Ok(records) => records,
-        Err(error) => {
-            tracing::warn!(%error, "could not list sessions to resume");
-            return;
-        }
-    };
-    for record in &records {
-        match record.status {
-            SessionStatus::Working | SessionStatus::Starting => {
-                let mut task = state.running.lock(&record.name).await;
-                if let Err(error) = launch(state, &mut task, &record.name).await {
-                    tracing::warn!(%error, "session did not resume");
-                }
-            }
-            SessionStatus::ScanQrCode => {
-                if let Err(error) = state
-                    .store
-                    .set_status(&record.name, SessionStatus::Stopped)
-                    .await
-                {
-                    tracing::warn!(%error, "session waiting for a scan was not marked stopped");
-                }
-            }
-            SessionStatus::Failed => match state.store.identity(&record.name).await {
-                Ok((me, reason)) => state.sessions.adopt(
-                    &record.name,
-                    SessionState {
-                        status: SessionStatus::Failed,
-                        reason,
-                        me,
-                    },
-                ),
-                Err(error) => tracing::warn!(%error, "could not read why a session failed"),
-            },
-            SessionStatus::Stopped => {}
-        }
-    }
-}
-
-pub async fn stop_all(state: &AppState) {
-    for name in state.running.names() {
-        let mut task = state.running.lock(&name).await;
-        if let Some(handle) = task.take() {
-            reap(handle).await;
-            if let Err(error) = state.protocol.stop(&name).await {
-                tracing::warn!(%error, "session did not stop cleanly");
-            }
-        }
-    }
-}
-
 async fn create(State(state): State<AppState>, ApiJson(request): ApiJson<CreateIn>) -> Reply {
-    refresh_or_keep(&state.capacity);
-    if !state.capacity.accepting() {
-        return Err(ApiError::AtCapacity);
-    }
+    state.ensure_accepting()?;
     let prepared = prepare(&state, request.config.unwrap_or_default())?;
     let mut task = state.running.lock(&request.name).await;
     if state.store.get(&request.name).await?.is_some() {
@@ -391,10 +233,18 @@ async fn show(State(state): State<AppState>, Path(name): Path<String>) -> Reply 
 
 async fn update(
     State(state): State<AppState>,
+    Extension(caller): Extension<ApiKeyInfo>,
     Path(name): Path<String>,
     ApiJson(request): ApiJson<UpdateIn>,
 ) -> Reply {
-    let prepared = request
+    if !is_admin(&caller)
+        && request.config.as_ref().is_some_and(|config| {
+            config.proxy.is_some() || config.webhooks.iter().any(|webhook| webhook.hmac.is_some())
+        })
+    {
+        return Err(ApiError::Forbidden);
+    }
+    let mut prepared = request
         .config
         .map(|config| prepare(&state, config))
         .transpose()?;
@@ -402,12 +252,17 @@ async fn update(
     let _task = state.running.lock(&name).await;
     let mut record = existing(&state, name.as_str()).await?;
     ensure_not_held(&state, &record.name).await?;
-    if let Some(prepared) = prepared {
-        record.config = prepared.config_json;
-        state.store.set_config(&record.name, &record.config).await?;
+    if let Some(prepared) = prepared.as_mut() {
+        if !is_admin(&caller)
+            && let Some(kept) = state.store.session_network(&record.name)?
+        {
+            prepared.network.proxy = kept.proxy;
+            prepared.network.webhook_hmac_key = kept.webhook_hmac_key;
+        }
+        record.config.clone_from(&prepared.config_json);
         state
             .store
-            .set_session_network(&record.name, &prepared.network)
+            .replace_session_settings(&record.name, &record.config, &prepared.network)
             .await?;
     }
     Ok((StatusCode::OK, Json(live_view(&state, &record))))
@@ -425,9 +280,12 @@ async fn remove(
     let mut task = state.running.lock(&record.name).await;
     ensure_not_held(&state, &record.name).await?;
     if let (_, Err(error)) = unlink(&state, &mut task, &record.name).await? {
-        tracing::warn!(%error, "logout during delete failed");
+        tracing::warn!(%error, session = %record.name, "logout during delete failed");
     }
-    state.store.delete(&record.name).await?;
+    let spooled = state.store.purge_session(&record.name, None).await?;
+    for id in spooled {
+        state.spool.remove(fastwa_core::port::SpoolId(id));
+    }
     state.sessions.forget(&record.name);
     Ok(StatusCode::OK)
 }

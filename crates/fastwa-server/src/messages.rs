@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
-use crate::sending::working_session_within_wait;
+use crate::requests::working_session_within_wait;
 use crate::state::AppState;
 
 const DEFAULT_RECENT_LIMIT: usize = 10;
@@ -31,9 +31,9 @@ struct RecentQuery {
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/{session}/chats/{chat}/messages", get(recent))
+        .route("/api/v1/{session}/chats/{chat}/messages", get(recent))
         .route(
-            "/api/{session}/chats/{chat}/messages/{id}",
+            "/api/v1/{session}/chats/{chat}/messages/{id}",
             put(edit).delete(remove),
         )
 }

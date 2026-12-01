@@ -15,7 +15,7 @@ use crate::rpc::{Server, parse_error};
 #[derive(Clone)]
 struct Shared {
     server: Arc<Server>,
-    api_key: Arc<str>,
+    bearer: Option<Arc<str>>,
     origin_hosts: Arc<[String]>,
 }
 
@@ -46,7 +46,10 @@ async fn rpc(State(shared): State<Shared>, headers: HeaderMap, body: Bytes) -> R
     if !origin_allowed(&headers, &shared.origin_hosts) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !bearer_matches(&headers, &shared.api_key) {
+    let Some(bearer) = shared.bearer.as_deref() else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if !bearer_matches(&headers, bearer) {
         return (
             StatusCode::UNAUTHORIZED,
             [(header::WWW_AUTHENTICATE, "Bearer")],
@@ -67,7 +70,7 @@ async fn rpc(State(shared): State<Shared>, headers: HeaderMap, body: Bytes) -> R
 pub fn router(server: Arc<Server>, config: &Config) -> Router {
     Router::new().route("/mcp", post(rpc)).with_state(Shared {
         server,
-        api_key: config.api_key.as_str().into(),
+        bearer: config.bearer.as_deref().map(Into::into),
         origin_hosts: config.allowed_origin_hosts.as_slice().into(),
     })
 }

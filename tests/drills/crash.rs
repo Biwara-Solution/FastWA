@@ -9,7 +9,9 @@ const KILLS: usize = 10;
 const MIN_GAP: Duration = Duration::from_secs(30);
 
 fn recent_ids(api: &Api, session: &str, chat: &str) -> HashSet<String> {
-    match api.get(&format!("/api/{session}/chats/{chat}/messages?limit=100")) {
+    match api.get(&format!(
+        "/api/v1/{session}/chats/{chat}/messages?limit=100"
+    )) {
         Some((200, Value::Array(messages))) => messages
             .iter()
             .filter_map(|message| message["id"].as_str().map(str::to_owned))
