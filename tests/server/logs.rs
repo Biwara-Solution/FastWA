@@ -28,6 +28,7 @@ impl Write for Capture {
 
 #[tokio::test]
 async fn a_failing_send_a_refused_webhook_and_a_qr_request_log_none_of_their_content() {
+    fastwa_tests::logs::see_every_callsite();
     let captured = Capture::default();
     let sink = captured.clone();
     let _guard =

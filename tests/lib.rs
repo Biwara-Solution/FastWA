@@ -3,6 +3,9 @@
 #[path = "support/fakes.rs"]
 pub mod fakes;
 
+#[path = "support/logs.rs"]
+pub mod logs;
+
 #[path = "support/rig.rs"]
 pub mod rig;
 

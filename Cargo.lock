@@ -762,6 +762,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "ureq",
  "whatsapp-rust",
  "zeroize",

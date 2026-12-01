@@ -33,6 +33,7 @@ fn echoed(headers: &HeaderMap) -> &str {
 
 #[tokio::test]
 async fn every_answer_carries_a_request_id_and_its_log_lines_carry_it_too() {
+    fastwa_tests::logs::see_every_callsite();
     let capture = Capture::default();
     let sink = capture.clone();
     let _logging =

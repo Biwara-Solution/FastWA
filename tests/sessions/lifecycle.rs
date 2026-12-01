@@ -717,6 +717,7 @@ impl std::io::Write for Captured {
 
 #[tokio::test]
 async fn a_logout_writes_one_line_with_the_session_and_the_reason() {
+    fastwa_tests::logs::see_every_callsite();
     let captured = Captured::default();
     let sink = captured.clone();
     let subscriber =
