@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 
 use crate::error::ApiError;
 use crate::json::ApiJson;
+use crate::requests::existing;
 use crate::requests::working_session_within_wait;
 use crate::scopes::{holds_chat, is_admin};
-use crate::sessions::existing;
 use crate::state::AppState;
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
