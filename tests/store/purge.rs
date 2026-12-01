@@ -60,7 +60,7 @@ async fn fill(store: &Store, path: &Path, session: &str) {
          INSERT INTO recent_messages (session, chat, id, from_me, at_ms) VALUES ('{session}', x'01', 'R1', 0, 1); \
          INSERT INTO inbound_files (token_hash, session, chat_hash, spool_id, sealed_key, mimetype, length, expires_at_ms) \
          VALUES (x'{n}', '{session}', x'01', 7, x'ff', 'image/jpeg', 1, 99999); \
-         INSERT INTO meta (key, value) VALUES ('export_hold:{session}', x'01');",
+         INSERT INTO meta (key, value) VALUES ('export_hold:{session}', x'01');          INSERT INTO chats (session, chat, chat_sealed) VALUES ('{session}', x'01', x'02');          INSERT INTO contacts (session, contact, contact_sealed) VALUES ('{session}', x'01', x'02');          INSERT INTO labels (session, id, name_sealed, color) VALUES ('{session}', '1', x'02', 0);          INSERT INTO chat_labels (session, chat, chat_sealed, label) VALUES ('{session}', x'01', x'02', '1');",
         n = if session == "alpha" { "aa" } else { "bb" },
         seq = if session == "alpha" { 9001 } else { 9002 }
     ))
