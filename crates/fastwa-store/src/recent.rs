@@ -214,7 +214,7 @@ impl MessageStore for Store {
         let cutoff = seconds(older_than_secs);
         let chats_cutoff = cutoff.saturating_sub(CHATS_KEPT_EXTRA_SECS);
         self.write(move |conn| {
-            conn.execute("DELETE FROM chats WHERE last_at < ?1", [chats_cutoff])?;
+            conn.execute("DELETE FROM chats WHERE last_at_secs < ?1", [chats_cutoff])?;
             Ok(())
         })
         .await?;

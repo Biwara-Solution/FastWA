@@ -199,6 +199,7 @@ Set the orchestrator's automatic rollback off for FastWA workers, or read the re
 | `0022` | Rebuilds `outbox`: `held` and a nullable `chat` replace two sentinel values, times are `_ms`, and the last failure is kept. Sequence numbers are kept, so a replayed dead letter never collides. | Linear in rows; up to the 1 GB cap. |
 | `0023` | Creates `recent_messages_v2` beside `recent_messages`. Every new row is written to both. Once the new table has held 7 days of rows, the hourly sweep drops the old one and renames the new one in a single write, with no restart and no index build (the new table keeps its index names); a store whose old table is empty at start does it at once. | Seconds. |
 | `0024` | Rebuilds `inbound_files` with a foreign key. | Small. |
+| `0025` | Renames `chats.last_at` to `last_at_secs`. | Instant. |
 
 At the first start after migration `0017`, a store created before `auto_vacuum` was `INCREMENTAL` runs one `VACUUM`. It needs free disk equal to the database and holds the listener closed for as long as it takes; plan it with the restart. After it, compaction returns freed pages to the volume and the backup route writes the snapshot with `VACUUM INTO`, so a snapshot holds the live pages and no free ones.
 

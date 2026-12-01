@@ -6,7 +6,7 @@ const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 
 use crate::{Error, recent};
 
-const MIGRATIONS: [&str; 24] = [
+const MIGRATIONS: [&str; 25] = [
     include_str!("../migrations/0001_meta.sql"),
     include_str!("../migrations/0002_sessions_and_keys.sql"),
     include_str!("../migrations/0003_signal_state.sql"),
@@ -31,6 +31,7 @@ const MIGRATIONS: [&str; 24] = [
     include_str!("../migrations/0022_outbox_held_and_units.sql"),
     include_str!("../migrations/0023_recent_messages_expand.sql"),
     include_str!("../migrations/0024_inbound_files_key.sql"),
+    include_str!("../migrations/0025_chats_time_unit.sql"),
 ];
 
 pub const SCHEMA_VERSION: usize = MIGRATIONS.len();
