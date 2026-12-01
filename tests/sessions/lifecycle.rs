@@ -737,8 +737,12 @@ async fn a_logout_writes_one_line_with_the_session_and_the_reason() {
     let session = name("alpha");
     register(&rig.store, &session).await;
     let runner = run_in_background(&rig, &session);
-    for _ in 0..20 {
-        settle().await;
+    for _ in 0..400 {
+        let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        if text.contains("session failed") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
     runner.abort();
 
