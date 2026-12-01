@@ -24,6 +24,7 @@ impl Write for Capture {
 }
 
 async fn logged_send(rig: &Rig) -> (String, Vec<Value>) {
+    fastwa_tests::logs::see_every_callsite();
     let capture = Capture::default();
     let sink = capture.clone();
     let server = Arc::clone(&rig.server);

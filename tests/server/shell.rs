@@ -67,6 +67,7 @@ impl Write for Capture {
 
 #[test]
 fn a_log_line_never_carries_a_phone_number() {
+    fastwa_tests::logs::see_every_callsite();
     let capture = Capture::default();
     let sink = capture.clone();
     let subscriber = subscriber(LevelFilter::INFO, move || sink.clone());
