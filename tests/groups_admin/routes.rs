@@ -196,6 +196,7 @@ async fn join_by_code_and_join_info() {
 #[tokio::test]
 async fn a_key_needs_a_groups_scope_and_its_session() {
     let rig = working_rig().await;
+    rig.post("/api/sessions", &json!({"name": "beta"})).await;
     let make = |scopes: &[&str], sessions: &[&str]| NewKey {
         scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
         sessions: sessions
