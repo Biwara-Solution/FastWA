@@ -58,6 +58,7 @@ jobs:
         run: >
           docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD
           "$TRIVY" image --skip-version-check --ignore-unfixed --exit-code 1 --severity HIGH,CRITICAL
+          --platform "linux/${{ matrix.arch }}"
           "$IMAGE@${{ steps.build.outputs.digest }}"
       - name: Keep the digest
         run: echo "${{ steps.build.outputs.digest }}" > "digest-${{ matrix.arch }}.txt"
