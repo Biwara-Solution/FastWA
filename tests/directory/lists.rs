@@ -169,6 +169,7 @@ async fn a_scoped_key_sees_only_the_chats_in_its_recipients() {
             sessions: vec![alpha()],
             recipients: vec!["628000000009".to_owned()],
             daily_send_cap: None,
+            session_prefix: None,
         })
         .await
         .unwrap();

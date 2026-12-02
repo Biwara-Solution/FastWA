@@ -178,6 +178,7 @@ async fn a_key_cannot_react_in_a_chat_outside_its_recipients() {
             sessions: vec![SessionName::try_from("alpha").unwrap()],
             recipients: vec!["628000000001".to_owned()],
             daily_send_cap: None,
+            session_prefix: None,
         })
         .await
         .unwrap();

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::error::ApiError;
 use crate::json::ApiJson;
 use crate::requests::{existing, live_view, view};
-use crate::scopes::is_admin;
+use crate::scopes::{holds_session, is_admin};
 use crate::state::AppState;
 use crate::supervisor::{ensure_not_held, halt, launch, unlink};
 
@@ -216,7 +216,7 @@ async fn list(
         .list()
         .await?
         .iter()
-        .filter(|record| is_admin(&caller) || caller.sessions.contains(&record.name))
+        .filter(|record| holds_session(&caller, record.name.as_str()))
         .filter_map(|record| {
             let live = state.sessions.state(&record.name);
             (include_stopped || live.status != SessionStatus::Stopped)
