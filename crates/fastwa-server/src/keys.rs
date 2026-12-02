@@ -18,6 +18,7 @@ const GROUP_ID_MIN_DIGITS: usize = 16;
 const MAX_OVERLAP_SECONDS: u64 = 604_800;
 const REPLACEMENT_LENGTH: std::ops::RangeInclusive<usize> = 32..=256;
 const WEBHOOK_KEY_LENGTH: std::ops::RangeInclusive<usize> = 1..=256;
+const SESSION_PREFIX_LENGTH: std::ops::RangeInclusive<usize> = 2..=40;
 
 type Reply = Result<(StatusCode, Json<Value>), ApiError>;
 
@@ -30,6 +31,7 @@ pub struct CreateIn {
     #[serde(default)]
     recipients: Vec<String>,
     daily_send_cap: Option<u32>,
+    session_prefix: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +65,7 @@ fn view(info: &ApiKeyInfo) -> Value {
         "sessions": info.sessions,
         "recipients": info.recipients,
         "dailySendCap": info.daily_send_cap,
+        "sessionPrefix": info.session_prefix,
         "previousKeyValidUntil": info.previous_until,
     })
 }
@@ -81,6 +84,14 @@ fn is_phone_or_group(entry: &str) -> bool {
             Some((creator, created)) => phone_digits(creator).is_ok() && digits(created),
             None => entry.len() >= GROUP_ID_MIN_DIGITS && digits(entry),
         }
+}
+
+fn is_session_prefix(prefix: &str) -> bool {
+    SESSION_PREFIX_LENGTH.contains(&prefix.len())
+        && prefix.ends_with('-')
+        && prefix
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 async fn create(
@@ -111,11 +122,22 @@ async fn create(
     if request.daily_send_cap == Some(0) {
         return Err(invalid("dailySendCap must be at least 1"));
     }
+    if let Some(prefix) = &request.session_prefix {
+        if !is_session_prefix(prefix) {
+            return Err(invalid(
+                "sessionPrefix is 2 to 40 lowercase letters, digits or dashes, and ends with a dash",
+            ));
+        }
+        if !request.sessions.is_empty() {
+            return Err(invalid("a key takes sessions or sessionPrefix, not both"));
+        }
+    }
     let new = NewKey {
         scopes: request.scopes,
         sessions: request.sessions,
         recipients: request.recipients,
         daily_send_cap: request.daily_send_cap,
+        session_prefix: request.session_prefix,
     };
     let note = AuditNote::new(&caller.id, "key.create", "");
     let (info, token) = state.store.create_api_key_noted(new, Some(note)).await?;

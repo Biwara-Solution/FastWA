@@ -77,6 +77,7 @@ pub async fn key_for(
                 .collect(),
             recipients: recipients.iter().map(|entry| (*entry).to_owned()).collect(),
             daily_send_cap,
+            session_prefix: None,
         })
         .await
         .unwrap();

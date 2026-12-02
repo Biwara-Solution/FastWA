@@ -571,6 +571,10 @@ pub fn holds_session(key: &ApiKeyInfo, session: &str) -> bool {
             .sessions
             .iter()
             .any(|allowed| allowed.as_str() == session)
+        || key
+            .session_prefix
+            .as_deref()
+            .is_some_and(|prefix| session.starts_with(prefix))
 }
 
 #[must_use]
