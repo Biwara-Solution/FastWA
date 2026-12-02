@@ -93,6 +93,7 @@ fn a_check_that_began_before_a_revoke_is_not_remembered_after_it() {
         recipients: Vec::new(),
         daily_send_cap: None,
         previous_until: None,
+        session_prefix: None,
     };
     let began = auth.generation();
     auth.forget(&info.id);

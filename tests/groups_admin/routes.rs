@@ -205,6 +205,7 @@ async fn a_key_needs_a_groups_scope_and_its_session() {
             .collect(),
         recipients: Vec::new(),
         daily_send_cap: None,
+        session_prefix: None,
     };
     for (scopes, sessions, method, tail, expected) in [
         (

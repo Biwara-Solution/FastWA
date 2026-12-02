@@ -141,6 +141,138 @@ async fn a_scoped_key_lists_only_its_own_sessions() {
     assert_eq!(reply.body, json!([]));
 }
 
+async fn prefixed_key(rig: &Rig, prefix: &str) -> String {
+    let (status, reply) = rig
+        .post(
+            "/api/v1/keys",
+            &json!({
+                "scopes": ["sessions:read", "messages:send"],
+                "recipients": ["*"],
+                "sessionPrefix": prefix,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+    reply["key"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_key_made_with_a_session_prefix_shows_it_in_every_reply() {
+    let rig = open_rig().await;
+    let (status, created) = rig
+        .post(
+            "/api/v1/keys",
+            &json!({"scopes": ["sessions:read"], "sessions": [], "sessionPrefix": "app-"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["sessionPrefix"], "app-");
+    assert_eq!(created["sessions"], json!([]));
+    let (_, listed) = rig.get("/api/v1/keys").await;
+    let entry = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == created["id"])
+        .unwrap();
+    assert_eq!(entry["sessionPrefix"], "app-");
+    let own = rig
+        .send(Method::GET, SELF_PATH, created["key"].as_str(), Vec::new())
+        .await;
+    assert_eq!(own.body["sessionPrefix"], "app-");
+    let (_, plain) = rig
+        .post("/api/v1/keys", &json!({"scopes": ["sessions:read"]}))
+        .await;
+    assert_eq!(plain["sessionPrefix"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_prefix_key_uses_sessions_inside_its_prefix_and_gets_403_outside_it() {
+    let rig = working_rig().await;
+    rig.working_session("app-one").await;
+    let key = prefixed_key(&rig, "app-").await;
+    for (session, sent, shown) in [
+        ("app-one", StatusCode::CREATED, StatusCode::OK),
+        ("alpha", StatusCode::FORBIDDEN, StatusCode::FORBIDDEN),
+    ] {
+        let body = json!({"session": session, "chatId": CHAT, "text": "halo"});
+        let reply = rig
+            .send(
+                Method::POST,
+                "/api/v1/sendText",
+                Some(&key),
+                serde_json::to_vec(&body).unwrap(),
+            )
+            .await;
+        assert_eq!(reply.status, sent, "send on {session}");
+        let reply = rig
+            .send(
+                Method::GET,
+                &format!("/api/v1/sessions/{session}"),
+                Some(&key),
+                Vec::new(),
+            )
+            .await;
+        assert_eq!(reply.status, shown, "read of {session}");
+    }
+}
+
+#[tokio::test]
+async fn a_prefix_key_lists_only_sessions_that_start_with_its_prefix() {
+    let rig = working_rig().await;
+    for name in ["app-two", "app-one", "apple", "shop-one"] {
+        rig.post("/api/v1/sessions", &json!({"name": name})).await;
+    }
+    let key = prefixed_key(&rig, "app-").await;
+    let reply = rig
+        .send(
+            Method::GET,
+            "/api/v1/sessions?all=true",
+            Some(&key),
+            Vec::new(),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let mut names: Vec<&str> = reply
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["app-one", "app-two"]);
+}
+
+#[tokio::test]
+async fn a_key_with_sessions_and_a_prefix_or_a_bad_prefix_is_refused() {
+    let rig = open_rig().await;
+    fastwa_tests::seed::sessions(&rig.store, &["app-one"]).await;
+    let too_long = format!("{}-", "a".repeat(40));
+    for body in [
+        json!({"scopes": ["sessions:read"], "sessions": ["app-one"], "sessionPrefix": "app-"}),
+        json!({"scopes": ["sessions:read"], "sessionPrefix": "app"}),
+        json!({"scopes": ["sessions:read"], "sessionPrefix": "App-"}),
+        json!({"scopes": ["sessions:read"], "sessionPrefix": "app_-"}),
+        json!({"scopes": ["sessions:read"], "sessionPrefix": "a b-"}),
+        json!({"scopes": ["sessions:read"], "sessionPrefix": "-"}),
+        json!({"scopes": ["sessions:read"], "sessionPrefix": ""}),
+        json!({"scopes": ["sessions:read"], "sessionPrefix": too_long}),
+    ] {
+        let (status, reply) = rig.post("/api/v1/keys", &body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body} {reply}");
+    }
+    assert_eq!(rig.store.list_api_keys().await.unwrap().len(), 1);
+    let longest = format!("{}-", "a".repeat(39));
+    let (status, reply) = rig
+        .post(
+            "/api/v1/keys",
+            &json!({"scopes": ["sessions:read"], "sessionPrefix": longest}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+}
+
 #[tokio::test]
 async fn the_daily_send_cap_stops_the_next_send_with_retry_after() {
     let rig = working_rig().await;
@@ -423,6 +555,7 @@ async fn worker(rig: &Rig, sessions: &[&str], recipients: &[&str]) -> Worker {
                 .collect(),
             recipients: recipients.iter().map(|entry| (*entry).to_owned()).collect(),
             daily_send_cap: None,
+            session_prefix: None,
         })
         .await
         .unwrap();
