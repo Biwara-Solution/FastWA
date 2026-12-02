@@ -26,7 +26,7 @@ const HASH_BYTES: usize = 32;
 pub(crate) const ARGON2_PERMITS: usize = 2;
 const MAC_SECRET_ROW: &str = "key_mac_secret";
 const SECONDS_PER_DAY: i64 = 86_400;
-const INFO_COLUMNS: &str = "scopes,     (SELECT COALESCE(json_group_array(session), '[]') FROM         (SELECT session FROM api_key_sessions WHERE key_id = api_keys.id ORDER BY session)),     recipients, daily_send_cap, previous_until_ms / 1000";
+const INFO_COLUMNS: &str = "scopes,     (SELECT COALESCE(json_group_array(session), '[]') FROM         (SELECT session FROM api_key_sessions WHERE key_id = api_keys.id ORDER BY session)),     recipients, daily_send_cap, previous_until_ms / 1000, session_prefix";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiKeyInfo {
@@ -36,6 +36,7 @@ pub struct ApiKeyInfo {
     pub recipients: Vec<String>,
     pub daily_send_cap: Option<u32>,
     pub previous_until: Option<u64>,
+    pub session_prefix: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -44,9 +45,17 @@ pub struct NewKey {
     pub sessions: Vec<SessionName>,
     pub recipients: Vec<String>,
     pub daily_send_cap: Option<u32>,
+    pub session_prefix: Option<String>,
 }
 
-type InfoColumns = (String, String, String, Option<u32>, Option<i64>);
+type InfoColumns = (
+    String,
+    String,
+    String,
+    Option<u32>,
+    Option<i64>,
+    Option<String>,
+);
 type HashColumns = (Vec<u8>, Option<Vec<u8>>);
 
 #[derive(Default)]
@@ -102,11 +111,12 @@ fn info_columns(row: &Row, first: usize) -> rusqlite::Result<InfoColumns> {
         row.get(first + 2)?,
         row.get(first + 3)?,
         row.get(first + 4)?,
+        row.get(first + 5)?,
     ))
 }
 
 fn info_from(id: String, columns: InfoColumns, now: i64) -> Result<ApiKeyInfo, Error> {
-    let (scopes, sessions, recipients, daily_send_cap, previous_until) = columns;
+    let (scopes, sessions, recipients, daily_send_cap, previous_until, session_prefix) = columns;
     Ok(ApiKeyInfo {
         id,
         scopes: serde_json::from_str(&scopes)?,
@@ -116,6 +126,7 @@ fn info_from(id: String, columns: InfoColumns, now: i64) -> Result<ApiKeyInfo, E
         previous_until: previous_until
             .filter(|until| *until > now)
             .and_then(|until| u64::try_from(until).ok()),
+        session_prefix,
     })
 }
 
@@ -135,7 +146,7 @@ impl Store {
         let scopes_json = serde_json::to_string(&new.scopes)?;
         let sessions_json = serde_json::to_string(&new.sessions)?;
         let recipients_json = serde_json::to_string(&new.recipients)?;
-        let (row_id, cap) = (id.clone(), new.daily_send_cap);
+        let (row_id, cap, prefix) = (id.clone(), new.daily_send_cap, new.session_prefix.clone());
         let named = new
             .sessions
             .iter()
@@ -150,8 +161,9 @@ impl Store {
         });
         self.write(move |conn| {
             conn.execute(
-                "INSERT INTO api_keys (id, salt, hash, scopes, recipients, daily_send_cap) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO api_keys \
+                 (id, salt, hash, scopes, recipients, daily_send_cap, session_prefix) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 (
                     &row_id,
                     Vec::<u8>::new(),
@@ -159,6 +171,7 @@ impl Store {
                     scopes_json,
                     recipients_json,
                     cap,
+                    prefix,
                 ),
             )?;
             let linked = conn.execute(
@@ -181,6 +194,7 @@ impl Store {
             recipients: new.recipients,
             daily_send_cap: new.daily_send_cap,
             previous_until: None,
+            session_prefix: new.session_prefix,
         };
         Ok((info, token))
     }
@@ -238,7 +252,14 @@ impl Store {
         let ((stored, previous_hash), columns) = row.unwrap_or_else(|| {
             (
                 (vec![0; HASH_BYTES], None),
-                (String::new(), String::new(), String::new(), None, None),
+                (
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    None,
+                    None,
+                    None,
+                ),
             )
         });
         let now = self.now_secs();

@@ -23,10 +23,10 @@ A key that checked out is remembered for 30 seconds, so a request does not pay f
 A scoped key may call a route only when all of these hold:
 
 - Its scopes include the scope the route needs.
-- For a route that acts on one session, that session is in the key's `sessions` list. The session is read from the path, from the `session` query field and from the `session` field of the JSON body. If a request names more than one session, every one must be listed.
+- For a route that acts on one session, that session is in the key's `sessions` list or its name starts with the key's `sessionPrefix`. The session is read from the path, from the `session` query field and from the `session` field of the JSON body. If a request names more than one session, every one must be listed or match the prefix.
 - For a request that names a chat in the path, in `chatId`, `phone` or `contactId` of the query or in `chatId` of the body, the part before `@` is in the key's `recipients` list, or the list holds `*`. For a group chat that part is the group id without `@g.us`. A number matches only chats on `c.us` or `s.whatsapp.net`: the same digits on `lid`, `newsletter` or `broadcast` need `*`. `GET /api/v1/contacts/check-exists` names its chat in `phone` and `GET /api/v1/contacts/profile-picture` in `contactId`.
 
-A key's sessions are rows of their own, so a key cannot name a session that does not exist: `POST /api/v1/keys` answers `404` and creates nothing. Deleting a session removes its name from every key at once. An empty `sessions` list reaches no session, and an empty `recipients` list reaches no chat. A route that is not in the table below, and every `/api/v1/keys` route except `GET /api/v1/keys/self`, `POST /api/v1/sessions`, `POST /api/v1/unseal` and the webhook key route, answer only to the worker key: a scoped key gets `403`.
+A key's sessions are rows of their own, so a key cannot name a session that does not exist: `POST /api/v1/keys` answers `404` and creates nothing. Deleting a session removes its name from every key at once. An empty `sessions` list with no `sessionPrefix` reaches no session, and an empty `recipients` list reaches no chat. A key with a `sessionPrefix` reaches every session whose name starts with it, including sessions made after the key: `GET /api/v1/sessions` lists those and no others, and any other session answers `403`, the same as a session missing from a `sessions` list. A route that is not in the table below, and every `/api/v1/keys` route except `GET /api/v1/keys/self`, `POST /api/v1/sessions`, `POST /api/v1/unseal` and the webhook key route, answer only to the worker key: a scoped key gets `403`.
 
 | Scope | Routes |
 | --- | --- |
@@ -76,11 +76,12 @@ Request:
   "scopes": ["sessions:read", "messages:send"],
   "sessions": ["alpha"],
   "recipients": ["628000000001"],
-  "dailySendCap": 50
+  "dailySendCap": 50,
+  "sessionPrefix": null
 }
 ```
 
-`scopes` is required and takes the scopes in the table above. `sessions` and `recipients` default to empty. `recipients` entries are phone numbers of 7 to 15 digits, group ids without `@g.us` (16 or more digits, or `<number>-<digits>` for an old group), or `*` for every chat. `dailySendCap` is optional. Unknown fields are refused.
+`scopes` is required and takes the scopes in the table above. `sessions` and `recipients` default to empty. `recipients` entries are phone numbers of 7 to 15 digits, group ids without `@g.us` (16 or more digits, or `<number>-<digits>` for an old group), or `*` for every chat. `dailySendCap` is optional. `sessionPrefix` is optional and replaces a `sessions` list: it is 2 to 40 characters of lowercase letters, digits and dashes, and ends with a dash, such as `shop-`. A key takes a non-empty `sessions` list or a `sessionPrefix`, not both. Unknown fields are refused.
 
 Response `201`:
 
@@ -92,6 +93,7 @@ Response `201`:
   "sessions": ["alpha"],
   "recipients": ["628000000001"],
   "dailySendCap": 50,
+  "sessionPrefix": null,
   "previousKeyValidUntil": null
 }
 ```
@@ -99,7 +101,7 @@ Response `201`:
 | Status | When |
 | --- | --- |
 | `403` | The caller is not the worker key. |
-| `422` | `scopes` is empty or names an unknown scope (the admin scope `*` cannot be requested), a session name or recipient is invalid, `dailySendCap` is 0, or a field is unknown. |
+| `422` | `scopes` is empty or names an unknown scope (the admin scope `*` cannot be requested), a session name or recipient is invalid, `dailySendCap` is 0, `sessionPrefix` does not fit the rule above, `sessions` is not empty and `sessionPrefix` is set, or a field is unknown. |
 
 ## GET /api/v1/keys/self
 
@@ -116,12 +118,13 @@ Response `200` for a scoped key:
   "sessions": ["alpha"],
   "recipients": ["628000000001"],
   "dailySendCap": 50,
+  "sessionPrefix": null,
   "previousKeyValidUntil": null,
   "sentToday": 3
 }
 ```
 
-`dailySendCap` is `null` for a key without a cap. `sentToday` counts the sends the key started in the current UTC day, the number the cap is checked against. `previousKeyValidUntil` is a Unix time in seconds while a rotation overlap runs, and `null` otherwise.
+`dailySendCap` is `null` for a key without a cap, and `sessionPrefix` for a key without a prefix. `sentToday` counts the sends the key started in the current UTC day, the number the cap is checked against. `previousKeyValidUntil` is a Unix time in seconds while a rotation overlap runs, and `null` otherwise.
 
 Response `200` for the worker key: `{"admin": true}`.
 
