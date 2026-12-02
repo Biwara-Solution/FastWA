@@ -58,7 +58,7 @@ jobs:
           tool: cargo-fuzz@0.13.2
       - run: |
           mkdir -p fuzz/corpus/${{ matrix.target }}
-          cargo +nightly-2026-11-20 fuzz run ${{ matrix.target }} fuzz/corpus/${{ matrix.target }} fuzz/seeds/${{ matrix.target }} -- -max_total_time=600
+          cargo +nightly-2026-11-20 fuzz run --target x86_64-unknown-linux-gnu ${{ matrix.target }} fuzz/corpus/${{ matrix.target }} fuzz/seeds/${{ matrix.target }} -- -max_total_time=600
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
