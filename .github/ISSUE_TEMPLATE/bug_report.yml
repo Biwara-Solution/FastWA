@@ -41,4 +41,4 @@ body:
     id: expected
     attributes:
       label: What you expected
-      description: What the page in docs/api says should happen, with a link.
+      description: What should have happened.

@@ -537,7 +537,7 @@ fn heap_owners(profile: &std::path::Path, out_dir: &std::path::Path) {
 }
 
 #[test]
-#[ignore = "runs for FASTWA_SOAK_SECS, see docs/drills.md"]
+#[ignore = "runs for FASTWA_SOAK_SECS"]
 fn three_hundred_sessions_hold_flat_memory_and_lose_no_event() {
     let settings = settings();
     fs::create_dir_all(&settings.out_dir).unwrap();

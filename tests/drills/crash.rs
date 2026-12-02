@@ -31,7 +31,7 @@ fn webhook_points_at_receiver(api: &Api, session: &str, url: &str) -> bool {
 }
 
 #[test]
-#[ignore = "drives a live container and needs a person to send messages, see docs/drills.md"]
+#[ignore = "drives a live container and needs a person to send messages"]
 fn no_inbound_message_is_lost_across_ten_kills() {
     let api = Api::from_env();
     let container = env("FASTWA_DRILL_CONTAINER");
