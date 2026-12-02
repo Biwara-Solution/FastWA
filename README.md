@@ -8,7 +8,6 @@
 <p align="center">
   <a href="https://github.com/Biwara-Solution/FastWA/actions/workflows/checks.yml"><img alt="CI" src="https://github.com/Biwara-Solution/FastWA/actions/workflows/checks.yml/badge.svg"></a>
   <a href="https://github.com/Biwara-Solution/FastWA/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Biwara-Solution/FastWA?color=217AFF"></a>
-  <a href="docs/api/sessions.md"><img alt="API docs" src="https://img.shields.io/badge/docs-API%20pages-217AFF.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-217AFF.svg"></a>
   <img alt="Rust 1.99.1" src="https://img.shields.io/badge/rust-1.99.1-217AFF.svg">
   <img alt="unsafe forbidden" src="https://img.shields.io/badge/unsafe-forbidden-217AFF.svg">
@@ -18,8 +17,6 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#configuration">Configuration</a> ·
   <a href="#api">API</a> ·
-  <a href="docs/operations.md">Operations</a> ·
-  <a href="docs/security.md">Security</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -43,8 +40,7 @@ agents, and we keep FastWA open so you can run it too.
 ## What to expect
 
 FastWA is light. A worker with no sessions idles at about 5 MiB of memory, and one with a linked
-session at about 11 MiB (measured on 1.0.2). We aim for 300 sessions in a 2 GiB container, and the
-soak numbers are in [docs/operations.md](docs/operations.md).
+session at about 11 MiB (measured on 1.0.2). We aim for 300 sessions in a 2 GiB container.
 
 Your session keys, the outbox and the idempotency records are encrypted on disk under a key wrapped
 by `FASTWA_MASTER_KEY`. If you leave that variable unset, the worker starts sealed and waits for you to
@@ -101,8 +97,7 @@ curl -X POST http://localhost:3000/api/v1/sendText \
 
 `/scratch` has to be a tmpfs. The video converter writes plaintext there and refuses to run anywhere
 else. Passing `FASTWA_MASTER_KEY` in the environment is fine for a first try. In production, leave it
-unset and send the key with `POST /api/v1/unseal` after the worker starts. See
-[docs/api/keys.md](docs/api/keys.md#post-apiv1unseal).
+unset and send the key with `POST /api/v1/unseal` after the worker starts.
 
 A session's webhook goes in its `config`. Its host must be in `FASTWA_WEBHOOK_ALLOW`, or the session
 is refused with `422`.
@@ -116,8 +111,7 @@ is refused with `422`.
 
 ## Configuration
 
-FastWA reads environment variables when it starts. [docs/configuration.md](docs/configuration.md)
-explains each one in full.
+FastWA reads environment variables when it starts.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -141,50 +135,34 @@ explains each one in full.
 | `FASTWA_RESEND_PENDING` | `false` | Resend a send left `pending` by a crash. |
 | `FASTWA_LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace`. |
 
-The MCP server has its own variables, listed in [docs/mcp.md](docs/mcp.md).
-
 ## API
 
 Every route except `/ping`, `/healthz` and `/readyz` needs an `X-Api-Key` header. The API routes
 live under `/api/v1`. Any other path answers `404`.
 
-| Page | What is in it |
+| Area | What is in it |
 | --- | --- |
-| [Server](docs/api/server.md) | `/ping`, `/healthz`, `/readyz`, version, load and `/metrics` |
-| [Sessions](docs/api/sessions.md) | create, read, change, start, stop, restart, logout, delete, move to another worker |
-| [Pairing](docs/api/pairing.md) | QR code and pair code |
-| [Sending](docs/api/sending.md) | text, location, contacts, reactions, seen, typing, and the status of a send by its key |
-| [Media](docs/api/media.md) | image, video, voice and file sends, streamed upload, received files |
-| [Messages](docs/api/messages.md) | edit, delete, recent message ids |
-| [Chats](docs/api/chats.md) | archive, mark and delete chats, block a contact |
-| [Contacts](docs/api/contacts.md) | number check, profile picture, LID lookup |
-| [Directory](docs/api/directory.md) | chat and contact lists, presences, labels |
-| [Groups](docs/api/groups.md) | group messages and members |
-| [Group admin](docs/api/groups-admin.md) | create and change groups, manage who is in them |
-| [Channels](docs/api/channels.md) | list, follow and mute channels, reject a call |
-| [Status](docs/api/status.md) | post and delete a text status |
-| [Profile](docs/api/profile.md) | your own name, about text, picture and presence |
-| [Presence](docs/api/presence.md) | subscribe and read |
-| [Webhooks](docs/api/webhooks.md) | the events FastWA sends, signing, retries, dead letters |
-| [Keys](docs/api/keys.md) | authentication, scoped keys, rotation, unseal, backup |
-| [Audit log](docs/api/audit.md) | the operator actions the worker records, and how to read them |
+| Server | `/ping`, `/healthz`, `/readyz`, version, load and `/metrics` |
+| Sessions | create, read, change, start, stop, restart, logout, delete, move to another worker |
+| Pairing | QR code and pair code |
+| Sending | text, location, contacts, reactions, seen, typing, and the status of a send by its key |
+| Media | image, video, voice and file sends, streamed upload, received files |
+| Messages | edit, delete, recent message ids |
+| Chats | archive, mark and delete chats, block a contact |
+| Contacts | number check, profile picture, LID lookup |
+| Directory | chat and contact lists, presences, labels |
+| Groups | group messages and members |
+| Group admin | create and change groups, manage who is in them |
+| Channels | list, follow and mute channels, reject a call |
+| Status | post and delete a text status |
+| Profile | your own name, about text, picture and presence |
+| Presence | subscribe and read |
+| Webhooks | the events FastWA sends, signing, retries, dead letters |
+| Keys | authentication, scoped keys, rotation, unseal, backup |
+| Audit log | the operator actions the worker records, and how to read them |
 
 The API also covers streamed media upload, scoped API keys, backups, moving a session to another
 worker, and load reporting.
-
-## Documentation
-
-| Document | What it covers |
-| --- | --- |
-| [Configuration](docs/configuration.md) | every environment variable, secrets from files, the webhook allowlist |
-| [API pages](docs/api) | every route: purpose, request, response and each error status |
-| [Operations](docs/operations.md) | metrics and alerts, runbooks, backups, soak numbers |
-| [Security](docs/security.md) | how the worker protects keys, requests and logs |
-| [Drills](docs/drills.md) | the crash, restart and soak drills |
-| [MCP server](docs/mcp.md) | the `fastwa-mcp` binary for operators and agents |
-| [Changelog](CHANGELOG.md) | every change, breaking ones first |
-| [Decisions](docs/decisions.md) | choices made after the first build, and why |
-| [Audits](docs/history/audits/2026-11-29-1620-superreview/00-INDEX.md) | the technical-debt sweep of 2026-11-29 and its ledger |
 
 ## Develop
 
