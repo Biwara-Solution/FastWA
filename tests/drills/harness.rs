@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use serde_json::Value;
 
 pub fn env(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("set {name}, see docs/drills.md"))
+    std::env::var(name).unwrap_or_else(|_| panic!("set {name}"))
 }
 
 pub fn env_or(name: &str, default: &str) -> String {

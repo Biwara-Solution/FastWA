@@ -31,5 +31,3 @@ newest tag.
 - a crafted request, media file or WhatsApp event that makes the worker use unbounded memory, disk or
   time;
 - a dependency with a known vulnerability that affects FastWA.
-
-[docs/security.md](docs/security.md) describes what the code does to protect each of these.

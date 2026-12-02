@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::harness::{Api, docker, env, env_number, memory_mib, wait_until};
 
 #[test]
-#[ignore = "drives a live container, see docs/drills.md"]
+#[ignore = "drives a live container"]
 fn restart_with_every_session_connected_stays_under_the_memory_limit() {
     let api = Api::from_env();
     let container = env("FASTWA_DRILL_CONTAINER");

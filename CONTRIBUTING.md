@@ -10,7 +10,7 @@ an [issue](https://github.com/Biwara-Solution/FastWA/issues) with:
 
 - the FastWA version (the image tag or the commit) and how you run it;
 - the request you made and the answer you got (status and body);
-- what you expected, with a link to the page in [docs/api](docs/api) that says so.
+- what you expected.
 
 Never paste an API key, the master key, a QR value, a pair code, a webhook secret, a phone number or
 message text. Security problems go to [SECURITY.md](SECURITY.md), not to an issue.
@@ -33,10 +33,8 @@ message text. Security problems go to [SECURITY.md](SECURITY.md), not to an issu
 
    The tests start a server and use landlock and seccomp, so run them on Linux. Docker works on any
    host.
-5. A route change updates its page under [docs/api](docs/api) in the same commit: the purpose in one
-   line, a request, a success response, and every error status with when it happens.
-6. Add a line to [CHANGELOG.md](CHANGELOG.md). A breaking change goes under **Breaking changes**.
-7. Use [Conventional Commits](https://www.conventionalcommits.org) and open a pull request that says
+5. Add a line to [CHANGELOG.md](CHANGELOG.md). A breaking change goes under **Breaking changes**.
+6. Use [Conventional Commits](https://www.conventionalcommits.org) and open a pull request that says
    what changed and why.
 
 ## House rules
@@ -52,7 +50,7 @@ These keep FastWA safe to put in front of real accounts:
 - **No `unsafe`.** Every crate has `#![forbid(unsafe_code)]`. No `unwrap` or `expect` outside `tests/`.
 - **Errors are typed.** One `thiserror` enum per module, mapped to an HTTP status in one place in
   `fastwa-server`.
-- **No comments in source.** Names carry intent; a reason that needs words goes in `docs/`.
+- **No comments in source.** Names carry intent; a reason that needs words goes in the commit message or the pull request.
 - **Dependencies are pinned** in `Cargo.lock` and must pass `cargo deny check`. Prefer the standard
   library or a crate already in the lock file over a new one.
 

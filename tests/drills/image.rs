@@ -83,7 +83,7 @@ fn core_limit_fields(container: &str, pid: &str) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "runs the image under docker, see docs/drills.md"]
+#[ignore = "runs the image under docker"]
 fn the_image_runs_with_no_core_file_and_a_non_dumpable_worker() {
     let image = env_or("FASTWA_DRILL_IMAGE", "fastwa:dev");
     let container = start(&image);

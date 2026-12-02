@@ -3,8 +3,6 @@
 A headless WhatsApp gateway in Rust: one binary that holds many WhatsApp sessions, serves them
 over HTTP, and ships as a Docker image on GHCR. No dashboard, no frontend.
 
-- Decisions after the first build: `docs/decisions.md`. Owed work a review found and nobody has filed yet: `docs/open-work.md`.
-
 ## Layout
 
 | Path | Holds | May import |
@@ -25,8 +23,8 @@ depend on the traits in `fastwa-core::port`, never on an adapter.
   solves the task, no abstraction without a second user, no new dependency where the standard
   library or a crate already in `Cargo.lock` does the job.
 - Every code edit and every piece of prose loads `antislop:antislop`, with `antislop-code` for
-  code and `antislop-copywriting` for README, docs, error messages and commit messages.
-- No comments in source. Names carry intent; a reason that needs words goes in `docs/`. This rule
+  code and `antislop-copywriting` for README, error messages and commit messages.
+- No comments in source. Names carry intent; a reason that needs words goes in the commit message or the pull request. This rule
   outranks ponytail's `shortcut:` markers: a deferred shortcut becomes a GitHub issue.
 - `#![forbid(unsafe_code)]` in every crate. No `unwrap` or `expect` outside `tests/`.
 - Errors are `thiserror` enums per module, mapped to HTTP status in one place in `fastwa-server`.
@@ -52,11 +50,6 @@ cargo check --manifest-path fuzz/Cargo.toml --locked
 ```
 
 The gate needs Linux: `fastwa-server` links `landlock` and `seccompiler`, which do not build on Windows or macOS. On any other host run it in the gate container, `sh gate/run.sh`, which builds `gate/Dockerfile` (the pinned `rust:1.99.1` with rustfmt, clippy and cargo-deny), mounts the repository and keeps `target` on a Docker volume.
-
-## Docs
-
-A route change updates its page under `docs/api/` in the same commit: purpose in one line, a
-request, a success response, every error status and when it happens.
 
 ## Commits
 
